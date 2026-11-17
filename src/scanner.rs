@@ -1,0 +1,206 @@
+//! 扫描本地音乐 + 内容指纹去重。这一层是纯逻辑，不碰 MTP，方便单元测试。
+
+use crate::config::{AUDIO_EXTS, Config};
+use crate::model::Song;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+const SAMPLE: usize = 64 * 1024;
+
+/// 计算文件内容指纹：采样头/中/尾各 64KB + 文件大小。
+/// 内容相同的文件一定得到相同指纹；对音乐这种大文件足够可靠，且不整首读入内存。
+pub fn content_fingerprint(path: &Path) -> Option<u64> {
+    let mut f = File::open(path).ok()?;
+    let size = f.metadata().ok()?.len();
+    let mut hasher = DefaultHasher::new();
+    size.hash(&mut hasher);
+    let mut buf = vec![0u8; SAMPLE];
+
+    let n = f.read(&mut buf).ok()?;
+    hasher.write(&buf[..n]);
+
+    if size > (SAMPLE * 3) as u64 {
+        f.seek(SeekFrom::Start(size / 2)).ok()?;
+        let n = f.read(&mut buf).ok()?;
+        hasher.write(&buf[..n]);
+        f.seek(SeekFrom::End(-(SAMPLE as i64))).ok()?;
+        let n = f.read(&mut buf).ok()?;
+        hasher.write(&buf[..n]);
+    } else {
+        f.seek(SeekFrom::Start(0)).ok()?;
+        loop {
+            let n = f.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.write(&buf[..n]);
+        }
+    }
+    Some(hasher.finish())
+}
+
+fn is_audio(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if AUDIO_EXTS.iter().any(|a| *a == ext) {
+        Some(ext)
+    } else {
+        None
+    }
+}
+
+fn source_of(path: &Path, home: &Path) -> String {
+    path.strip_prefix(home)
+        .ok()
+        .and_then(|p| p.components().next())
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_else(|| "其他".to_string())
+}
+
+/// 递归扫描一个根目录，收集符合要求的音乐文件。
+pub fn walk_dir(dir: &Path, cfg: &Config, out: &mut Vec<Song>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            if cfg.should_skip(&name) {
+                continue;
+            }
+            walk_dir(&p, cfg, out);
+        } else if let Some(ext) = is_audio(&p) {
+            let size = match std::fs::metadata(&p).map(|m| m.len()) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            if size < cfg.min_size {
+                continue;
+            }
+            let fp = match content_fingerprint(&p) {
+                Some(fp) => fp,
+                None => continue,
+            };
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let source = source_of(&p, &cfg.home);
+            out.push(Song {
+                path: p,
+                name,
+                size,
+                source,
+                ext,
+                // 先用大小占位，去重阶段统一精算（见 scan_songs 里的说明）
+                fingerprint: fp,
+            });
+        }
+    }
+}
+
+/// 名字是否以数字编号开头，如 "15 在那遥远的地方.mp3"。去重时优先淘汰这种。
+fn has_number_prefix(name: &str) -> bool {
+    name.trim_start()
+        .chars()
+        .next()
+        .map(|c| c.is_ascii_digit())
+        .unwrap_or(false)
+}
+
+/// 按内容指纹去重：同一首歌存了好几份（哪怕文件名不同）只保留一份。
+/// 返回（去重后的列表，被去掉的数量）。
+pub fn dedup_by_content(songs: Vec<Song>) -> (Vec<Song>, usize) {
+    let mut groups: HashMap<u64, Vec<Song>> = HashMap::new();
+    for s in songs {
+        groups.entry(s.fingerprint).or_default().push(s);
+    }
+
+    let mut kept = Vec::with_capacity(groups.len());
+    let mut removed = 0usize;
+    for (_, mut members) in groups {
+        if members.len() == 1 {
+            kept.push(members.pop().unwrap());
+            continue;
+        }
+        // 保留规则：优先不带数字前缀 -> 名字短 -> 路径短
+        members.sort_by(|a, b| {
+            has_number_prefix(&a.name)
+                .cmp(&has_number_prefix(&b.name))
+                .then_with(|| a.name.len().cmp(&b.name.len()))
+                .then_with(|| a.path.as_os_str().len().cmp(&b.path.as_os_str().len()))
+        });
+        kept.push(members.remove(0));
+        removed += members.len();
+    }
+    kept.sort_by(|a, b| a.name.cmp(&b.name));
+    (kept, removed)
+}
+
+/// 扫描配置中所有根目录，去重后返回（歌曲列表，去掉的重复数）。
+pub fn scan_songs(cfg: &Config) -> (Vec<Song>, usize) {
+    let mut songs = Vec::new();
+    for root in &cfg.roots {
+        walk_dir(root, cfg, &mut songs);
+    }
+    dedup_by_content(songs)
+}
+
+/// 用一组已知指纹判断某首歌是否已经传过。
+pub fn uploaded_fingerprints(songs: &[Song], sent: &HashSet<u64>) -> HashSet<u64> {
+    songs.iter().filter(|s| sent.contains(&s.fingerprint)).map(|s| s.fingerprint).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn tmp_song(dir: &Path, name: &str, content: &[u8]) -> Song {
+        let p = dir.join(name);
+        let mut f = File::create(&p).unwrap();
+        f.write_all(content).unwrap();
+        let fp = content_fingerprint(&p).unwrap();
+        Song {
+            path: p,
+            name: name.to_string(),
+            size: content.len() as u64,
+            source: "test".to_string(),
+            ext: "mp3".to_string(),
+            fingerprint: fp,
+        }
+    }
+
+    #[test]
+    fn same_content_different_name_is_deduped() {
+        let dir = std::env::temp_dir().join(format!("gm-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = vec![7u8; MIN_TEST_SIZE];
+        let a = tmp_song(&dir, "15 在那遥远的地方.mp3", &data);
+        let b = tmp_song(&dir, "在那遥远的地方.mp3", &data);
+        assert_eq!(a.fingerprint, b.fingerprint, "相同内容应有相同指纹");
+
+        let (kept, removed) = dedup_by_content(vec![a, b]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(removed, 1);
+        assert_eq!(kept[0].name, "在那遥远的地方.mp3", "应保留干净名字");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn different_content_is_not_deduped() {
+        let dir = std::env::temp_dir().join(format!("gm-test2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = tmp_song(&dir, "a.mp3", &vec![1u8; MIN_TEST_SIZE]);
+        let b = tmp_song(&dir, "b.mp3", &vec![2u8; MIN_TEST_SIZE]);
+        assert_ne!(a.fingerprint, b.fingerprint);
+        let (kept, removed) = dedup_by_content(vec![a, b]);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(removed, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    const MIN_TEST_SIZE: usize = 200 * 1024;
+}

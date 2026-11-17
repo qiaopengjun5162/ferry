@@ -1,0 +1,62 @@
+//! 配置：家目录、扫描根目录、忽略规则。全部运行时决定，不写死任何用户路径。
+
+use std::env;
+use std::path::PathBuf;
+
+/// 递归时跳过的目录名（程序依赖、缓存、版本库、应用内部资源）
+const SKIP_DIRS: &[&str] = &[
+    "Library", "node_modules", "target", ".git", ".Trash", ".cache",
+    ".gvm", ".cargo", ".rustup", ".npm", ".pnpm-store", ".bun",
+    ".cursor", ".vscode", ".codegeex", ".hermes", ".workbuddy",
+    "pkg", "mod", "testdata", "site-packages", ".venv", "venv",
+    "dist", "build", "DerivedData", "Caches", "Code", "go",
+    "neutts_samples", "samples",
+];
+
+/// 佳明手表支持的音频扩展名
+pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "wav", "aac", "ogg", "wma"];
+
+/// 小于这个大小的多半是测试片段/提示音，不传
+pub const MIN_MUSIC_SIZE: u64 = 500 * 1024;
+
+/// 手表上存音乐的目录名（佳明标准路径）
+pub const MUSIC_FOLDER: &str = "Music";
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// 当前用户家目录（运行时获取，不再写死）
+    pub home: PathBuf,
+    /// 要扫描的根目录，默认是家目录，可被命令行覆盖
+    pub roots: Vec<PathBuf>,
+    pub skip_dirs: Vec<String>,
+    pub min_size: u64,
+}
+
+impl Config {
+    /// 从环境变量 HOME 构造默认配置；额外目录由命令行传入。
+    pub fn discover(extra_roots: Vec<PathBuf>) -> Self {
+        let home = env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut roots = vec![home.clone()];
+        for r in extra_roots {
+            if !roots.contains(&r) {
+                roots.push(r);
+            }
+        }
+        Self {
+            home,
+            roots,
+            skip_dirs: SKIP_DIRS.iter().map(|s| s.to_string()).collect(),
+            min_size: MIN_MUSIC_SIZE,
+        }
+    }
+
+    pub fn should_skip(&self, name: &str) -> bool {
+        name.starts_with('.')
+            || self
+                .skip_dirs
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(name))
+    }
+}

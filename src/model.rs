@@ -1,0 +1,85 @@
+//! 通用数据结构。这一层不依赖任何 MTP 库，方便将来替换底层实现。
+
+use crate::folder::TargetFolder;
+use std::path::PathBuf;
+
+/// 一首待传的本地音乐。`fingerprint` 是内容指纹，用于去重和判断"是否已传"，
+/// 不依赖文件名——同一个内容换名字也能认出来。
+#[derive(Clone, Debug)]
+pub struct Song {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    /// 来源标注（家目录下第一层），仅用于界面区分
+    pub source: String,
+    /// 扩展名（小写，不含点）。由底层决定映射成哪个 MTP 文件类型
+    pub ext: String,
+    pub fingerprint: u64,
+}
+
+impl Song {
+    pub fn size_label(&self) -> String {
+        super::util::human(self.size)
+    }
+}
+
+/// 计划真正发给手表的文件：本地路径 + 手表上的最终文件名。
+/// 名字由 plan 层决定（可能被改写以避开佳明的幽灵条目 bug）。
+#[derive(Clone, Debug)]
+pub struct RemoteSong {
+    pub path: PathBuf,
+    pub local_name: String,
+    pub remote_name: String,
+    pub size: u64,
+    pub ext: String,
+    pub fingerprint: u64,
+}
+
+/// 手表某一目录里现有的文件
+#[derive(Clone, Debug)]
+pub struct StoredTrack {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct FolderContents {
+    pub folder: TargetFolder,
+    pub tracks: Vec<StoredTrack>,
+}
+
+/// 手表当前的概况
+#[derive(Clone, Debug)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub total: u64,
+    pub free: u64,
+    /// 三个媒体目录各自的内容
+    pub folders: Vec<FolderContents>,
+}
+
+impl DeviceInfo {
+    pub fn tracks(&self, folder: TargetFolder) -> &[StoredTrack] {
+        self.folders
+            .iter()
+            .find(|f| f.folder == folder)
+            .map(|f| f.tracks.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn track_count(&self, folder: TargetFolder) -> usize {
+        self.tracks(folder).len()
+    }
+
+    pub fn all_tracks(&self) -> usize {
+        self.folders.iter().map(|f| f.tracks.len()).sum()
+    }
+}
+
+/// 一次批量传输的结果
+#[derive(Debug, Default)]
+pub struct UploadReport {
+    pub ok: usize,
+    pub fail: usize,
+    pub failed: Vec<(String, String)>,
+}

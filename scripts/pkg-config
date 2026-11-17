@@ -1,0 +1,25 @@
+#!/bin/sh
+# 极简 pkg-config 替身：本系统 brew 装不上 pkgconf，这里只为 libmtp 提供必要参数。
+# 若将来装上了真正的 pkg-config，会自动优先用系统那个（本脚本只在 build.sh 里加到 PATH 最前）。
+case "$*" in
+  *libmtp*)
+    case "$1" in
+      --modversion) echo "1.1.23" ;;
+      --atleast-version)
+        required="$2"
+        case "$required" in
+          1.1.15|1.1.16|1.1.17|1.1.18|1.1.19|1.1.20|1.1.21|1.1.22|1.1.23) exit 0 ;;
+          *) exit 1 ;;
+        esac
+        ;;
+      --exists) exit 0 ;;
+      --cflags) echo "-I/opt/homebrew/Cellar/libmtp/1.1.23/include -I/opt/homebrew/include -framework IOKit" ;;
+      --libs) echo "-L/opt/homebrew/Cellar/libmtp/1.1.23/lib -L/opt/homebrew/lib -lmtp" ;;
+      --cflags-only-I) echo "-I/opt/homebrew/Cellar/libmtp/1.1.23/include -I/opt/homebrew/include" ;;
+      --libs-only-L) echo "-L/opt/homebrew/Cellar/libmtp/1.1.23/lib -L/opt/homebrew/lib" ;;
+      --libs-only-l) echo "-lmtp" ;;
+      *) echo "1.1.23" ;;
+    esac
+    ;;
+  *) exit 1 ;;
+esac

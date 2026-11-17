@@ -1,0 +1,244 @@
+//! 传输计划层：决定「这次到底传哪些、每个文件在手表上叫什么名字」。
+//!
+//! 这一层不碰 MTP，也不画界面，纯逻辑，所以能被单元测试覆盖。它解决的三个坑：
+//!   1. 手表上已经有一模一样的歌（文件名和大小都相同）→ 跳过，省时间。
+//!   2. 佳明的「幽灵条目」bug：某个文件名一旦在手表上出现过（哪怕后来删掉），
+//!      同名再传会被静默丢弃。所以重名必须换一个全新文件名（追加 " (2)"）。
+//!   3. 本地记录说传过、但手表上找不到 → 也跳过，除非用户显式要求重传。
+
+use crate::folder::TargetFolder;
+use crate::model::{RemoteSong, Song, StoredTrack};
+use crate::sent::SentLog;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    /// 手表上已经有同名同大小的文件
+    OnWatch,
+    /// 本地记录显示传过（用户可能后来手动删了）
+    SentBefore,
+}
+
+impl SkipReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OnWatch => "手表已有",
+            Self::SentBefore => "已传过",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Plan {
+    pub folder: TargetFolder,
+    pub send: Vec<RemoteSong>,
+    pub skipped: Vec<(String, SkipReason)>,
+}
+
+impl Plan {
+    pub fn send_bytes(&self) -> u64 {
+        self.send.iter().map(|s| s.size).sum()
+    }
+
+    pub fn skip_count(&self, reason: SkipReason) -> usize {
+        self.skipped.iter().filter(|(_, r)| *r == reason).count()
+    }
+}
+
+/// 把手表上不允许出现的字符替换掉，并去掉首尾空白/点（FAT 文件系统规则）。
+pub fn sanitize_remote_name(name: &str) -> String {
+    let mut cleaned = String::with_capacity(name.len());
+    for c in name.chars() {
+        let c = match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if (c as u32) < 0x20 => '_',
+            c => c,
+        };
+        cleaned.push(c);
+    }
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    let base = if trimmed.is_empty() { "track" } else { trimmed };
+    clamp_len(base, 120)
+}
+
+/// 超过长度上限时截断主干，保留扩展名（有些车机/手表对长文件名不友好）。
+fn clamp_len(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        return name.to_string();
+    }
+    let p = Path::new(name);
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext_part = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    let budget = max.saturating_sub(ext_part.chars().count());
+    let cut: String = stem.chars().take(budget).collect();
+    format!("{cut}{ext_part}")
+}
+
+/// 名字被占用时，依次试 "名字 (2).mp3"、"名字 (3).mp3" ……
+pub fn unique_name(name: &str, used: &HashSet<String>) -> String {
+    if !used.contains(&name.to_lowercase()) {
+        return name.to_string();
+    }
+    let p = Path::new(name);
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext_part = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    for n in 2..10_000u32 {
+        let cand = format!("{stem} ({n}){ext_part}");
+        if !used.contains(&cand.to_lowercase()) {
+            return cand;
+        }
+    }
+    format!("{stem}-{}{ext_part}", uid_suffix())
+}
+
+fn uid_suffix() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    format!("{nanos:09}")
+}
+
+/// 生成传输计划。`force` 为真时忽略「已在手表」和「已传过」两种跳过规则，
+/// 但仍会为每个文件分配不冲突的新名字，避免撞上佳明的幽灵条目。
+pub fn build_plan(
+    folder: TargetFolder,
+    songs: &[Song],
+    existing: &[StoredTrack],
+    sent: &SentLog,
+    force: bool,
+) -> Plan {
+    // 手表上现有文件：小写名 -> 大小（佳明文件系统不区分大小写）
+    let mut used: HashSet<String> = HashSet::with_capacity(existing.len());
+    let mut on_watch: HashMap<String, u64> = HashMap::with_capacity(existing.len());
+    for t in existing {
+        let key = t.name.to_lowercase();
+        used.insert(key.clone());
+        on_watch.insert(key, t.size);
+    }
+
+    let mut send = Vec::new();
+    let mut skipped = Vec::new();
+
+    for song in songs {
+        if !force {
+            if on_watch.get(&song.name.to_lowercase()) == Some(&song.size) {
+                skipped.push((song.name.clone(), SkipReason::OnWatch));
+                continue;
+            }
+            if sent.contains(song.fingerprint) {
+                skipped.push((song.name.clone(), SkipReason::SentBefore));
+                continue;
+            }
+        }
+
+        let base = sanitize_remote_name(&song.name);
+        let remote_name = unique_name(&base, &used);
+        used.insert(remote_name.to_lowercase());
+        send.push(RemoteSong {
+            path: song.path.clone(),
+            local_name: song.name.clone(),
+            remote_name,
+            size: song.size,
+            ext: song.ext.clone(),
+            fingerprint: song.fingerprint,
+        });
+    }
+
+    Plan { folder, send, skipped }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sent::SentLog;
+
+    fn song(name: &str, size: u64, fp: u64) -> Song {
+        Song {
+            path: format!("/tmp/{name}").into(),
+            name: name.to_string(),
+            size,
+            source: "test".into(),
+            ext: name.rsplit('.').next().unwrap_or("mp3").to_string(),
+            fingerprint: fp,
+        }
+    }
+
+    fn track(name: &str, size: u64) -> StoredTrack {
+        StoredTrack { name: name.to_string(), size }
+    }
+
+    fn empty_sent() -> SentLog {
+        let dir = std::env::temp_dir().join(format!("gm-plan-{}-{}", std::process::id(), uid_suffix()));
+        std::fs::create_dir_all(&dir).unwrap();
+        SentLog::load(dir.join("sent.txt"))
+    }
+
+    #[test]
+    fn skips_track_already_on_watch() {
+        let songs = vec![song("李志 - 关于郑州的记忆.mp3", 1234, 11)];
+        let existing = vec![track("李志 - 关于郑州的记忆.mp3", 1234)];
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &empty_sent(), false);
+        assert!(plan.send.is_empty());
+        assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
+    }
+
+    #[test]
+    fn renames_when_name_taken_but_size_differs() {
+        // 同名不同大小：不是同一首歌，必须换名，否则佳明会静默丢弃
+        let songs = vec![song("track.mp3", 999, 1)];
+        let existing = vec![track("track.mp3", 111)];
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &empty_sent(), false);
+        assert_eq!(plan.send.len(), 1);
+        assert_eq!(plan.send[0].remote_name, "track (2).mp3");
+    }
+
+    #[test]
+    fn two_new_songs_with_same_name_get_suffixes() {
+        let songs = vec![song("a.mp3", 10, 1), song("a.mp3", 20, 2)];
+        let plan = build_plan(TargetFolder::Podcasts, &songs, &[], &empty_sent(), false);
+        assert_eq!(plan.send[0].remote_name, "a.mp3");
+        assert_eq!(plan.send[1].remote_name, "a (2).mp3");
+    }
+
+    #[test]
+    fn skips_what_local_log_says_was_sent() {
+        let dir = std::env::temp_dir().join(format!("gm-plan2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sent.txt");
+        let mut sent = SentLog::load(path.clone());
+        sent.add_all([7u64].into_iter()).unwrap();
+        let songs = vec![song("b.mp3", 10, 7)];
+        let plan = build_plan(TargetFolder::Music, &songs, &[], &sent, false);
+        assert!(plan.send.is_empty());
+        assert_eq!(plan.skipped[0].1, SkipReason::SentBefore);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn force_resends_but_still_avoids_name_clash() {
+        let dir = std::env::temp_dir().join(format!("gm-plan3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sent = SentLog::load(dir.join("sent.txt"));
+        sent.add_all([3u64].into_iter()).unwrap();
+        let songs = vec![song("c.mp3", 10, 3)];
+        let existing = vec![track("c.mp3", 10)];
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &sent, true);
+        assert_eq!(plan.send.len(), 1);
+        assert_eq!(plan.send[0].remote_name, "c (2).mp3");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sanitizes_illegal_characters() {
+        assert_eq!(sanitize_remote_name("a:b/c\\d*?.mp3"), "a_b_c_d__.mp3");
+        assert_eq!(sanitize_remote_name("  .hidden  "), "hidden");
+        assert_eq!(sanitize_remote_name("   "), "track");
+    }
+
+    #[test]
+    fn keeps_chinese_names_intact() {
+        assert_eq!(sanitize_remote_name("李志 - 关于郑州的记忆.mp3"), "李志 - 关于郑州的记忆.mp3");
+    }
+}
