@@ -330,7 +330,7 @@ fn ui(frame: &mut ratatui::Frame, app: &mut App) {
         .split(frame.area());
 
     let title = Paragraph::new(Line::from(vec![
-        Span::styled("  Garmin 音乐管家 ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled("  Ferry · 渡 ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         Span::styled(
             "— Rust 驱动 · 自动跳过已传 · 重名自动改名",
             Style::default().fg(Color::DarkGray),

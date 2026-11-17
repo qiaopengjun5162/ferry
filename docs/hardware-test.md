@@ -29,7 +29,7 @@ mtp-detect | head -20
 ### 1. 读手表状态（只读，不改任何东西）
 
 ```bash
-./target/release/garmin-music info
+./target/release/ferry info
 ```
 
 预期：
@@ -48,7 +48,7 @@ mtp-detect | head -20
 ### 2. 空跑预览传输计划（只读）
 
 ```bash
-./target/release/garmin-music plan
+./target/release/ferry plan
 ```
 
 预期：显示「已跳过 X 首，待传 Y 首 / 大小」，并列出跳过的前 5 首。
@@ -59,7 +59,7 @@ mtp-detect | head -20
 
 ```bash
 # 只传一首：把其余歌临时移走，或直接用 --dir 指向只有一个文件的目录
-./target/release/garmin-music send --dir ~/某个只有一首歌的目录
+./target/release/ferry send --dir ~/某个只有一首歌的目录
 ```
 
 预期输出：
@@ -78,8 +78,8 @@ mtp-detect | head -20
 ### 5. 传剩下的
 
 ```bash
-./target/release/garmin-music plan     # 再看一次，确认数量
-./target/release/garmin-music send
+./target/release/ferry plan     # 再看一次，确认数量
+./target/release/ferry send
 ```
 
 大文件（比如 71MB 的合集 m4a）会慢，中途别拔线。
@@ -87,7 +87,7 @@ mtp-detect | head -20
 ### 6. 播客 / 有声书目录验证（可选，但这才是"学英语"的关键）
 
 ```bash
-./target/release/garmin-music send --folder podcasts --dir ~/某播客目录
+./target/release/ferry send --folder podcasts --dir ~/某播客目录
 ```
 
 传的时候注意看：工具会用 ffmpeg 复制一份、写入 `genre=Podcast` 标签再传（原文件不动）。

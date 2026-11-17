@@ -1,11 +1,11 @@
 [package]
-name = "garmin-music"
-version = "0.1.0"
+name = "ferry"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "把电脑里的音乐、播客、有声书传进佳明手表（Garmin MTP 传歌工具）"
+description = "Ferry · 渡 —— 把音乐、播客、有声书、运动数据摆渡过河，本地直传佳明手表，自带 AI 分析钥匙"
 license = "MIT"
-keywords = ["garmin", "mtp", "music", "cli", "tui"]
+keywords = ["garmin", "mtp", "media", "cli", "tui"]
 categories = ["command-line-utilities"]
 readme = "README.md"
 

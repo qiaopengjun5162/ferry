@@ -110,7 +110,7 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> anyhow::Result<boo
 fn temp_path(ext: &str) -> anyhow::Result<PathBuf> {
     let ext = if ext.is_empty() { "mp3" } else { ext };
     let file = tempfile::Builder::new()
-        .prefix("garmin-music-tag-")
+        .prefix("ferry-tag-")
         .suffix(&format!(".{ext}"))
         .rand_bytes(8)
         .tempfile()?;

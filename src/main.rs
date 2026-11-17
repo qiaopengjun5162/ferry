@@ -2,20 +2,20 @@
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use garmin_music::device::{probe, LibMtpDevice};
-use garmin_music::plan::{build_plan, SkipReason};
-use garmin_music::util::{human, print_report};
-use garmin_music::{Config, MusicDevice, SentLog, TargetFolder, scan_songs, tui};
+use ferry::device::{probe, LibMtpDevice};
+use ferry::plan::{build_plan, SkipReason};
+use ferry::util::{human, print_report};
+use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs, tui};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "garmin-music",
-    about = "Garmin 音乐管家 —— 把电脑里的音乐传进佳明手表",
+    name = "ferry",
+    about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
     long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
     version,
-    after_help = "示例:\n  garmin-music                     打开彩色界面\n  garmin-music scan                只扫描本地音乐\n  garmin-music plan --folder 播客  预览要传哪些播客\n  garmin-music send --dir ~/Podcasts --folder podcasts\n  garmin-music clean --yes         清空当前目标目录（真的删）"
+    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry clean --yes         清空当前目标目录（真的删）"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -64,7 +64,7 @@ fn main() -> Result<()> {
     let device: Arc<dyn MusicDevice> = Arc::new(LibMtpDevice);
     let sent = SentLog::load(SentLog::default_path(&cfg.home));
     if sent.bad_lines() > 0 {
-        eprintln!("提示：已传记录里有 {} 行损坏已忽略，可删除 ~/.garmin-music/sent.txt 重建", sent.bad_lines());
+        eprintln!("提示：已传记录里有 {} 行损坏已忽略，可删除 ~/.ferry/sent.txt 重建", sent.bad_lines());
     }
 
     let is_send = matches!(cli.command, Some(Command::Send));

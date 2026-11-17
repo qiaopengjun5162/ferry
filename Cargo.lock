@@ -362,6 +362,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "ferry"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytefmt",
+ "clap",
+ "crossterm",
+ "hex",
+ "libmtp-rs",
+ "ratatui",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -395,21 +410,6 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "garmin-music"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytefmt",
- "clap",
- "crossterm",
- "hex",
- "libmtp-rs",
- "ratatui",
- "sha2",
- "tempfile",
 ]
 
 [[package]]

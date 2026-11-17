@@ -20,7 +20,7 @@ pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "wav", "aac", "ogg", "wma"];
 pub const MIN_MUSIC_SIZE: u64 = 500 * 1024;
 
 /// 本地状态目录名（已传记录等都放在家目录下这个文件夹里）
-pub const APP_DIR_NAME: &str = ".garmin-music";
+pub const APP_DIR_NAME: &str = ".ferry";
 
 /// 写 ID3 标签用的外部命令名；缺失时降级为原文件传输
 pub const FFMPEG_BIN: &str = "ffmpeg";

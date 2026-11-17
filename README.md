@@ -1,6 +1,10 @@
-# Garmin 音乐管家
+# Ferry · 渡
 
-用 Rust 写的小工具，直接跟佳明手表对话传歌，绕开那个总卡死的 Garmin Express / Connect。
+**把音乐、播客、数据、AI 建议摆渡过河——不经过佳明的云，钥匙在你手里。**
+
+Ferry 是一个本地优先的小工具，插上数据线就能把你自己的文件送进佳明手表，绕开那个总卡死的 Garmin Express / Connect。它不需要佳明账号、不联网（除非你主动要用 AI 分析）、数据全在你自己电脑上。
+
+前身是 `garmin-music`。改叫 Ferry，因为它做的事早就不是"传歌"——它是一个**摆渡人**：音乐、播客、有声书是货，运动数据、AI 建议也是货，以后加什么新功能都装得下。
 
 适用于 Garmin Forerunner 265 Music 这类支持本地音乐的机型（其他支持 MTP 的佳明表基本也能用）。
 
@@ -37,10 +41,10 @@
 ```bash
 brew install libmtp        # 系统库，负责跟手表说 MTP
 cd <本项目目录>
-./build.sh --release       # 生成 ./target/release/garmin-music
+./build.sh --release       # 生成 ./target/release/ferry
 ```
 
-想在任何目录直接敲 `garmin-music`：
+想在任何目录直接敲 `ferry`：
 
 ```bash
 cargo install --path . --root ~/.local
@@ -64,7 +68,7 @@ cargo install --path . --root ~/.local
 ```bash
 cd <本项目目录>
 ./build.sh --release          # 第一次先编译
-./target/release/garmin-music
+./target/release/ferry
 ```
 
 ### 界面里怎么操作
@@ -90,18 +94,18 @@ cd <本项目目录>
 ## 命令行模式
 
 ```bash
-./target/release/garmin-music --help                     # 全部用法
-./target/release/garmin-music info                       # 手表容量 + 三个目录各有几首
-./target/release/garmin-music scan                       # 列出扫描到的音乐（扫整个家目录）
-./target/release/garmin-music plan                       # 预览：会传哪些、跳过哪些（不动手表）
-./target/release/garmin-music send                       # 真正开始传（传到 Music）
-./target/release/garmin-music send --folder podcasts      # 传到 Podcasts
-./target/release/garmin-music send --folder audiobooks    # 传到 Audiobooks
-./target/release/garmin-music send --force                # 忽略「已传过 / 已在手表」重传
-./target/release/garmin-music clean --folder podcasts     # 预览某个目录里的文件
-./target/release/garmin-music clean --folder podcasts --yes   # 清空该目录（真的要删才加 --yes）
-./target/release/garmin-music scan --dir ~/Downloads      # 只扫这一个目录（可多次 --dir）
-./target/release/garmin-music scan --dir=~/Downloads      # 也支持 --dir=路径 写法
+./target/release/ferry --help                     # 全部用法
+./target/release/ferry info                       # 手表容量 + 三个目录各有几首
+./target/release/ferry scan                       # 列出扫描到的音乐（扫整个家目录）
+./target/release/ferry plan                       # 预览：会传哪些、跳过哪些（不动手表）
+./target/release/ferry send                       # 真正开始传（传到 Music）
+./target/release/ferry send --folder podcasts      # 传到 Podcasts
+./target/release/ferry send --folder audiobooks    # 传到 Audiobooks
+./target/release/ferry send --force                # 忽略「已传过 / 已在手表」重传
+./target/release/ferry clean --folder podcasts     # 预览某个目录里的文件
+./target/release/ferry clean --folder podcasts --yes   # 清空该目录（真的要删才加 --yes）
+./target/release/ferry scan --dir ~/Downloads      # 只扫这一个目录（可多次 --dir）
+./target/release/ferry scan --dir=~/Downloads      # 也支持 --dir=路径 写法
 ```
 
 `plan` 是空跑：只读手表、不改任何东西，适合先看看会传多少、空间够不够。
@@ -138,7 +142,7 @@ cd <本项目目录>
 1. 手机上用播客 App 听到喜欢的单集 → 分享 → 导出音频文件，AirDrop 到 Mac
 2. 或者订阅的播客有 RSS，用 `yt-dlp <RSS地址>` / 任意播客下载工具批量下到本地
 3. 存到 `~/Podcasts/` 之类任意目录，然后：
-   `./target/release/garmin-music send --folder podcasts --dir ~/Podcasts`
+   `./target/release/ferry send --folder podcasts --dir ~/Podcasts`
 
 自动跳过已经传过的单集，所以每周把新单集丢进同一个文件夹，一条命令补齐即可。
 
@@ -188,7 +192,7 @@ src/
 - **跳过判断以手表实况为准**：先比对手表上现有文件名和大小，本地记录只是补充。
   这样换电脑、删了 `sent.txt` 也不会重复传。
 - **升级提示**：从旧版升级到 SHA-256 版本时，旧的 `sent.txt` 记录（旧算法）会被
-  自动忽略，**第一次会重传一轮**；之后就稳定了。想手动强制重来可删 `~/.garmin-music/sent.txt`。
+  自动忽略，**第一次会重传一轮**；之后就稳定了。想手动强制重来可删 `~/.ferry/sent.txt`。
 - **传输放后台线程**：MTP 传大文件很慢，界面靠 `mpsc` 收进度消息刷新，不会假死。
 - **换底层 MTP 库**（比如纯 Rust 的 `mtp-rs`）：只需新增一个 `MusicDevice` 实现，
   其余模块一行不用改。
@@ -226,5 +230,5 @@ src/
 
 - 手表上显示的歌名就是文件名（ID3 标签不影响显示的标题）
 - 传歌时别拔线
-- 想强制重传：`--force`，或删掉 `~/.garmin-music/sent.txt`
+- 想强制重传：`--force`，或删掉 `~/.ferry/sent.txt`
 - FLAC / OGG / OPUS 这类佳明不支持，传进去也放不出来，本工具默认不扫（只扫官方支持的格式）
