@@ -11,14 +11,15 @@
   - 支持 mp3 / m4a / wav / aac / ogg / wma（佳明官方支持的格式）
   - 自动跳过程序代码、缓存、隐藏目录里的测试音频；小于 500KB 的提示音不传
   - **自动内容去重**：同一首歌存了好几份（哪怕文件名不同）只留一份，优先保留名字干净的那份
-  - 也能用 `--dir` 追加任意扫描目录
+  - 也能用 `--dir` 只扫指定目录（给了 `--dir` 就不再扫家目录）
 - 键盘勾选要传的歌，回车一键传：
   - **自动跳过已在手表上的歌**（文件名 + 大小都和手表上一致才算同一首）
+  - **跨目录去重**：同一份内容已经在 Music 里了，就不会再复制进 Podcasts（除非手动勾选/`--force`）
   - **重名自动改名**：同名但内容不同的文件会存成 `名字 (2).mp3`，绕开佳明的「幽灵条目」bug
   - **传输有进度条**，界面不卡；传完自动刷新容量
   - **传完逐个核对**：重新读手表目录，确认每个文件真的落位（防止"接口说成功、文件却不在"）
 - 三个目标目录随便切：`Music`（歌）/ `Podcasts`（播客）/ `Audiobooks`（有声书）
-- 传完告诉你成功几首、失败几首
+- 传完告诉你成功几首、失败几首；还能用 `clean` 预览/清空某个目录
 
 ## 先说一个重要坑：佳明的「幽灵条目」bug
 
@@ -82,7 +83,8 @@ cd <本项目目录>
 列表右侧的标记含义：
 
 - `(待传)` —— 本次会传
-- `(手表已有)` —— 手表上已经有同名同大小的文件，跳过
+- `(手表已有)` —— 目标目录里已经有同名同大小的文件，跳过
+- `(其他目录已有)` —— 这份内容已经在手表的另一个目录里（比如 Music 里有了），跳过；想再放一份进当前目录就手动勾上它（勾选即明确要传）
 - `(已传过)` —— 本地记录里传过（可能你后来手动删了），跳过；想重传用 `--force`
 
 ## 命令行模式
@@ -90,16 +92,22 @@ cd <本项目目录>
 ```bash
 ./target/release/garmin-music --help                     # 全部用法
 ./target/release/garmin-music info                       # 手表容量 + 三个目录各有几首
-./target/release/garmin-music scan                       # 列出扫描到的音乐
+./target/release/garmin-music scan                       # 列出扫描到的音乐（扫整个家目录）
 ./target/release/garmin-music plan                       # 预览：会传哪些、跳过哪些（不动手表）
 ./target/release/garmin-music send                       # 真正开始传（传到 Music）
 ./target/release/garmin-music send --folder podcasts      # 传到 Podcasts
 ./target/release/garmin-music send --folder audiobooks    # 传到 Audiobooks
-./target/release/garmin-music send --force                # 忽略「已传过」记录重传
-./target/release/garmin-music scan --dir ~/Downloads      # 追加扫描目录
+./target/release/garmin-music send --force                # 忽略「已传过 / 已在手表」重传
+./target/release/garmin-music clean --folder podcasts     # 预览某个目录里的文件
+./target/release/garmin-music clean --folder podcasts --yes   # 清空该目录（真的要删才加 --yes）
+./target/release/garmin-music scan --dir ~/Downloads      # 只扫这一个目录（可多次 --dir）
 ```
 
 `plan` 是空跑：只读手表、不改任何东西，适合先看看会传多少、空间够不够。
+
+> **注意 `--dir` 的含义**：一旦给了 `--dir`，就**只扫你指定的目录**，不再扫整个家目录。
+> 这是故意的——否则 `send --dir ~/Podcasts` 会把你整个家目录的歌又全传一遍。
+> 想同时扫家目录 + 别的目录，就把家目录也写进 `--dir ~ --dir ~/Podcasts`。
 
 ## 听播客 / 学英语怎么放
 

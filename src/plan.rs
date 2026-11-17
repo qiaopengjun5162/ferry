@@ -14,8 +14,10 @@ use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkipReason {
-    /// 手表上已经有同名同大小的文件
+    /// 目标目录里已经有同名同大小的文件
     OnWatch,
+    /// 手表上别的目录（Music/Podcasts/Audiobooks）已经有这份内容
+    OnWatchOther,
     /// 本地记录显示传过（用户可能后来手动删了）
     SentBefore,
 }
@@ -24,6 +26,7 @@ impl SkipReason {
     pub fn label(self) -> &'static str {
         match self {
             Self::OnWatch => "手表已有",
+            Self::OnWatchOther => "其他目录已有",
             Self::SentBefore => "已传过",
         }
     }
@@ -102,10 +105,15 @@ fn uid_suffix() -> String {
 
 /// 生成传输计划。`force` 为真时忽略「已在手表」和「已传过」两种跳过规则，
 /// 但仍会为每个文件分配不冲突的新名字，避免撞上佳明的幽灵条目。
+///
+/// `existing` 是目标目录里现有的文件，`elsewhere` 是手表上另外两个目录的文件。
+/// 后者也参与跳过判断：同一份内容已经在 Music 里了，就不该再复制一份进 Podcasts
+/// （除非用户显式 force）。
 pub fn build_plan(
     folder: TargetFolder,
     songs: &[Song],
     existing: &[StoredTrack],
+    elsewhere: &[StoredTrack],
     sent: &SentLog,
     force: bool,
 ) -> Plan {
@@ -117,14 +125,26 @@ pub fn build_plan(
         used.insert(key.clone());
         on_watch.insert(key, t.size);
     }
+    let mut other_watch: HashMap<String, u64> = HashMap::with_capacity(elsewhere.len());
+    for t in elsewhere {
+        let key = t.name.to_lowercase();
+        if !on_watch.contains_key(&key) {
+            other_watch.insert(key, t.size);
+        }
+    }
 
     let mut send = Vec::new();
     let mut skipped = Vec::new();
 
     for song in songs {
         if !force {
-            if on_watch.get(&song.name.to_lowercase()) == Some(&song.size) {
+            let key = song.name.to_lowercase();
+            if on_watch.get(&key) == Some(&song.size) {
                 skipped.push((song.name.clone(), SkipReason::OnWatch));
+                continue;
+            }
+            if other_watch.get(&key) == Some(&song.size) {
+                skipped.push((song.name.clone(), SkipReason::OnWatchOther));
                 continue;
             }
             if sent.contains(song.fingerprint) {
@@ -179,7 +199,7 @@ mod tests {
     fn skips_track_already_on_watch() {
         let songs = vec![song("李志 - 关于郑州的记忆.mp3", 1234, 11)];
         let existing = vec![track("李志 - 关于郑州的记忆.mp3", 1234)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &empty_sent(), false);
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
         assert!(plan.send.is_empty());
         assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
     }
@@ -189,7 +209,7 @@ mod tests {
         // 同名不同大小：不是同一首歌，必须换名，否则佳明会静默丢弃
         let songs = vec![song("track.mp3", 999, 1)];
         let existing = vec![track("track.mp3", 111)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &empty_sent(), false);
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
         assert_eq!(plan.send.len(), 1);
         assert_eq!(plan.send[0].remote_name, "track (2).mp3");
     }
@@ -197,7 +217,7 @@ mod tests {
     #[test]
     fn two_new_songs_with_same_name_get_suffixes() {
         let songs = vec![song("a.mp3", 10, 1), song("a.mp3", 20, 2)];
-        let plan = build_plan(TargetFolder::Podcasts, &songs, &[], &empty_sent(), false);
+        let plan = build_plan(TargetFolder::Podcasts, &songs, &[], &[], &empty_sent(), false);
         assert_eq!(plan.send[0].remote_name, "a.mp3");
         assert_eq!(plan.send[1].remote_name, "a (2).mp3");
     }
@@ -210,7 +230,7 @@ mod tests {
         let mut sent = SentLog::load(path.clone());
         sent.add_all([7u64].into_iter()).unwrap();
         let songs = vec![song("b.mp3", 10, 7)];
-        let plan = build_plan(TargetFolder::Music, &songs, &[], &sent, false);
+        let plan = build_plan(TargetFolder::Music, &songs, &[], &[], &sent, false);
         assert!(plan.send.is_empty());
         assert_eq!(plan.skipped[0].1, SkipReason::SentBefore);
         std::fs::remove_dir_all(&dir).ok();
@@ -224,7 +244,7 @@ mod tests {
         sent.add_all([3u64].into_iter()).unwrap();
         let songs = vec![song("c.mp3", 10, 3)];
         let existing = vec![track("c.mp3", 10)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &sent, true);
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &sent, true);
         assert_eq!(plan.send.len(), 1);
         assert_eq!(plan.send[0].remote_name, "c (2).mp3");
         std::fs::remove_dir_all(&dir).ok();
@@ -247,9 +267,23 @@ mod tests {
         // 佳明文件系统不区分大小写，大小写不同也算同一首
         let songs = vec![song("Song.MP3", 100, 1)];
         let existing = vec![track("song.mp3", 100)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &empty_sent(), false);
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
         assert!(plan.send.is_empty());
         assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
+    }
+
+    #[test]
+    fn skips_when_present_in_another_folder() {
+        // 同一份内容已经在 Music 里，就不该再复制进 Podcasts（除非 force）
+        let songs = vec![song("x.mp3", 50, 9)];
+        let in_music = vec![track("x.mp3", 50)];
+        let plan = build_plan(TargetFolder::Podcasts, &songs, &[], &in_music, &empty_sent(), false);
+        assert!(plan.send.is_empty());
+        assert_eq!(plan.skipped[0].1, SkipReason::OnWatchOther);
+
+        // force 时允许放进另一个目录（用户明确要）
+        let forced = build_plan(TargetFolder::Podcasts, &songs, &[], &in_music, &empty_sent(), true);
+        assert_eq!(forced.send.len(), 1);
     }
 
     #[test]

@@ -17,14 +17,16 @@ fn usage() {
     println!("  garmin-music info                 读取手表容量与三个目录的内容");
     println!("  garmin-music plan                 预览：这次会传哪些、跳过哪些");
     println!("  garmin-music send                 真正开始传输");
+    println!("  garmin-music clean                预览某个目录里的文件（要删加 --yes）");
     println!();
     println!("选项:");
-    println!("  --dir <路径>      追加扫描目录（可多次指定，默认扫家目录）");
-    println!("  --folder <目录>   传到哪个目录: music | podcasts | audiobooks（默认 music）");
-    println!("  --force           忽略「已传过」记录，重传（会自动换名避开冲突）");
+    println!("  --dir <路径>      只扫这个目录（可多次指定；不写则扫整个家目录）");
+    println!("  --folder <目录>   目标目录: music | podcasts | audiobooks（默认 music）");
+    println!("  --force           忽略「已传过 / 已在手表」，重传（自动换名避开冲突）");
+    println!("  --yes             clean 时确认真的删除（不加只看预览）");
     println!("  -h, --help        显示本帮助");
     println!();
-    println!("说明: 默认扫描当前用户家目录，按内容去重、跳过手表上已存在的歌。");
+    println!("说明: 按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。");
 }
 
 struct Args {
@@ -32,6 +34,7 @@ struct Args {
     dirs: Vec<PathBuf>,
     folder: TargetFolder,
     force: bool,
+    yes: bool,
 }
 
 fn parse_args(raw: Vec<String>) -> std::result::Result<Args, String> {
@@ -40,6 +43,7 @@ fn parse_args(raw: Vec<String>) -> std::result::Result<Args, String> {
         dirs: Vec::new(),
         folder: TargetFolder::Music,
         force: false,
+        yes: false,
     };
     let mut i = 0;
     while i < raw.len() {
@@ -57,6 +61,10 @@ fn parse_args(raw: Vec<String>) -> std::result::Result<Args, String> {
             }
             "--force" => {
                 args.force = true;
+                i += 1;
+            }
+            "--yes" | "-y" => {
+                args.yes = true;
                 i += 1;
             }
             s if s.starts_with('-') => return Err(format!("不认识的选项: {s}")),
@@ -116,6 +124,43 @@ fn main() -> Result<()> {
             }
             Err(e) => println!("未连接手表：{e}"),
         },
+        Some("clean") => {
+            let info = match probe(device.as_ref()) {
+                Ok(w) => w,
+                Err(e) => {
+                    println!("未连接手表：{e}");
+                    return Ok(());
+                }
+            };
+            let tracks = info.tracks(args.folder);
+            if tracks.is_empty() {
+                println!("{} 目录是空的，没什么可删。", args.folder.dir_name());
+                return Ok(());
+            }
+            let bytes: u64 = tracks.iter().map(|t| t.size).sum();
+            println!(
+                "{}（{}）里有 {} 个文件 / {}：",
+                args.folder.dir_name(),
+                args.folder.label(),
+                tracks.len(),
+                human(bytes)
+            );
+            for t in tracks.iter().take(20) {
+                println!("  {:>9}  {}", human(t.size), t.name);
+            }
+            if tracks.len() > 20 {
+                println!("  …… 还有 {} 个", tracks.len() - 20);
+            }
+            if !args.yes {
+                println!("\n这是预览，**什么都没删**。确认要清空这个目录，就在命令后加 --yes");
+                return Ok(());
+            }
+            let names: Vec<String> = tracks.iter().map(|t| t.name.clone()).collect();
+            match device.remove(args.folder, &names) {
+                Ok(n) => println!("\n已删除 {n} 个文件，释放 {}", human(bytes)),
+                Err(e) => println!("删除失败：{e}"),
+            }
+        }
         Some("plan") | Some("send") => {
             let is_send = args.command.as_deref() == Some("send");
             let (songs, removed) = scan_songs(&cfg);
@@ -129,7 +174,14 @@ fn main() -> Result<()> {
                 }
             };
 
-            let plan = build_plan(args.folder, &songs, info.tracks(args.folder), &sent, args.force);
+            let plan = build_plan(
+                args.folder,
+                &songs,
+                info.tracks(args.folder),
+                &info.other_tracks(args.folder),
+                &sent,
+                args.force,
+            );
             println!(
                 "目标目录: {}（{}）  已跳过 {} 首，待传 {} 首 / {}",
                 args.folder.dir_name(),
@@ -138,6 +190,17 @@ fn main() -> Result<()> {
                 plan.send.len(),
                 human(plan.send_bytes())
             );
+            if plan.skip_count(SkipReason::OnWatch) > 0
+                || plan.skip_count(SkipReason::OnWatchOther) > 0
+                || plan.skip_count(SkipReason::SentBefore) > 0
+            {
+                println!(
+                    "  跳过明细: 手表本目录已有 {} 首，其他目录已有 {} 首，已传过 {} 首",
+                    plan.skip_count(SkipReason::OnWatch),
+                    plan.skip_count(SkipReason::OnWatchOther),
+                    plan.skip_count(SkipReason::SentBefore)
+                );
+            }
             if plan.send_bytes() > info.free {
                 println!(
                     "⚠ 手表剩余空间只有 {}，装不下这么多，建议分批传。",

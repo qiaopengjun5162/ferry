@@ -98,10 +98,18 @@ impl App {
         }
     }
 
+    fn other_tracks(&self) -> Vec<crate::model::StoredTrack> {
+        match &self.watch {
+            Ok(w) => w.other_tracks(self.folder),
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// 重算每首歌的状态和默认勾选（已在手表 / 已传过的不勾）
     fn recompute(&mut self) {
         let existing = self.existing_tracks();
-        let plan = build_plan(self.folder, &self.songs, &existing, &self.sent, false);
+        let elsewhere = self.other_tracks();
+        let plan = build_plan(self.folder, &self.songs, &existing, &elsewhere, &self.sent, false);
         let skipped: HashMap<&str, SkipReason> =
             plan.skipped.iter().map(|(n, r)| (n.as_str(), *r)).collect();
         self.status = self.songs.iter().map(|s| skipped.get(s.name.as_str()).copied()).collect();
@@ -170,8 +178,9 @@ impl App {
         }
 
         let existing = self.existing_tracks();
+        let elsewhere = self.other_tracks();
         // force = true：勾选就是用户的明确意图，重名会自动改名为 "xxx (2).mp3"
-        let plan = build_plan(self.folder, &songs, &existing, &self.sent, true);
+        let plan = build_plan(self.folder, &songs, &existing, &elsewhere, &self.sent, true);
         if plan.send.is_empty() {
             self.message = "这些歌手表上都有了".into();
             return;

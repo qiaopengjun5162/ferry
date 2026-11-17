@@ -55,6 +55,9 @@ pub trait MusicDevice: Send + Sync {
         folder: TargetFolder,
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<UploadReport>;
+
+    /// 删除指定目录里的若干文件（按名字，大小写不敏感），返回删掉的数量。
+    fn remove(&self, folder: TargetFolder, names: &[String]) -> Result<usize>;
 }
 
 pub struct LibMtpDevice;
@@ -197,6 +200,34 @@ impl MusicDevice for LibMtpDevice {
         }
 
         Ok(report)
+    }
+
+    fn remove(&self, folder: TargetFolder, names: &[String]) -> Result<usize> {
+        if names.is_empty() {
+            return Ok(0);
+        }
+        let mut device = open_device()?;
+        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+
+        let want: std::collections::HashSet<String> =
+            names.iter().map(|n| n.to_lowercase()).collect();
+        let mut removed = 0usize;
+        {
+            let pool = device.storage_pool();
+            let (_, storage) = pool.iter().next().context("手表无存储")?;
+            let Some(id) = find_folder_id(storage, folder.dir_name()) else {
+                return Ok(0);
+            };
+            for f in storage.files_and_folders(Parent::Folder(id)) {
+                if matches!(f.ftype(), Filetype::Folder) {
+                    continue;
+                }
+                if want.contains(&f.name().to_lowercase()) && f.delete().is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        Ok(removed)
     }
 }
 

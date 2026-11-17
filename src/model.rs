@@ -74,6 +74,15 @@ impl DeviceInfo {
     pub fn all_tracks(&self) -> usize {
         self.folders.iter().map(|f| f.tracks.len()).sum()
     }
+
+    /// 除指定目录外，另外两个目录里的文件（用于「这份内容已经存在别处」的判断）
+    pub fn other_tracks(&self, folder: TargetFolder) -> Vec<StoredTrack> {
+        self.folders
+            .iter()
+            .filter(|f| f.folder != folder)
+            .flat_map(|f| f.tracks.iter().cloned())
+            .collect()
+    }
 }
 
 /// 一次批量传输的结果

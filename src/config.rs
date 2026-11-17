@@ -33,15 +33,21 @@ pub struct Config {
 }
 
 impl Config {
-    /// 从环境变量 HOME 构造默认配置；额外目录由命令行传入。
+    /// 从环境变量 HOME 构造默认配置。
+    /// 命令行用 `--dir` 指定了目录时，**只扫这些目录**（否则会把整个家目录
+    /// 又扫一遍，`--dir ~/Podcasts` 这种用法会意外传走一屋子歌）。
     pub fn discover(extra_roots: Vec<PathBuf>) -> Self {
         let home = env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let mut roots = vec![home.clone()];
-        for r in extra_roots {
-            if !roots.contains(&r) {
-                roots.push(r);
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if extra_roots.is_empty() {
+            roots.push(home.clone());
+        } else {
+            for r in extra_roots {
+                if !roots.contains(&r) {
+                    roots.push(r);
+                }
             }
         }
         Self {
