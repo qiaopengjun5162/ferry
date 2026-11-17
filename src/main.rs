@@ -16,7 +16,7 @@ use std::sync::Arc;
     about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
     long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
     version,
-    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry clean --yes         清空当前目标目录（真的删）"
+    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -49,6 +49,8 @@ enum Command {
     Plan,
     /// 真正开始传输
     Send,
+    /// 主动巡检：把传过的歌从手表读回，重新校验内容是否完好
+    Verify,
     /// 预览某个目录里的文件（要删加 --yes）
     Clean,
 }
@@ -92,6 +94,32 @@ fn main() -> Result<()> {
                     f.tracks.len(),
                     human(f.tracks.iter().map(|t| t.size).sum())
                 );
+            }
+        }
+        Some(Command::Verify) => {
+            let w = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+            let ledger = Ledger::open(&cfg.home, &w.serial)?;
+            let targets = ledger.confirmed_targets();
+            if targets.is_empty() {
+                println!("账本里还没有校验通过的记录。先用 send 传几首歌，再来巡检。");
+                return Ok(());
+            }
+            println!("开始巡检 {} 首（从手表读回逐字节校验，稍候）…", targets.len());
+            let mut last = 0usize;
+            let report = device.verify(&targets, &mut |cur, all, name| {
+                if cur != last {
+                    println!("[{cur}/{all}] {name}");
+                    last = cur;
+                }
+            })?;
+            ferry::util::print_verify_report(&report);
+            if !report.is_clean() {
+                return Err(anyhow::anyhow!(
+                    "巡检发现问题：丢失 {} 首，内容不符 {} 首，无法读回 {} 首",
+                    report.missing.len(),
+                    report.corrupt.len(),
+                    report.unreadable.len()
+                ));
             }
         }
         Some(Command::Clean) => {
@@ -205,13 +233,14 @@ fn main() -> Result<()> {
             print_report(&report, total);
 
             // 只有读回哈希校验一致的，才算真正成功：confirm 进账本 + 记进已传记录。
-            // 失败/丢失/哈希不符的都不记，下次会用新名字重传。
+            // 账本记「表上真实字节哈希」(content_hash) 供 verify 巡检比对；
+            // sent.txt 记「原始文件指纹」(fingerprint) 供跨目录内容去重。两者不能混用。
             let mut sent = sent;
             if !report.verified.is_empty() {
-                for (name, fp) in &report.verified {
-                    ledger.confirm(name, *fp)?;
+                for v in &report.verified {
+                    ledger.confirm(&v.name, v.content_hash)?;
                 }
-                sent.add_all(report.verified.iter().map(|(_, fp)| *fp))?;
+                sent.add_all(report.verified.iter().map(|v| v.fingerprint))?;
             }
         }
     }

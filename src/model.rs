@@ -88,6 +88,17 @@ impl DeviceInfo {
     }
 }
 
+/// 一首读回校验通过的文件，带两种哈希，各归各用：
+/// - `fingerprint`：原始文件指纹，写进 sent.txt 做内容去重（内容一样换名也认得出）
+/// - `content_hash`：真正发到手表上的那份字节的哈希。播客/有声书会先写 genre 标签，
+///   字节已变，所以校验和巡检都必须以它为准，不能用原始指纹。
+#[derive(Clone, Debug)]
+pub struct VerifiedUpload {
+    pub name: String,
+    pub fingerprint: [u8; 32],
+    pub content_hash: [u8; 32],
+}
+
 /// 一次批量传输的结果
 #[derive(Debug, Default)]
 pub struct UploadReport {
@@ -99,9 +110,8 @@ pub struct UploadReport {
     pub missing: Vec<String>,
     /// 读回内容与本地不一致的文件（(名字, 说明)）—— 比"不在"更隐蔽的损坏
     pub mismatch: Vec<(String, String)>,
-    /// 读回哈希校验通过的文件：(手表上的名字, 内容 SHA-256)。
-    /// 只有这里面的才写进账本 confirm / 已传记录。
-    pub verified: Vec<(String, [u8; 32])>,
+    /// 读回逐字节校验通过的文件。只有这里面的才写进账本 confirm / 已传记录。
+    pub verified: Vec<VerifiedUpload>,
     /// 非致命提示（例如 ffmpeg 不可用、genre 标签没写成、读回被跳过）
     pub notes: Vec<String>,
 }
@@ -120,5 +130,46 @@ impl UploadReport {
     /// 全部成功且一个没丢
     pub fn is_clean(&self) -> bool {
         self.fail == 0 && self.missing.is_empty() && self.mismatch.is_empty()
+    }
+}
+
+/// 一次主动巡检（ferry verify）的结果：把账本里确认过的文件逐个读回重新验一遍。
+#[derive(Debug, Default)]
+pub struct VerifyReport {
+    /// 账本里记录、应当还在手表上的文件数
+    pub expected: usize,
+    /// 读回内容与账本记录完全一致
+    pub ok: usize,
+    /// 账本说传过、但手表上找不到了（被删 / 幽灵 / 换表）
+    pub missing: Vec<String>,
+    /// 手表上有、但读回内容与账本记录不符（内容被改坏 / 传错）
+    pub corrupt: Vec<(String, String)>,
+    /// 读回通道不可用，只确认了文件存在，没能校验内容
+    pub unreadable: Vec<(String, String)>,
+}
+
+impl VerifyReport {
+    /// 一切正常：该在的都在，内容都对
+    pub fn is_clean(&self) -> bool {
+        self.missing.is_empty() && self.corrupt.is_empty() && self.unreadable.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_report_clean_only_when_nothing_wrong() {
+        let mut r = VerifyReport { expected: 3, ok: 3, ..Default::default() };
+        assert!(r.is_clean());
+        r.missing.push("gone.mp3".into());
+        assert!(!r.is_clean(), "丢失一首就不干净");
+        r.missing.clear();
+        r.corrupt.push(("bad.mp3".into(), "hash 不符".into()));
+        assert!(!r.is_clean(), "内容不符也不干净");
+        r.corrupt.clear();
+        r.unreadable.push(("x.mp3".into(), "读回失败".into()));
+        assert!(!r.is_clean(), "无法读回同样算问题");
     }
 }

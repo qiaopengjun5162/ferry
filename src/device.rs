@@ -2,7 +2,9 @@
 //! 当前用 libmtp-rs 实现；将来换 mtp-rs 只需新增一个实现，其余模块不用改。
 
 use crate::folder::TargetFolder;
-use crate::model::{DeviceInfo, FolderContents, RemoteSong, StoredTrack, UploadReport};
+use crate::model::{
+    DeviceInfo, FolderContents, RemoteSong, StoredTrack, UploadReport, VerifiedUpload, VerifyReport,
+};
 use crate::tag;
 use anyhow::{Context, Result};
 use libmtp_rs::chrono::Utc;
@@ -70,6 +72,34 @@ fn hash_local_file(path: &std::path::Path) -> Option<[u8; 32]> {
     crate::scanner::content_fingerprint(path)
 }
 
+/// 按对象 id 从手表把文件流式读回，算 SHA-256。
+/// 读回 0 字节视为异常（别把空文件当成一致），错误以字符串返回供上层降级处理。
+fn readback_hash(
+    device: &MtpDevice,
+    storage_id: u32,
+    object_id: u32,
+) -> std::result::Result<[u8; 32], String> {
+    let pool = device.storage_pool();
+    let storage = pool.by_id(storage_id).ok_or_else(|| "无存储，无法读回校验".to_string())?;
+    let mut hasher = Sha256::new();
+    let mut total_read = 0usize;
+    let r = storage.get_file_to_handler(object_id, |chunk| {
+        hasher.update(chunk);
+        total_read += chunk.len();
+        HandlerReturn::Ok(chunk.len() as u32)
+    });
+    match r {
+        Ok(()) if total_read > 0 => {
+            let d = hasher.finalize();
+            let mut out = [0u8; 32];
+            out.copy_from_slice(&d);
+            Ok(out)
+        }
+        Ok(()) => Err("读回 0 字节".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// 抽象的手表接口。UI 只依赖这个 trait，不关心底层是哪个 MTP 库。
 /// 实现必须是 Send + Sync：界面可以把传输放到后台线程，不卡住画面。
 pub trait MusicDevice: Send + Sync {
@@ -86,6 +116,14 @@ pub trait MusicDevice: Send + Sync {
 
     /// 删除指定目录里的若干文件（按名字，大小写不敏感），返回删掉的数量。
     fn remove(&self, folder: TargetFolder, names: &[String]) -> Result<usize>;
+
+    /// 主动巡检：把账本里确认过的文件从手表逐个读回，重新算哈希和账本记录比对。
+    /// 用于回答"我传上去的歌，现在还好好的吗"——不依赖本地文件是否还在。
+    fn verify(
+        &self,
+        targets: &[(String, [u8; 32])],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<VerifyReport>;
 }
 
 pub struct LibMtpDevice;
@@ -257,42 +295,18 @@ impl MusicDevice for LibMtpDevice {
                 continue;
             }
 
-            // 再读回逐字节核对（第二道关，更严格）
-            let readback: std::result::Result<[u8; 32], String> = {
-                let pool = device.storage_pool();
-                match pool.by_id(storage_id) {
-                    None => Err("无存储，无法读回校验".into()),
-                    Some(storage) => {
-                        let mut hasher = Sha256::new();
-                        let mut total_read = 0usize;
-                        let r = storage.get_file_to_handler(object_id, |chunk| {
-                            hasher.update(chunk);
-                            total_read += chunk.len();
-                            HandlerReturn::Ok(chunk.len() as u32)
-                        });
-                        match r {
-                            Ok(()) => {
-                                let d = hasher.finalize();
-                                let mut out = [0u8; 32];
-                                out.copy_from_slice(&d);
-                                // 读回 0 字节视为异常，别把空文件当成"内容一致"
-                                if total_read == 0 {
-                                    Err("读回 0 字节".into())
-                                } else {
-                                    Ok(out)
-                                }
-                            }
-                            Err(e) => Err(e.to_string()),
-                        }
-                    }
-                }
-            };
+            // 再读回逐字节核对（第二道关，更严格），复用和 verify 相同的读回函数
+            let readback = readback_hash(&device, storage_id, object_id);
 
             match readback {
                 Ok(remote_hash) if remote_hash == local_hash => {
-                    // verified 携带原始文件指纹（不是带标签副本的哈希），
-                    // 供上层写 sent.txt / 账本 confirm 用同一个稳定口径。
-                    report.verified.push((name, original_fp));
+                    // 携带两个哈希：content_hash 用于账本 confirm 和 verify 巡检（对的是
+                    // 实际发到表上的字节）；fingerprint 用于 sent.txt 去重（对的是原始文件）。
+                    report.verified.push(VerifiedUpload {
+                        name,
+                        fingerprint: original_fp,
+                        content_hash: local_hash,
+                    });
                 }
                 Ok(remote_hash) => {
                     report.mismatch.push((
@@ -341,6 +355,60 @@ impl MusicDevice for LibMtpDevice {
             }
         }
         Ok(removed)
+    }
+
+    fn verify(
+        &self,
+        targets: &[(String, [u8; 32])],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<VerifyReport> {
+        let mut device = open_device()?;
+        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        let storage_id = select_storage(&device)?;
+
+        // 先把三个媒体目录里的所有文件按「小写名 -> 对象 id」建索引，
+        // 离开借用块后拿到一堆裸 u32，方便逐个读回（读回每次都要重新借 storage_pool）。
+        // 用小写做 key：账本名字和手表显示的大小写偶尔会有出入。
+        let mut on_watch: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+        {
+            let pool = device.storage_pool();
+            let storage = pool.by_id(storage_id).context("手表无存储")?;
+            for folder in TargetFolder::ALL {
+                if let Some(fid) = find_folder_id(storage, folder.dir_name()) {
+                    for f in storage.files_and_folders(Parent::Folder(fid)) {
+                        if !matches!(f.ftype(), Filetype::Folder) {
+                            on_watch.insert(f.name().to_lowercase(), f.id());
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut report = VerifyReport { expected: targets.len(), ..Default::default() };
+        let total = targets.len();
+        for (idx, (name, expected_hash)) in targets.iter().enumerate() {
+            on_progress(idx + 1, total, name);
+
+            let Some(&object_id) = on_watch.get(&name.to_lowercase()) else {
+                report.missing.push(name.clone());
+                continue;
+            };
+
+            match readback_hash(&device, storage_id, object_id) {
+                Ok(h) if h == *expected_hash => report.ok += 1,
+                Ok(h) => report.corrupt.push((
+                    name.clone(),
+                    format!(
+                        "内容与账本记录不符（账本 {} / 手表 {}）",
+                        hex::encode(expected_hash),
+                        hex::encode(h)
+                    ),
+                )),
+                Err(e) => report.unreadable.push((name.clone(), e)),
+            }
+        }
+
+        Ok(report)
     }
 }
 

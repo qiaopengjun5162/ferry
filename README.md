@@ -109,6 +109,7 @@ cd <本项目目录>
 ./target/release/ferry send --folder podcasts      # 传到 Podcasts
 ./target/release/ferry send --folder audiobooks    # 传到 Audiobooks
 ./target/release/ferry send --force                # 忽略「已传过 / 已在手表」重传
+./target/release/ferry verify                      # 主动巡检：把传过的歌读回校验一遍
 ./target/release/ferry clean --folder podcasts     # 预览某个目录里的文件
 ./target/release/ferry clean --folder podcasts --yes   # 清空该目录（真的要删才加 --yes）
 ./target/release/ferry scan --dir ~/Downloads      # 只扫这一个目录（可多次 --dir）
@@ -116,6 +117,23 @@ cd <本项目目录>
 ```
 
 `plan` 是空跑：只读手表、不改任何东西，适合先看看会传多少、空间够不够。
+
+### `verify` 主动巡检：传过的歌还好好的吗？
+
+传歌时 Ferry 已经把每首歌**读回逐字节校验**过，并把结果记在账本里。`verify` 就是拿这份记录再去问一遍手表：
+
+```bash
+./target/release/ferry verify
+```
+
+它会把账本里所有"确认传成功"的歌，从手表**重新读回、重新算哈希**，和记录比对，然后告诉你：
+
+- **内容完好** —— 还在、字节也和传上去时一模一样
+- **丢失** —— 账本记着传过，但手表上找不到了（可能你手动删了，或换了块表）
+- **内容不符** —— 文件在，但内容和传上去时不一样（建议 `--force` 重传）
+- **无法读回** —— 只确认了文件在，个别固件不让读回，没法校验内容
+
+它**不依赖你电脑上的本地文件**——哪怕原歌已经删了，照样能查手表上的健康度。有问题时命令以非零退出码结束，方便你放进定时脚本里定期体检。
 
 出错会正确报错：参数写错、没连手表、删除失败等，程序会以**非零退出码**结束（便于脚本判断），不会再"假装成功"。写ID3标签用的 ffmpeg 若卡住会在 120 秒后自动终止，不会挂死整个传输。
 

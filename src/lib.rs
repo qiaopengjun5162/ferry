@@ -23,7 +23,10 @@ pub use config::Config;
 pub use device::{LibMtpDevice, MusicDevice};
 pub use folder::TargetFolder;
 pub use ledger::{Ledger, LedgerEvent};
-pub use model::{DeviceInfo, FolderContents, RemoteSong, Song, StoredTrack, UploadReport};
+pub use model::{
+    DeviceInfo, FolderContents, RemoteSong, Song, StoredTrack, UploadReport, VerifiedUpload,
+    VerifyReport,
+};
 pub use plan::{build_plan, Plan, SkipReason};
 pub use scanner::{dedup_by_content, scan_songs};
 pub use sent::SentLog;

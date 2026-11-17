@@ -264,15 +264,16 @@ impl App {
         match res {
             Ok(rep) => {
                 // 只有读回哈希校验一致的，才 confirm 进账本 + 写已传记录。
+                // 账本记表上真实字节哈希(content_hash)，sent.txt 记原始指纹(fingerprint)。
                 if !rep.verified.is_empty() {
                     if let Some(ledger) = self.ledger.as_mut() {
-                        for (name, fp) in &rep.verified {
-                            if let Err(e) = ledger.confirm(name, *fp) {
+                        for v in &rep.verified {
+                            if let Err(e) = ledger.confirm(&v.name, v.content_hash) {
                                 self.message = format!("写入账本失败：{e}");
                             }
                         }
                     }
-                    let _ = self.sent.add_all(rep.verified.iter().map(|(_, fp)| *fp));
+                    let _ = self.sent.add_all(rep.verified.iter().map(|v| v.fingerprint));
                 }
                 let hash_ok = rep.hash_verified();
                 let mismatch = rep.mismatch.len();

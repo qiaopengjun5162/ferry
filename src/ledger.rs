@@ -130,7 +130,9 @@ impl Ledger {
         Ok(name)
     }
 
-    /// 读回校验成功后确认。只有 confirm 过的名字才算"真正传成功"。
+    /// 读回校验成功后确认。`sha256` 必须是「实际发到手表上那份字节」的哈希，
+    /// 而不是原始文件指纹——播客会先写 genre 标签，两者字节不同。
+    /// 只有 confirm 过的名字才算"真正传成功"，也是 verify 巡检的比对基准。
     pub fn confirm(&mut self, name: &str, sha256: [u8; 32]) -> Result<()> {
         let event = LedgerEvent::Confirm {
             name: name.to_string(),
@@ -140,6 +142,19 @@ impl Ledger {
         self.append(&event)?;
         self.confirmed.push((name.to_string(), hex::encode(sha256)));
         Ok(())
+    }
+
+    /// 取出所有已确认、应当还在手表上的 (名字, 内容哈希)，供 ferry verify 巡检。
+    /// hex 解码失败的行跳过（老账本/坏行不致命）。
+    pub fn confirmed_targets(&self) -> Vec<(String, [u8; 32])> {
+        self.confirmed
+            .iter()
+            .filter_map(|(name, hex_str)| {
+                let raw = hex::decode(hex_str).ok()?;
+                let arr: [u8; 32] = raw.try_into().ok()?;
+                Some((name.clone(), arr))
+            })
+            .collect()
     }
 
     /// 这份内容是否被 confirm 过（sha256 匹配才算，名字变了也认得出同一内容）
@@ -344,6 +359,46 @@ mod tests {
         assert_eq!(parse_seq("pl000042-song.mp3"), Some(42));
         assert_eq!(parse_seq("pl000001-x.m4a"), Some(1));
         assert_eq!(parse_seq("weird"), None);
+    }
+
+    #[test]
+    fn confirmed_targets_roundtrip_hash_for_verify() {
+        let home = temp_home();
+        let mut ledger = Ledger::open(&home, "VERIFY1").unwrap();
+        let name = ledger.reserve("Song", "mp3", fp(1), "Music").unwrap();
+        let content_hash = fp(200);
+        ledger.confirm(&name, content_hash).unwrap();
+
+        let targets = ledger.confirmed_targets();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].0, name);
+        assert_eq!(targets[0].1, content_hash, "confirm 的哈希要能原样取回供 verify 比对");
+
+        // 注意：verify 基准是 content_hash，不是 reserve 时的原始指纹 fp(1)
+        assert_ne!(targets[0].1, fp(1));
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn confirmed_targets_skips_bad_hex_rows() {
+        let home = temp_home();
+        let dir = home.join(crate::config::APP_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ledger-VERIFY2.jsonl");
+        std::fs::write(
+            &path,
+            format!(
+                "{{\"event\":\"confirm\",\"name\":\"pl000001-ok.mp3\",\"sha256\":\"{}\",\"ts\":1}}\n\
+                 {{\"event\":\"confirm\",\"name\":\"pl000002-bad.mp3\",\"sha256\":\"zz\",\"ts\":2}}\n",
+                hex::encode(fp(7))
+            ),
+        )
+        .unwrap();
+        let ledger = Ledger::open(&home, "VERIFY2").unwrap();
+        let targets = ledger.confirmed_targets();
+        assert_eq!(targets.len(), 1, "坏 hex 行被跳过，不致命");
+        assert_eq!(targets[0].1, fp(7));
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
