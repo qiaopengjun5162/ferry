@@ -499,6 +499,9 @@ pub fn run(cfg: &Config, device: Arc<dyn MusicDevice>, sent: SentLog, folder: Ta
         for name in &rep.missing {
             println!("  未出现 {name}（手表静默丢弃，下次运行会自动换个名字重传）");
         }
+        for note in &rep.notes {
+            println!("  提示  {note}");
+        }
     }
     result
 }

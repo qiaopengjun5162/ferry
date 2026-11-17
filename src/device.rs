@@ -3,6 +3,7 @@
 
 use crate::folder::TargetFolder;
 use crate::model::{DeviceInfo, FolderContents, RemoteSong, StoredTrack, UploadReport};
+use crate::tag;
 use anyhow::{Context, Result};
 use libmtp_rs::chrono::Utc;
 use libmtp_rs::device::raw::detect_raw_devices;
@@ -129,7 +130,14 @@ impl MusicDevice for LibMtpDevice {
         for (idx, item) in items.iter().enumerate() {
             on_progress(idx + 1, total, &item.remote_name);
 
-            let md = match File::open(&item.path).and_then(|f| f.metadata()) {
+            // 播客/有声书：复制一份并写入 genre 标签（佳明靠它分类），
+            // 音乐目录直接用原文件。StagedFile 离开作用域会自动删临时副本。
+            let staged = tag::stage(item, folder);
+            if let Some(note) = &staged.note {
+                report.notes.push(note.clone());
+            }
+
+            let md = match File::open(&staged.path).and_then(|f| f.metadata()) {
                 Ok(m) => m,
                 Err(e) => {
                     report.fail += 1;
@@ -154,7 +162,7 @@ impl MusicDevice for LibMtpDevice {
                         };
                         storage
                             .send_file_from_path_with_callback(
-                                &item.path,
+                                &staged.path,
                                 Parent::Folder(parent_id),
                                 meta,
                                 |_sent, _all| CallbackReturn::Continue,

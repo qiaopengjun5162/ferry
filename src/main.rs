@@ -254,6 +254,9 @@ fn main() -> Result<()> {
             for name in &report.missing {
                 println!("  未出现 {name}（手表静默丢弃，下次运行会自动换个名字重传）");
             }
+            for note in &report.notes {
+                println!("  提示  {note}");
+            }
 
             // 只把真正落到手表上的记进已传记录，免得下次误判
             if report.verified() > 0 {

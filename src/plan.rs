@@ -103,6 +103,17 @@ fn uid_suffix() -> String {
     format!("{nanos:09}")
 }
 
+/// 判断本地文件大小是否与手表上的一致。
+/// 播客/有声书在上传时会写入 ID3 genre 标签，实测文件只变大几个字节；
+/// 这里留 1KB 容差，避免下次把同一首歌误判成不同文件、改名重传。
+/// 音乐目录不写标签，仍用精确比对。
+fn size_matches(local: u64, on_watch: u64, folder: TargetFolder) -> bool {
+    match folder {
+        TargetFolder::Music => local == on_watch,
+        TargetFolder::Podcasts | TargetFolder::Audiobooks => local.abs_diff(on_watch) <= 1024,
+    }
+}
+
 /// 生成传输计划。`force` 为真时忽略「已在手表」和「已传过」两种跳过规则，
 /// 但仍会为每个文件分配不冲突的新名字，避免撞上佳明的幽灵条目。
 ///
@@ -139,11 +150,11 @@ pub fn build_plan(
     for song in songs {
         if !force {
             let key = song.name.to_lowercase();
-            if on_watch.get(&key) == Some(&song.size) {
+            if on_watch.get(&key).is_some_and(|&sz| size_matches(song.size, sz, folder)) {
                 skipped.push((song.name.clone(), SkipReason::OnWatch));
                 continue;
             }
-            if other_watch.get(&key) == Some(&song.size) {
+            if other_watch.get(&key).is_some_and(|&sz| size_matches(song.size, sz, folder)) {
                 skipped.push((song.name.clone(), SkipReason::OnWatchOther));
                 continue;
             }
@@ -284,6 +295,21 @@ mod tests {
         // force 时允许放进另一个目录（用户明确要）
         let forced = build_plan(TargetFolder::Podcasts, &songs, &[], &in_music, &empty_sent(), true);
         assert_eq!(forced.send.len(), 1);
+    }
+
+    #[test]
+    fn tagged_size_difference_still_counts_as_same_track() {
+        // 播客文件打 genre 标签后变大几百字节，下次不该被当成不同歌重传
+        let songs = vec![song("英语播客.mp3", 1_000_000, 5)];
+        let existing = vec![track("英语播客.mp3", 1_000_400)]; // 打了标签，大 400 字节
+        let podcast = build_plan(TargetFolder::Podcasts, &songs, &existing, &[], &empty_sent(), false);
+        assert!(podcast.send.is_empty(), "播客目录应容差跳过");
+        assert_eq!(podcast.skipped[0].1, SkipReason::OnWatch);
+
+        // 音乐目录不写标签，差 400 字节就是不同的歌，必须换名重传
+        let music = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        assert_eq!(music.send.len(), 1, "音乐目录仍精确比对");
+        assert_eq!(music.send[0].remote_name, "英语播客 (2).mp3");
     }
 
     #[test]

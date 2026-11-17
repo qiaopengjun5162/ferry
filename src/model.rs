@@ -94,6 +94,8 @@ pub struct UploadReport {
     pub failed: Vec<(String, String)>,
     /// 接口说成功、但传完在手表目录里找不到的文件（佳明幽灵条目或写入被吞）
     pub missing: Vec<String>,
+    /// 非致命提示（例如 ffmpeg 不可用、genre 标签没写成）
+    pub notes: Vec<String>,
 }
 
 impl UploadReport {
