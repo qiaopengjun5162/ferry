@@ -10,6 +10,7 @@
 pub mod config;
 pub mod device;
 pub mod folder;
+pub mod ledger;
 pub mod model;
 pub mod plan;
 pub mod scanner;
@@ -21,6 +22,7 @@ pub mod util;
 pub use config::Config;
 pub use device::{LibMtpDevice, MusicDevice};
 pub use folder::TargetFolder;
+pub use ledger::{Ledger, LedgerEvent};
 pub use model::{DeviceInfo, FolderContents, RemoteSong, Song, StoredTrack, UploadReport};
 pub use plan::{build_plan, Plan, SkipReason};
 pub use scanner::{dedup_by_content, scan_songs};

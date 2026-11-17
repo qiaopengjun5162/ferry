@@ -3,6 +3,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use ferry::device::{probe, LibMtpDevice};
+use ferry::ledger::{Ledger, reserve_names};
 use ferry::plan::{build_plan, SkipReason};
 use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs, tui};
@@ -128,7 +129,7 @@ fn main() -> Result<()> {
 
             let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
 
-            let plan = build_plan(
+            let mut plan = build_plan(
                 folder,
                 &songs,
                 info.tracks(folder),
@@ -188,6 +189,11 @@ fn main() -> Result<()> {
                 return Ok(());
             }
 
+            // 传输前先给每首歌烧一个永不复用的新名字（借鉴 pelican 的账本）。
+            // 这样即使歌被删过、名字在手表上"出现过"，也不会撞上幽灵条目 bug。
+            let mut ledger = Ledger::open(&cfg.home, &info.serial)?;
+            reserve_names(&mut ledger, &mut plan.send, folder.dir_name())?;
+
             let total = plan.send.len();
             let mut last = 0usize;
             let report = device.upload(&plan.send, folder, &mut |cur, all, name| {
@@ -198,22 +204,14 @@ fn main() -> Result<()> {
             })?;
             print_report(&report, total);
 
-            // 只把真正落到手表上的记进已传记录，免得下次误判
-            if report.verified() > 0 {
-                let bad: std::collections::HashSet<&str> = report
-                    .failed
-                    .iter()
-                    .map(|(n, _)| n.as_str())
-                    .chain(report.missing.iter().map(|n| n.as_str()))
-                    .collect();
-                let ok: Vec<[u8; 32]> = plan
-                    .send
-                    .iter()
-                    .filter(|s| !bad.contains(s.remote_name.as_str()))
-                    .map(|s| s.fingerprint)
-                    .collect();
-                let mut sent = sent;
-                sent.add_all(ok.into_iter())?;
+            // 只有读回哈希校验一致的，才算真正成功：confirm 进账本 + 记进已传记录。
+            // 失败/丢失/哈希不符的都不记，下次会用新名字重传。
+            let mut sent = sent;
+            if !report.verified.is_empty() {
+                for (name, fp) in &report.verified {
+                    ledger.confirm(name, *fp)?;
+                }
+                sent.add_all(report.verified.iter().map(|(_, fp)| *fp))?;
             }
         }
     }

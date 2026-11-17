@@ -12,7 +12,9 @@ use libmtp_rs::object::filetypes::Filetype;
 use libmtp_rs::object::Object;
 use libmtp_rs::storage::files::FileMetadata;
 use libmtp_rs::storage::{Parent, Storage, StorageType};
-use libmtp_rs::util::CallbackReturn;
+use libmtp_rs::util::{CallbackReturn, HandlerReturn};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs::File;
 
 /// 把扩展名映射成 MTP 文件类型
@@ -61,6 +63,11 @@ fn select_storage(device: &MtpDevice) -> Result<u32> {
     };
     candidates.sort_by(|a, b| rank(b.1).cmp(&rank(a.1)).then_with(|| b.2.cmp(&a.2)));
     Ok(candidates[0].0)
+}
+
+/// 流式计算本地文件的 SHA-256（复用 scanner 的实现，保持口径一致）。
+fn hash_local_file(path: &std::path::Path) -> Option<[u8; 32]> {
+    crate::scanner::content_fingerprint(path)
 }
 
 /// 抽象的手表接口。UI 只依赖这个 trait，不关心底层是哪个 MTP 库。
@@ -120,7 +127,15 @@ impl MusicDevice for LibMtpDevice {
             (total, free, folders)
         };
 
-        Ok(DeviceInfo { name, total, free, folders })
+        // 序列号用于账本分片：每台手表一个独立账本，互不干扰。
+        // 拿不到时用友好名兜底（极少数固件不暴露 serial），保证账本仍可用。
+        let serial = device
+            .serial_number()
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| name.clone());
+
+        Ok(DeviceInfo { name, serial, total, free, folders })
     }
 
     fn upload(
@@ -147,7 +162,8 @@ impl MusicDevice for LibMtpDevice {
         };
 
         let mut report = UploadReport::default();
-        let mut sent_ok: Vec<String> = Vec::with_capacity(items.len());
+        // 传成功的文件：(名字, 实际发出去那份的哈希, 设备对象 id, 原始文件指纹)
+        let mut sent_ok: Vec<(String, [u8; 32], u32, [u8; 32])> = Vec::with_capacity(items.len());
         let total = items.len();
         for (idx, item) in items.iter().enumerate() {
             on_progress(idx + 1, total, &item.remote_name);
@@ -159,6 +175,18 @@ impl MusicDevice for LibMtpDevice {
                 report.notes.push(note.clone());
             }
 
+            // 基准哈希 = 实际发出去的这份文件的哈希。
+            // 注意不能用 item.fingerprint（那是原始文件）：播客打过 genre 标签后
+            // 内容变了，读回要和「真正发出去的字节」比，不然永远对不上。
+            let local_hash = match hash_local_file(&staged.path) {
+                Some(h) => h,
+                None => {
+                    report.fail += 1;
+                    report.failed.push((item.remote_name.clone(), "读取本地文件失败".into()));
+                    continue;
+                }
+            };
+
             let md = match File::open(&staged.path).and_then(|f| f.metadata()) {
                 Ok(m) => m,
                 Err(e) => {
@@ -169,11 +197,10 @@ impl MusicDevice for LibMtpDevice {
             };
             let modification_date = md.modified().map(|t| t.into()).unwrap_or_else(|_| Utc::now());
 
-            // 在块内完成发送并立即消费结果，避免借用逃逸出 pool 生命周期
-            let result: std::result::Result<(), String> = {
+            // 发送并拿到对象 id；借用块结束后 id 是裸 u32，可跨 pool 借用使用。
+            let send_result: std::result::Result<u32, String> = {
                 let pool = device.storage_pool();
-                let storage = pool.by_id(storage_id);
-                match storage {
+                match pool.by_id(storage_id) {
                     None => Err("无存储".into()),
                     Some(storage) => {
                         let meta = FileMetadata {
@@ -189,16 +216,16 @@ impl MusicDevice for LibMtpDevice {
                                 meta,
                                 |_sent, _all| CallbackReturn::Continue,
                             )
-                            .map(|_| ())
+                            .map(|f| f.id())
                             .map_err(|e| e.to_string())
                     }
                 }
             };
 
-            match result {
-                Ok(()) => {
+            match send_result {
+                Ok(object_id) => {
                     report.ok += 1;
-                    sent_ok.push(item.remote_name.clone());
+                    sent_ok.push((item.remote_name.clone(), local_hash, object_id, item.fingerprint));
                 }
                 Err(e) => {
                     report.fail += 1;
@@ -207,24 +234,79 @@ impl MusicDevice for LibMtpDevice {
             }
         }
 
-        // 传完再读一遍目录，逐个确认文件真的出现在手表上。
-        // 佳明的幽灵条目 bug 就是"接口说成功、文件其实不在"，只靠返回值看不出来。
-        if !sent_ok.is_empty() {
-            let present: std::collections::HashSet<String> = {
+        // 逐首读回校验：把刚传上去的文件读回来，流式算 sha256 与本地基准比对。
+        // 只有逐字节一致才算真正成功；"接口说成功"或"文件在表上"都不足以证明内容没坏。
+        // 读回失败（某些固件会卡）不致命：降级为"只确认存在"，并给出提示。
+        let mut present: HashSet<String> = HashSet::new();
+        {
+            let pool = device.storage_pool();
+            if let Some(storage) = pool.by_id(storage_id) {
+                present = storage
+                    .files_and_folders(Parent::Folder(parent_id))
+                    .into_iter()
+                    .filter(|f| !matches!(f.ftype(), Filetype::Folder))
+                    .map(|f| f.name().to_lowercase())
+                    .collect();
+            }
+        }
+
+        for (name, local_hash, object_id, original_fp) in sent_ok {
+            // 先确认文件真的存在于目录里（幽灵条目第一道关）
+            if !present.contains(&name.to_lowercase()) {
+                report.missing.push(name);
+                continue;
+            }
+
+            // 再读回逐字节核对（第二道关，更严格）
+            let readback: std::result::Result<[u8; 32], String> = {
                 let pool = device.storage_pool();
                 match pool.by_id(storage_id) {
-                    Some(storage) => storage
-                        .files_and_folders(Parent::Folder(parent_id))
-                        .into_iter()
-                        .filter(|f| !matches!(f.ftype(), Filetype::Folder))
-                        .map(|f| f.name().to_lowercase())
-                        .collect(),
-                    None => std::collections::HashSet::new(),
+                    None => Err("无存储，无法读回校验".into()),
+                    Some(storage) => {
+                        let mut hasher = Sha256::new();
+                        let mut total_read = 0usize;
+                        let r = storage.get_file_to_handler(object_id, |chunk| {
+                            hasher.update(chunk);
+                            total_read += chunk.len();
+                            HandlerReturn::Ok(chunk.len() as u32)
+                        });
+                        match r {
+                            Ok(()) => {
+                                let d = hasher.finalize();
+                                let mut out = [0u8; 32];
+                                out.copy_from_slice(&d);
+                                // 读回 0 字节视为异常，别把空文件当成"内容一致"
+                                if total_read == 0 {
+                                    Err("读回 0 字节".into())
+                                } else {
+                                    Ok(out)
+                                }
+                            }
+                            Err(e) => Err(e.to_string()),
+                        }
+                    }
                 }
             };
-            for name in sent_ok {
-                if !present.contains(&name.to_lowercase()) {
-                    report.missing.push(name);
+
+            match readback {
+                Ok(remote_hash) if remote_hash == local_hash => {
+                    // verified 携带原始文件指纹（不是带标签副本的哈希），
+                    // 供上层写 sent.txt / 账本 confirm 用同一个稳定口径。
+                    report.verified.push((name, original_fp));
+                }
+                Ok(remote_hash) => {
+                    report.mismatch.push((
+                        name,
+                        format!(
+                            "读回内容与本地不一致（本地 {} / 手表 {}）",
+                            hex::encode(local_hash),
+                            hex::encode(remote_hash)
+                        ),
+                    ));
+                }
+                Err(e) => {
+                    // 读回通道不可用：降级为"只确认存在"，明确告知，不误报成功也不算校验过
+                    report.notes.push(format!("「{name}」无法读回校验（{e}），仅确认文件存在，未写入校验记录"));
                 }
             }
         }

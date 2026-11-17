@@ -31,28 +31,25 @@ pub fn avg_song_size(sizes: impl Iterator<Item = u64>) -> u64 {
 ///
 /// `total` 为本次计划要传的首数，为 0 时不显示「共 N 首」。
 pub fn print_report(rep: &UploadReport, total: usize) {
-    if total > 0 {
-        println!(
-            "完成：确认写入 {} 首，失败 {} 首，未出现在手表上 {} 首（共 {total} 首）",
-            rep.verified(),
-            rep.fail,
-            rep.missing.len()
-        );
-    } else {
-        println!(
-            "本次传输：确认写入 {} 首，失败 {} 首，未出现在手表上 {} 首",
-            rep.verified(),
-            rep.fail,
-            rep.missing.len()
-        );
-    }
+    let suffix = if total > 0 { format!("（共 {total} 首）") } else { String::new() };
+    println!(
+        "完成{}：读回校验一致 {} 首，失败 {} 首，未出现 {} 首，内容不符 {} 首{suffix}",
+        if total > 0 { "" } else { "本次传输" },
+        rep.hash_verified(),
+        rep.fail,
+        rep.missing.len(),
+        rep.mismatch.len()
+    );
     for (name, err) in &rep.failed {
-        println!("  失败  {name} —— {err}");
+        println!("  失败    {name} —— {err}");
     }
     for name in &rep.missing {
-        println!("  未出现 {name}（手表静默丢弃，下次运行会自动换个名字重传）");
+        println!("  未出现  {name}（手表静默丢弃，下次会用新名字重传）");
+    }
+    for (name, err) in &rep.mismatch {
+        println!("  内容不符 {name} —— {err}（下次会用新名字重传）");
     }
     for note in &rep.notes {
-        println!("  提示  {note}");
+        println!("  提示    {note}");
     }
 }

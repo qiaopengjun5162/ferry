@@ -53,6 +53,8 @@ pub struct FolderContents {
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
     pub name: String,
+    /// 设备序列号，账本按它分片（每台手表一个账本）
+    pub serial: String,
     pub total: u64,
     pub free: u64,
     /// 三个媒体目录各自的内容
@@ -95,18 +97,28 @@ pub struct UploadReport {
     pub failed: Vec<(String, String)>,
     /// 接口说成功、但传完在手表目录里找不到的文件（佳明幽灵条目或写入被吞）
     pub missing: Vec<String>,
-    /// 非致命提示（例如 ffmpeg 不可用、genre 标签没写成）
+    /// 读回内容与本地不一致的文件（(名字, 说明)）—— 比"不在"更隐蔽的损坏
+    pub mismatch: Vec<(String, String)>,
+    /// 读回哈希校验通过的文件：(手表上的名字, 内容 SHA-256)。
+    /// 只有这里面的才写进账本 confirm / 已传记录。
+    pub verified: Vec<(String, [u8; 32])>,
+    /// 非致命提示（例如 ffmpeg 不可用、genre 标签没写成、读回被跳过）
     pub notes: Vec<String>,
 }
 
 impl UploadReport {
-    /// 真正在手表上确认存在的文件数
+    /// 真正在手表上确认存在的文件数（旧口径：只看在不在）
     pub fn verified(&self) -> usize {
         self.ok.saturating_sub(self.missing.len())
     }
 
+    /// 读回逐字节校验通过的文件数（新口径，最严格）
+    pub fn hash_verified(&self) -> usize {
+        self.verified.len()
+    }
+
     /// 全部成功且一个没丢
     pub fn is_clean(&self) -> bool {
-        self.fail == 0 && self.missing.is_empty()
+        self.fail == 0 && self.missing.is_empty() && self.mismatch.is_empty()
     }
 }

@@ -1,0 +1,360 @@
+//! 文件名账本：解决佳明的「幽灵条目」bug。
+//!
+//! 背景：佳明手表有个坑——某个文件名一旦在手表上出现过（哪怕后来删了），
+//! 再用同名传进去会被静默丢弃、不报错。所以「永不复用文件名」是唯一根治办法。
+//!
+//! 做法：每台手表一个账本文件（按序列号区分），append-only 的 JSONL。
+//! 每次上传前先 `reserve` 一个全局递增的新名字（烧掉，永不复用），
+//! 传完读回校验一致再 `confirm`。进程崩溃也没关系：名字已经烧掉，不会复用；
+//! 内容没 confirm，下次会重传（用另一个新名字），绝不会留下幽灵条目。
+//!
+//! 本模块只管「文件名」这一件事，不碰 MTP、不碰内容去重（那是 sent.rs 的职责）。
+
+use anyhow::{Context, Result};
+use crate::model::RemoteSong;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// 账本里的一行事件。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum LedgerEvent {
+    /// 上传前登记：烧掉一个文件名。sha256 是「将要发出去的那份内容」的哈希。
+    Reserve {
+        name: String,
+        sha256: String,
+        folder: String,
+        ts: i64,
+    },
+    /// 读回校验成功后确认：这个名字 + 内容确实落在表上了。
+    Confirm {
+        name: String,
+        sha256: String,
+        ts: i64,
+    },
+}
+
+/// 一台手表的文件名账本（内存视图 + 磁盘 JSONL）。
+#[derive(Debug)]
+pub struct Ledger {
+    path: PathBuf,
+    /// 已分配过的全部名字（小写），无论是否 confirm —— 永不复用
+    taken: HashSet<String>,
+    /// 已 confirm 的 (名字, sha256)，用于判断"这份内容确实传成功过"
+    confirmed: Vec<(String, String)>,
+    /// 下一个序号（从 1 开始，全局递增）
+    next_seq: u64,
+}
+
+impl Ledger {
+    /// 打开（或新建）某台手表的账本。serial 会被清洗成安全的文件名片段。
+    pub fn open(home: &Path, serial: &str) -> Result<Self> {
+        let safe_serial: String = serial
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let dir = home.join(crate::config::APP_DIR_NAME);
+        std::fs::create_dir_all(&dir)
+            .with_context(|| format!("创建账本目录失败: {}", dir.display()))?;
+        let path = dir.join(format!("ledger-{safe_serial}.jsonl"));
+
+        let mut taken = HashSet::new();
+        let mut confirmed = Vec::new();
+        let mut next_seq = 1u64;
+
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                match serde_json::from_str::<LedgerEvent>(line) {
+                    Ok(LedgerEvent::Reserve { name, .. }) => {
+                        taken.insert(name.to_lowercase());
+                        // 序号从名字前缀 pl000123- 里恢复，保证重启后不倒退
+                        if let Some(seq) = parse_seq(&name) {
+                            next_seq = next_seq.max(seq + 1);
+                        }
+                    }
+                    Ok(LedgerEvent::Confirm { name, sha256, .. }) => {
+                        if let Some(seq) = parse_seq(&name) {
+                            next_seq = next_seq.max(seq + 1);
+                        }
+                        taken.insert(name.to_lowercase());
+                        confirmed.push((name, sha256));
+                    }
+                    Err(_) => {
+                        // 坏行不致命：跳过并告警，不阻断传输
+                        eprintln!("提示：账本 {} 有一行无法解析，已跳过", path.display());
+                    }
+                }
+            }
+        }
+
+        Ok(Self { path, taken, confirmed, next_seq })
+    }
+
+    /// 分配并烧掉一个新名字。名字形如 `pl000042-干净歌名.mp3`。
+    /// 调用方应在真正发送前调用；一旦调用，这个名字就永不再给别人。
+    pub fn reserve(
+        &mut self,
+        base: &str,
+        ext: &str,
+        sha256: [u8; 32],
+        folder: &str,
+    ) -> Result<String> {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let clean = sanitize_name(base);
+        let ext = if ext.is_empty() { "mp3" } else { ext };
+        let name = format!("pl{seq:06}-{clean}.{ext}");
+
+        // 极端情况下（同名清洗后撞车）继续往后找，绝不复用
+        let mut name = name;
+        while self.taken.contains(&name.to_lowercase()) {
+            let seq = self.next_seq;
+            self.next_seq += 1;
+            name = format!("pl{seq:06}-{clean}.{ext}");
+        }
+
+        let event = LedgerEvent::Reserve {
+            name: name.clone(),
+            sha256: hex::encode(sha256),
+            folder: folder.to_string(),
+            ts: now_millis(),
+        };
+        self.append(&event)?;
+        self.taken.insert(name.to_lowercase());
+        Ok(name)
+    }
+
+    /// 读回校验成功后确认。只有 confirm 过的名字才算"真正传成功"。
+    pub fn confirm(&mut self, name: &str, sha256: [u8; 32]) -> Result<()> {
+        let event = LedgerEvent::Confirm {
+            name: name.to_string(),
+            sha256: hex::encode(sha256),
+            ts: now_millis(),
+        };
+        self.append(&event)?;
+        self.confirmed.push((name.to_string(), hex::encode(sha256)));
+        Ok(())
+    }
+
+    /// 这份内容是否被 confirm 过（sha256 匹配才算，名字变了也认得出同一内容）
+    pub fn is_sent(&self, sha256: [u8; 32]) -> bool {
+        let hex = hex::encode(sha256);
+        self.confirmed.iter().any(|(_, s)| *s == hex)
+    }
+
+    /// 这个名字是否已被占用（我们分配过的，一律不再用）
+    pub fn is_name_taken(&self, name: &str) -> bool {
+        self.taken.contains(&name.to_lowercase())
+    }
+
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn append(&self, event: &LedgerEvent) -> Result<()> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).with_context(|| "创建账本目录失败")?;
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .with_context(|| format!("打开账本失败: {}", self.path.display()))?;
+        let mut line = serde_json::to_string(event).context("序列化账本事件失败")?;
+        line.push('\n');
+        f.write_all(line.as_bytes()).context("写入账本失败")?;
+        // 尽力刷盘：确保崩溃时已烧掉的名字不会丢
+        let _ = f.sync_all();
+        Ok(())
+    }
+}
+
+/// 给一批待传歌曲烧上新名字：把每首的 remote_name 换成账本分配的
+/// 永不复用名，并把 (新名字 -> 原始指纹) 返回给调用方，供传完 confirm。
+/// 必须在真正发送前调用（先烧名，崩溃也不复用）。
+pub fn reserve_names(
+    ledger: &mut Ledger,
+    items: &mut [RemoteSong],
+    folder: &str,
+) -> Result<Vec<(String, [u8; 32])>> {
+    let mut pending = Vec::with_capacity(items.len());
+    for item in items.iter_mut() {
+        let name = ledger.reserve(&item.local_name, &item.ext, item.fingerprint, folder)?;
+        item.remote_name = name.clone();
+        pending.push((name, item.fingerprint));
+    }
+    Ok(pending)
+}
+
+/// 从 `pl000042-xxx.mp3` 里解析出序号 42
+fn parse_seq(name: &str) -> Option<u64> {
+    let digits: String = name
+        .chars()
+        .skip(2)
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}
+
+/// 清洗歌名：佳明不接受的路径/控制字符换成下划线，控制长度。
+fn sanitize_name(base: &str) -> String {
+    // 纯字符串处理，不经过 Path::file_stem —— 后者会把歌名里的 '/' 当路径分隔符，
+    // 导致 "a/b.mp3" 只剩下 "b"，不符合"坏字符换下划线"的预期。
+    let cleaned: String = base
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    // 去掉结尾的扩展名（如 .mp3），因为账本命名会再拼一次 ext
+    let stem = cleaned
+        .rsplit_once('.')
+        .filter(|(pre, ext)| !pre.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.len() <= 5)
+        .map(|(pre, _)| pre)
+        .unwrap_or(&cleaned);
+    let trimmed = stem.trim().trim_matches('.');
+    let truncated: String = trimmed.chars().take(80).collect();
+    if truncated.is_empty() {
+        "track".to_string()
+    } else {
+        truncated
+    }
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_home() -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "ferry-ledger-{}-{}",
+            std::process::id(),
+            n
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn fp(n: u8) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        out[0] = n;
+        out
+    }
+
+    #[test]
+    fn reserve_burns_name_and_survives_reopen() {
+        let home = temp_home();
+        let name1;
+        {
+            let mut ledger = Ledger::open(&home, "SERIAL-001").unwrap();
+            name1 = ledger.reserve("My Song", "mp3", fp(1), "Music").unwrap();
+            assert!(name1.starts_with("pl000001-"));
+            assert!(name1.ends_with(".mp3"));
+            assert!(ledger.is_name_taken(&name1));
+            assert!(!ledger.is_sent(fp(1)), "reserve 还不算已传");
+        }
+        {
+            let mut ledger = Ledger::open(&home, "SERIAL-001").unwrap();
+            let name2 = ledger.reserve("My Song", "mp3", fp(1), "Music").unwrap();
+            assert_ne!(name1, name2, "重启后必须分配新名字，不能复用");
+            assert!(name2.starts_with("pl000002-"), "序号应从账本恢复到 2");
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn confirm_marks_content_sent_by_hash() {
+        let home = temp_home();
+        let mut ledger = Ledger::open(&home, "SER2").unwrap();
+        let name = ledger.reserve("Track", "m4a", fp(9), "Podcasts").unwrap();
+        ledger.confirm(&name, fp(9)).unwrap();
+        assert!(ledger.is_sent(fp(9)), "confirm 后内容算已传");
+        assert!(!ledger.is_sent(fp(8)), "别的内容不算");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn crashed_reserve_name_never_reused() {
+        let home = temp_home();
+        let mut ledger = Ledger::open(&home, "SER3").unwrap();
+        let burned = ledger.reserve("Same", "mp3", fp(3), "Music").unwrap();
+        // 模拟崩溃：没有 confirm，直接重开
+        drop(ledger);
+        let mut ledger = Ledger::open(&home, "SER3").unwrap();
+        let again = ledger.reserve("Same", "mp3", fp(3), "Music").unwrap();
+        assert_ne!(burned, again, "崩溃残留的名字也不能复用");
+        assert!(!ledger.is_sent(fp(3)), "没有 confirm 就不算已传，会重发");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn different_serial_has_separate_ledger() {
+        let home = temp_home();
+        let a = Ledger::open(&home, "WATCH-A").unwrap();
+        let b = Ledger::open(&home, "WATCH-B").unwrap();
+        assert_ne!(a.path(), b.path(), "不同手表用不同账本文件");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn sanitize_handles_bad_characters() {
+        let s = sanitize_name("  a/b:c*?\"<>|.mp3  ");
+        assert!(!s.contains('/'));
+        assert!(!s.contains(':'));
+        assert!(!s.contains('*'));
+        assert!(!s.contains('?'));
+        assert!(!s.contains('"'));
+        assert!(!s.ends_with(".mp3"), "扩展名应被剥掉，账本会重新拼");
+        assert!(s.starts_with("a_b_c_"), "坏字符应换成下划线");
+    }
+
+    #[test]
+    fn parse_seq_reads_prefix() {
+        assert_eq!(parse_seq("pl000042-song.mp3"), Some(42));
+        assert_eq!(parse_seq("pl000001-x.m4a"), Some(1));
+        assert_eq!(parse_seq("weird"), None);
+    }
+
+    #[test]
+    fn bad_line_does_not_break_load() {
+        let home = temp_home();
+        let dir = home.join(crate::config::APP_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ledger-SER4.jsonl");
+        std::fs::write(&path, "not json\n{\"event\":\"reserve\",\"name\":\"pl000005-x.mp3\",\"sha256\":\"aa\",\"folder\":\"Music\",\"ts\":1}\n").unwrap();
+        let ledger = Ledger::open(&home, "SER4").unwrap();
+        assert_eq!(ledger.next_seq(), 6, "坏行被跳过，好行的序号仍生效");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}

@@ -4,6 +4,7 @@
 use crate::config::Config;
 use crate::device::{probe, MusicDevice};
 use crate::folder::TargetFolder;
+use crate::ledger::{Ledger, reserve_names};
 use crate::model::{DeviceInfo, Song, UploadReport};
 use crate::plan::{build_plan, SkipReason};
 use crate::scanner::scan_songs;
@@ -37,15 +38,17 @@ struct Job {
     total: usize,
     done: usize,
     current: String,
-    /// 本次发出去的文件（手表上的名字, 内容指纹 SHA-256），传完后据此写已传记录
-    pending: Vec<(String, [u8; 32])>,
 }
 
 struct App {
     device: Arc<dyn MusicDevice>,
+    /// 用户家目录，用于打开按设备分片的账本
+    home: std::path::PathBuf,
     watch: std::result::Result<DeviceInfo, String>,
     songs: Vec<Song>,
     sent: SentLog,
+    /// 本次传输的账本：start_upload 时打开并烧名，poll_job 完成后 confirm
+    ledger: Option<Ledger>,
     /// 每首歌的状态：None 表示本次会传，Some 表示被跳过及原因
     status: Vec<Option<SkipReason>>,
     folder: TargetFolder,
@@ -62,6 +65,7 @@ struct App {
 impl App {
     fn new(
         device: Arc<dyn MusicDevice>,
+        home: std::path::PathBuf,
         sent: SentLog,
         folder: TargetFolder,
         songs: Vec<Song>,
@@ -74,10 +78,12 @@ impl App {
         }
         let mut app = Self {
             device,
+            home,
             watch,
             status: vec![None; songs.len()],
             songs,
             sent,
+            ledger: None,
             folder,
             list_state,
             marked: HashSet::new(),
@@ -185,9 +191,6 @@ impl App {
             return;
         }
 
-        let pending: Vec<(String, [u8; 32])> =
-            plan.send.iter().map(|s| (s.remote_name.clone(), s.fingerprint)).collect();
-
         // 空间预检：装不下就别硬传，MTP 中途写满会留下半截文件
         if let Ok(w) = &self.watch {
             if plan.send_bytes() > w.free {
@@ -200,7 +203,26 @@ impl App {
             }
         }
 
-        let items = plan.send;
+        // 传输前烧名：每台手表一个账本，分配永不复用的新名字，绕开幽灵条目 bug。
+        let serial = match &self.watch {
+            Ok(w) => w.serial.clone(),
+            Err(_) => {
+                self.message = "读不到手表序列号，无法安全传输".into();
+                return;
+            }
+        };
+        let mut ledger = match Ledger::open(&self.home, &serial) {
+            Ok(l) => l,
+            Err(e) => {
+                self.message = format!("打开文件名账本失败：{e}");
+                return;
+            }
+        };
+        let mut items = plan.send;
+        if let Err(e) = reserve_names(&mut ledger, &mut items, self.folder.dir_name()) {
+            self.message = format!("分配文件名失败：{e}");
+            return;
+        }
         let total = items.len();
         let folder = self.folder;
         let (tx, rx) = mpsc::channel();
@@ -213,7 +235,8 @@ impl App {
             let _ = tx.send(Msg::Done(res));
         });
 
-        self.job = Some(Job { rx, total, done: 0, current: String::new(), pending });
+        self.job = Some(Job { rx, total, done: 0, current: String::new() });
+        self.ledger = Some(ledger);
         self.message = format!("开始传输 {total} 首到 {} …", folder.dir_name());
     }
 
@@ -237,26 +260,27 @@ impl App {
         }
 
         let Some(res) = finished else { return false };
-        let pending = self.job.take().map(|j| j.pending).unwrap_or_default();
 
         match res {
             Ok(rep) => {
-                let failed: HashSet<&str> = rep.failed.iter().map(|(n, _)| n.as_str()).collect();
-                let missing: HashSet<&str> = rep.missing.iter().map(|s| s.as_str()).collect();
-                let ok_fps: Vec<[u8; 32]> = pending
-                    .iter()
-                    .filter(|(name, _)| {
-                        !failed.contains(name.as_str()) && !missing.contains(name.as_str())
-                    })
-                    .map(|(_, fp)| *fp)
-                    .collect();
-                let _ = self.sent.add_all(ok_fps.into_iter());
+                // 只有读回哈希校验一致的，才 confirm 进账本 + 写已传记录。
+                if !rep.verified.is_empty() {
+                    if let Some(ledger) = self.ledger.as_mut() {
+                        for (name, fp) in &rep.verified {
+                            if let Err(e) = ledger.confirm(name, *fp) {
+                                self.message = format!("写入账本失败：{e}");
+                            }
+                        }
+                    }
+                    let _ = self.sent.add_all(rep.verified.iter().map(|(_, fp)| *fp));
+                }
+                let hash_ok = rep.hash_verified();
+                let mismatch = rep.mismatch.len();
                 self.message = if rep.is_clean() {
-                    format!("传输完成：{} 首全部确认在手表上", rep.verified())
+                    format!("传输完成：{hash_ok} 首读回逐字节校验一致")
                 } else {
                     format!(
-                        "传输结束：确认 {} 首，失败 {} 首，另有 {} 首没出现在手表上（按 q 退出后可看详情）",
-                        rep.verified(),
+                        "传输结束：读回校验通过 {hash_ok} 首，失败 {} 首，丢失 {} 首，内容不符 {mismatch} 首（按 q 退出后看详情）",
                         rep.fail,
                         rep.missing.len()
                     )
@@ -265,6 +289,7 @@ impl App {
             }
             Err(e) => self.message = format!("传输出错：{e}"),
         }
+        self.ledger = None;
         self.watch = probe(self.device.as_ref());
         self.recompute();
         true
@@ -465,7 +490,7 @@ pub fn run(cfg: &Config, device: Arc<dyn MusicDevice>, sent: SentLog, folder: Ta
     execute!(out, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(out);
     let mut terminal = Terminal::new(backend)?;
-    let mut app = App::new(device, sent, folder, songs, dedup_removed);
+    let mut app = App::new(device, cfg.home.clone(), sent, folder, songs, dedup_removed);
 
     let result = (|| -> Result<()> {
         loop {
