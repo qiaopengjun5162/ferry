@@ -12,6 +12,8 @@ readme = "README.md"
 [dependencies]
 libmtp-rs = "0.7.7"
 anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
 ratatui = "0.29"
 crossterm = "0.28"
 bytefmt = "0.1"

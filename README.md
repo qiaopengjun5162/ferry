@@ -101,9 +101,12 @@ cd <本项目目录>
 ./target/release/garmin-music clean --folder podcasts     # 预览某个目录里的文件
 ./target/release/garmin-music clean --folder podcasts --yes   # 清空该目录（真的要删才加 --yes）
 ./target/release/garmin-music scan --dir ~/Downloads      # 只扫这一个目录（可多次 --dir）
+./target/release/garmin-music scan --dir=~/Downloads      # 也支持 --dir=路径 写法
 ```
 
 `plan` 是空跑：只读手表、不改任何东西，适合先看看会传多少、空间够不够。
+
+出错会正确报错：参数写错、没连手表、删除失败等，程序会以**非零退出码**结束（便于脚本判断），不会再"假装成功"。写ID3标签用的 ffmpeg 若卡住会在 120 秒后自动终止，不会挂死整个传输。
 
 > **注意 `--dir` 的含义**：一旦给了 `--dir`，就**只扫你指定的目录**，不再扫整个家目录。
 > 这是故意的——否则 `send --dir ~/Podcasts` 会把你整个家目录的歌又全传一遍。

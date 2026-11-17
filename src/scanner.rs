@@ -2,7 +2,7 @@
 
 use crate::config::{AUDIO_EXTS, Config};
 use crate::model::Song;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
@@ -145,11 +145,6 @@ pub fn scan_songs(cfg: &Config) -> (Vec<Song>, usize) {
         walk_dir(root, cfg, &mut songs);
     }
     dedup_by_content(songs)
-}
-
-/// 用一组已知指纹判断某首歌是否已经传过。
-pub fn uploaded_fingerprints(songs: &[Song], sent: &HashSet<u64>) -> HashSet<u64> {
-    songs.iter().filter(|s| sent.contains(&s.fingerprint)).map(|s| s.fingerprint).collect()
 }
 
 #[cfg(test)]

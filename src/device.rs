@@ -11,7 +11,7 @@ use libmtp_rs::device::{MtpDevice, StorageSort};
 use libmtp_rs::object::filetypes::Filetype;
 use libmtp_rs::object::Object;
 use libmtp_rs::storage::files::FileMetadata;
-use libmtp_rs::storage::{Parent, Storage};
+use libmtp_rs::storage::{Parent, Storage, StorageType};
 use libmtp_rs::util::CallbackReturn;
 use std::fs::File;
 
@@ -41,6 +41,26 @@ fn find_folder_id(storage: &Storage, name: &str) -> Option<u32> {
         }
     }
     None
+}
+
+/// 选一个最合适的存储 id：优先内部存储（FixedRam/RemovableRam），
+/// 其次剩余空间最大的。返回 id 而不是 &Storage，避免借用逃逸出 storage_pool 的生命周期。
+fn select_storage(device: &MtpDevice) -> Result<u32> {
+    let pool = device.storage_pool();
+    let mut candidates: Vec<(u32, StorageType, u64)> = pool
+        .iter()
+        .map(|(id, s)| (id, s.storage_type(), s.free_space_in_bytes()))
+        .collect();
+    if candidates.is_empty() {
+        anyhow::bail!("手表没有可用存储空间");
+    }
+    // 内部 RAM 存储优先，其次按剩余空间从大到小
+    let rank = |t: StorageType| match t {
+        StorageType::FixedRam | StorageType::RemovableRam => 1u8,
+        _ => 0u8,
+    };
+    candidates.sort_by(|a, b| rank(b.1).cmp(&rank(a.1)).then_with(|| b.2.cmp(&a.2)));
+    Ok(candidates[0].0)
 }
 
 /// 抽象的手表接口。UI 只依赖这个 trait，不关心底层是哪个 MTP 库。
@@ -74,10 +94,11 @@ impl MusicDevice for LibMtpDevice {
             .unwrap_or_else(|| device.model_name().unwrap_or_else(|_| "Garmin 手表".into()));
 
         device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        let storage_id = select_storage(&device)?;
 
         let (total, free, folders) = {
             let pool = device.storage_pool();
-            let (_, storage) = pool.iter().next().context("手表没有可用存储空间")?;
+            let storage = pool.by_id(storage_id).context("手表没有可用存储空间")?;
             let total = storage.maximum_capacity();
             let free = storage.free_space_in_bytes();
 
@@ -110,11 +131,12 @@ impl MusicDevice for LibMtpDevice {
     ) -> Result<UploadReport> {
         let mut device = open_device()?;
         device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        let storage_id = select_storage(&device)?;
 
         // 先确认/创建目标目录，取出 id 后离开借用块
         let parent_id: u32 = {
             let pool = device.storage_pool();
-            let (_, storage) = pool.iter().next().context("手表无存储")?;
+            let storage = pool.by_id(storage_id).context("手表无存储")?;
             match find_folder_id(storage, folder.dir_name()) {
                 Some(id) => id,
                 None => match storage.create_folder(folder.dir_name(), Parent::Root) {
@@ -150,7 +172,7 @@ impl MusicDevice for LibMtpDevice {
             // 在块内完成发送并立即消费结果，避免借用逃逸出 pool 生命周期
             let result: std::result::Result<(), String> = {
                 let pool = device.storage_pool();
-                let storage = pool.iter().next().map(|(_, s)| s);
+                let storage = pool.by_id(storage_id);
                 match storage {
                     None => Err("无存储".into()),
                     Some(storage) => {
@@ -190,8 +212,8 @@ impl MusicDevice for LibMtpDevice {
         if !sent_ok.is_empty() {
             let present: std::collections::HashSet<String> = {
                 let pool = device.storage_pool();
-                match pool.iter().next() {
-                    Some((_, storage)) => storage
+                match pool.by_id(storage_id) {
+                    Some(storage) => storage
                         .files_and_folders(Parent::Folder(parent_id))
                         .into_iter()
                         .filter(|f| !matches!(f.ftype(), Filetype::Folder))
@@ -216,13 +238,14 @@ impl MusicDevice for LibMtpDevice {
         }
         let mut device = open_device()?;
         device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        let storage_id = select_storage(&device)?;
 
         let want: std::collections::HashSet<String> =
             names.iter().map(|n| n.to_lowercase()).collect();
         let mut removed = 0usize;
         {
             let pool = device.storage_pool();
-            let (_, storage) = pool.iter().next().context("手表无存储")?;
+            let storage = pool.by_id(storage_id).context("手表无存储")?;
             let Some(id) = find_folder_id(storage, folder.dir_name()) else {
                 return Ok(0);
             };

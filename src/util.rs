@@ -1,5 +1,7 @@
 //! 通用小工具
 
+use crate::model::UploadReport;
+
 pub fn human(bytes: u64) -> String {
     bytefmt::format(bytes)
 }
@@ -22,5 +24,35 @@ pub fn avg_song_size(sizes: impl Iterator<Item = u64>) -> u64 {
         sum += s;
         n += 1;
     }
-    if n == 0 { 8 * 1024 * 1024 } else { sum / n }
+    sum.checked_div(n).unwrap_or(8 * 1024 * 1024)
+}
+
+/// 统一打印一次传输结果。CLI 和 TUI 退出后都调用它，避免两处打印逻辑各写一遍、日后改漏。
+///
+/// `total` 为本次计划要传的首数，为 0 时不显示「共 N 首」。
+pub fn print_report(rep: &UploadReport, total: usize) {
+    if total > 0 {
+        println!(
+            "完成：确认写入 {} 首，失败 {} 首，未出现在手表上 {} 首（共 {total} 首）",
+            rep.verified(),
+            rep.fail,
+            rep.missing.len()
+        );
+    } else {
+        println!(
+            "本次传输：确认写入 {} 首，失败 {} 首，未出现在手表上 {} 首",
+            rep.verified(),
+            rep.fail,
+            rep.missing.len()
+        );
+    }
+    for (name, err) in &rep.failed {
+        println!("  失败  {name} —— {err}");
+    }
+    for name in &rep.missing {
+        println!("  未出现 {name}（手表静默丢弃，下次运行会自动换个名字重传）");
+    }
+    for note in &rep.notes {
+        println!("  提示  {note}");
+    }
 }

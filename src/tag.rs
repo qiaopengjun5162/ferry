@@ -7,11 +7,12 @@
 //! 这一层在上传前用 ffmpeg 把文件**复制一份**并写入正确的 genre，
 //! 绝不改动用户的原始文件。音乐目录不需要打标签，直接用原文件。
 
+use crate::config::FFMPEG_BIN;
 use crate::folder::TargetFolder;
 use crate::model::RemoteSong;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// 每个目录需要的 genre 值；音乐目录返回 `None`（原样传，不碰标签）。
 pub fn genre_for(folder: TargetFolder) -> Option<&'static str> {
@@ -64,11 +65,11 @@ pub fn stage(song: &RemoteSong, folder: TargetFolder) -> StagedFile {
 
 fn tag_copy(src: &Path, ext: &str, genre: &str) -> anyhow::Result<PathBuf> {
     let _ = ext; // 保留参数：将来若某格式要特殊处理可在此分支
-    let dst = temp_path(ext);
+    let dst = temp_path(ext)?;
     // 关键：只用 `-c copy` 改标签，不要加 `-map 0:a:0`。
     // 后者会丢掉封面图等附加数据，实测让 3MB 的文件缩水 40KB。
     // 现在的参数只多写一个 genre 字段，文件仅变大几个字节。
-    let status = Command::new("ffmpeg")
+    let mut child = Command::new(FFMPEG_BIN)
         .arg("-nostdin")
         .arg("-v").arg("error")
         .arg("-y")
@@ -76,20 +77,44 @@ fn tag_copy(src: &Path, ext: &str, genre: &str) -> anyhow::Result<PathBuf> {
         .arg("-c").arg("copy")
         .arg("-metadata").arg(format!("genre={genre}"))
         .arg(&dst)
-        .status()?;
-    if !status.success() {
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("无法启动 {FFMPEG_BIN}（没安装？）: {e}"))?;
+
+    // ffmpeg 卡死会挂住整个上传线程。给它一个超时，到点就杀掉并回收。
+    if !wait_with_timeout(&mut child, Duration::from_secs(120))? {
         let _ = std::fs::remove_file(&dst);
-        anyhow::bail!("ffmpeg 退出码非 0");
+        anyhow::bail!("{FFMPEG_BIN} 超过 120 秒未结束，已终止");
     }
     Ok(dst)
 }
 
-fn temp_path(ext: &str) -> PathBuf {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+/// 轮询子进程直到结束；超过 timeout 则 kill + wait 回收，返回 false。
+fn wait_with_timeout(child: &mut Child, timeout: Duration) -> anyhow::Result<bool> {
+    let start = Instant::now();
+    loop {
+        if child.try_wait()?.is_some() {
+            return Ok(true);
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// 用 tempfile 生成不可预测的临时文件名（create-new，避免被符号链接抢注）。
+/// 文件已存在且为空，ffmpeg 用 -y 覆盖写入；StagedFile 离开作用域会删除。
+fn temp_path(ext: &str) -> anyhow::Result<PathBuf> {
     let ext = if ext.is_empty() { "mp3" } else { ext };
-    let name = format!("garmin-music-tag-{}-{n}.{ext}", std::process::id());
-    std::env::temp_dir().join(name)
+    let file = tempfile::Builder::new()
+        .prefix("garmin-music-tag-")
+        .suffix(&format!(".{ext}"))
+        .rand_bytes(8)
+        .tempfile()?;
+    Ok(file.into_temp_path().to_path_buf())
 }
 
 #[cfg(test)]
@@ -104,10 +129,15 @@ mod tests {
     }
 
     #[test]
-    fn temp_names_are_unique() {
-        let a = temp_path("mp3");
-        let b = temp_path("mp3");
+    fn temp_names_are_unique_and_unpredictable() {
+        let a = temp_path("mp3").unwrap();
+        let b = temp_path("mp3").unwrap();
         assert_ne!(a, b);
         assert!(a.extension().and_then(|e| e.to_str()) == Some("mp3"));
+        // 随机后缀，不再是「进程名+PID+递增序号」这种可预测形式
+        let name_a = a.file_name().unwrap().to_string_lossy();
+        let name_b = b.file_name().unwrap().to_string_lossy();
+        assert_ne!(name_a, name_b);
+        assert!(!name_a.contains(&std::process::id().to_string()), "不应含可预测的 PID: {name_a}");
     }
 }

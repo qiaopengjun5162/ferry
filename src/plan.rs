@@ -37,7 +37,14 @@ pub struct Plan {
     pub folder: TargetFolder,
     pub send: Vec<RemoteSong>,
     pub skipped: Vec<(String, SkipReason)>,
+    /// 与输入 `songs` 一一对应的状态：None = 本次会传，Some = 被跳过及原因。
+    /// 用下标而不是名字索引，避免两首同名歌串状态。
+    pub status: Vec<Option<SkipReason>>,
 }
+
+/// 播客/有声书上传时会写入 ID3 genre 标签，实测文件只变大几个字节；
+/// 用这个容差比对，避免下次把同一首歌误判成不同文件、改名重传。
+const TAG_SIZE_TOLERANCE: u64 = 1024;
 
 impl Plan {
     pub fn send_bytes(&self) -> u64 {
@@ -110,7 +117,9 @@ fn uid_suffix() -> String {
 fn size_matches(local: u64, on_watch: u64, folder: TargetFolder) -> bool {
     match folder {
         TargetFolder::Music => local == on_watch,
-        TargetFolder::Podcasts | TargetFolder::Audiobooks => local.abs_diff(on_watch) <= 1024,
+        TargetFolder::Podcasts | TargetFolder::Audiobooks => {
+            local.abs_diff(on_watch) <= TAG_SIZE_TOLERANCE
+        }
     }
 }
 
@@ -146,20 +155,25 @@ pub fn build_plan(
 
     let mut send = Vec::new();
     let mut skipped = Vec::new();
+    // 与 songs 下标一一对应；每首歌要么记为待传（None），要么记为跳过原因。
+    let mut status: Vec<Option<SkipReason>> = vec![None; songs.len()];
 
-    for song in songs {
+    for (idx, song) in songs.iter().enumerate() {
         if !force {
             let key = song.name.to_lowercase();
             if on_watch.get(&key).is_some_and(|&sz| size_matches(song.size, sz, folder)) {
                 skipped.push((song.name.clone(), SkipReason::OnWatch));
+                status[idx] = Some(SkipReason::OnWatch);
                 continue;
             }
             if other_watch.get(&key).is_some_and(|&sz| size_matches(song.size, sz, folder)) {
                 skipped.push((song.name.clone(), SkipReason::OnWatchOther));
+                status[idx] = Some(SkipReason::OnWatchOther);
                 continue;
             }
             if sent.contains(song.fingerprint) {
                 skipped.push((song.name.clone(), SkipReason::SentBefore));
+                status[idx] = Some(SkipReason::SentBefore);
                 continue;
             }
         }
@@ -177,7 +191,7 @@ pub fn build_plan(
         });
     }
 
-    Plan { folder, send, skipped }
+    Plan { folder, send, skipped, status }
 }
 
 #[cfg(test)]
@@ -310,6 +324,23 @@ mod tests {
         let music = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
         assert_eq!(music.send.len(), 1, "音乐目录仍精确比对");
         assert_eq!(music.send[0].remote_name, "英语播客 (2).mp3");
+    }
+
+    #[test]
+    fn status_is_indexed_to_songs_not_names() {
+        // 两首同名歌：第一首大小匹配手表（应跳过），第二首不匹配（应待传）。
+        // status 必须按下标区分，不能按名字把它们混成同一状态。
+        let songs = vec![
+            song("同名.mp3", 100, 1),
+            song("同名.mp3", 200, 2),
+        ];
+        let existing = vec![track("同名.mp3", 100)];
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        assert_eq!(plan.status.len(), 2);
+        assert_eq!(plan.status[0], Some(SkipReason::OnWatch), "第一首应跳过");
+        assert_eq!(plan.status[1], None, "第二首同名但大小不同，应待传");
+        assert_eq!(plan.send.len(), 1);
+        assert_eq!(plan.send[0].fingerprint, 2);
     }
 
     #[test]

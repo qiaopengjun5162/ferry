@@ -8,7 +8,7 @@ use crate::model::{DeviceInfo, Song, UploadReport};
 use crate::plan::{build_plan, SkipReason};
 use crate::scanner::scan_songs;
 use crate::sent::SentLog;
-use crate::util::{avg_song_size, human, trunc};
+use crate::util::{avg_song_size, human, print_report, trunc};
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use crossterm::execute;
@@ -21,7 +21,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Gauge, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Terminal;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
@@ -110,9 +110,8 @@ impl App {
         let existing = self.existing_tracks();
         let elsewhere = self.other_tracks();
         let plan = build_plan(self.folder, &self.songs, &existing, &elsewhere, &self.sent, false);
-        let skipped: HashMap<&str, SkipReason> =
-            plan.skipped.iter().map(|(n, r)| (n.as_str(), *r)).collect();
-        self.status = self.songs.iter().map(|s| skipped.get(s.name.as_str()).copied()).collect();
+        // 按下标取状态：同名歌不再互相串状态
+        self.status = plan.status;
         self.marked = (0..self.songs.len()).filter(|i| self.status[*i].is_none()).collect();
     }
 
@@ -345,7 +344,7 @@ fn ui(frame: &mut ratatui::Frame, app: &mut App) {
         Ok(w) => {
             let used = w.total.saturating_sub(w.free);
             let avg = avg_song_size(app.songs.iter().map(|s| s.size));
-            let can_hold = if avg > 0 { w.free / avg } else { 0 };
+            let can_hold = w.free.checked_div(avg).unwrap_or(0);
             let will_send: u64 = app.marked.iter().map(|&i| app.songs[i].size).sum();
             watch_lines.push(Line::from(vec![
                 Span::styled("  状态  ", Style::default().fg(Color::DarkGray)),
@@ -492,16 +491,7 @@ pub fn run(cfg: &Config, device: Arc<dyn MusicDevice>, sent: SentLog, folder: Ta
 
     // 退出界面后把传输结果留在终端里，方便回头查看哪几首没传成
     if let Some(rep) = &app.last_report {
-        println!("本次传输：确认写入 {} 首，失败 {} 首，未出现在手表上 {} 首", rep.verified(), rep.fail, rep.missing.len());
-        for (name, err) in &rep.failed {
-            println!("  失败  {name} —— {err}");
-        }
-        for name in &rep.missing {
-            println!("  未出现 {name}（手表静默丢弃，下次运行会自动换个名字重传）");
-        }
-        for note in &rep.notes {
-            println!("  提示  {note}");
-        }
+        print_report(rep, 0);
     }
     result
 }
