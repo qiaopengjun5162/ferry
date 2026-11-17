@@ -179,13 +179,35 @@ fn main() -> Result<()> {
                     last = cur;
                 }
             })?;
-            println!("完成：成功 {} 首，失败 {} 首（共 {total} 首）", report.ok, report.fail);
+            println!(
+                "完成：确认写入 {} 首，失败 {} 首，未出现在手表上 {} 首（共 {total} 首）",
+                report.verified(),
+                report.fail,
+                report.missing.len()
+            );
             for (name, err) in &report.failed {
-                println!("  失败: {name} —— {err}");
+                println!("  失败  {name} —— {err}");
             }
-            if report.ok > 0 {
+            for name in &report.missing {
+                println!("  未出现 {name}（手表静默丢弃，下次运行会自动换个名字重传）");
+            }
+
+            // 只把真正落到手表上的记进已传记录，免得下次误判
+            if report.verified() > 0 {
+                let bad: std::collections::HashSet<&str> = report
+                    .failed
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .chain(report.missing.iter().map(|n| n.as_str()))
+                    .collect();
+                let ok: Vec<u64> = plan
+                    .send
+                    .iter()
+                    .filter(|s| !bad.contains(s.remote_name.as_str()))
+                    .map(|s| s.fingerprint)
+                    .collect();
                 let mut sent = sent;
-                sent.add_all(plan.send.iter().map(|s| s.fingerprint))?;
+                sent.add_all(ok.into_iter())?;
             }
         }
         Some(other) => {

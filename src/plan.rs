@@ -241,4 +241,22 @@ mod tests {
     fn keeps_chinese_names_intact() {
         assert_eq!(sanitize_remote_name("李志 - 关于郑州的记忆.mp3"), "李志 - 关于郑州的记忆.mp3");
     }
+
+    #[test]
+    fn matching_ignores_case() {
+        // 佳明文件系统不区分大小写，大小写不同也算同一首
+        let songs = vec![song("Song.MP3", 100, 1)];
+        let existing = vec![track("song.mp3", 100)];
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &empty_sent(), false);
+        assert!(plan.send.is_empty());
+        assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
+    }
+
+    #[test]
+    fn long_names_truncate_but_keep_extension() {
+        let long = format!("{}.mp3", "很长的名字".repeat(40));
+        let out = sanitize_remote_name(&long);
+        assert!(out.chars().count() <= 120, "实际 {} 字", out.chars().count());
+        assert!(out.ends_with(".mp3"), "扩展名要保住: {out}");
+    }
 }

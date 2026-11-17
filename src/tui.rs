@@ -55,12 +55,19 @@ struct App {
     quit: bool,
     message: String,
     job: Option<Job>,
+    /// 上一次传输的详细结果，退出界面后打印出来
+    last_report: Option<UploadReport>,
 }
 
 impl App {
-    fn new(cfg: &Config, device: Arc<dyn MusicDevice>, sent: SentLog, folder: TargetFolder) -> Self {
+    fn new(
+        device: Arc<dyn MusicDevice>,
+        sent: SentLog,
+        folder: TargetFolder,
+        songs: Vec<Song>,
+        dedup_removed: usize,
+    ) -> Self {
         let watch = probe(device.as_ref());
-        let (songs, dedup_removed) = scan_songs(cfg);
         let mut list_state = ListState::default();
         if !songs.is_empty() {
             list_state.select(Some(0));
@@ -78,6 +85,7 @@ impl App {
             quit: false,
             message: String::new(),
             job: None,
+            last_report: None,
         };
         app.recompute();
         app
@@ -171,6 +179,19 @@ impl App {
 
         let pending: Vec<(String, u64)> =
             plan.send.iter().map(|s| (s.remote_name.clone(), s.fingerprint)).collect();
+
+        // 空间预检：装不下就别硬传，MTP 中途写满会留下半截文件
+        if let Ok(w) = &self.watch {
+            if plan.send_bytes() > w.free {
+                self.message = format!(
+                    "空间不够：要传 {}，手表只剩 {}。先取消勾选几首",
+                    human(plan.send_bytes()),
+                    human(w.free)
+                );
+                return;
+            }
+        }
+
         let items = plan.send;
         let total = items.len();
         let folder = self.folder;
@@ -213,17 +234,26 @@ impl App {
         match res {
             Ok(rep) => {
                 let failed: HashSet<&str> = rep.failed.iter().map(|(n, _)| n.as_str()).collect();
+                let missing: HashSet<&str> = rep.missing.iter().map(|s| s.as_str()).collect();
                 let ok_fps: Vec<u64> = pending
                     .iter()
-                    .filter(|(name, _)| !failed.contains(name.as_str()))
+                    .filter(|(name, _)| {
+                        !failed.contains(name.as_str()) && !missing.contains(name.as_str())
+                    })
                     .map(|(_, fp)| *fp)
                     .collect();
                 let _ = self.sent.add_all(ok_fps.into_iter());
-                self.message = if rep.fail == 0 {
-                    format!("传输完成：成功 {} 首", rep.ok)
+                self.message = if rep.is_clean() {
+                    format!("传输完成：{} 首全部确认在手表上", rep.verified())
                 } else {
-                    format!("传输结束：成功 {} 首，失败 {} 首（详情见命令行输出）", rep.ok, rep.fail)
+                    format!(
+                        "传输结束：确认 {} 首，失败 {} 首，另有 {} 首没出现在手表上（按 q 退出后可看详情）",
+                        rep.verified(),
+                        rep.fail,
+                        rep.missing.len()
+                    )
                 };
+                self.last_report = Some(rep);
             }
             Err(e) => self.message = format!("传输出错：{e}"),
         }
@@ -417,12 +447,17 @@ fn ui(frame: &mut ratatui::Frame, app: &mut App) {
 }
 
 pub fn run(cfg: &Config, device: Arc<dyn MusicDevice>, sent: SentLog, folder: TargetFolder) -> Result<()> {
+    // 扫描放在进全屏界面之前，让用户看到"正在扫描"而不是黑屏等着
+    println!("正在扫描本机音乐…（第一次会慢一点，之后有系统缓存会快）");
+    let (songs, dedup_removed) = scan_songs(cfg);
+    println!("找到 {} 首（内容去重跳过 {} 首），正在连接手表…", songs.len(), dedup_removed);
+
     enable_raw_mode()?;
     let mut out = std::io::stdout();
     execute!(out, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(out);
     let mut terminal = Terminal::new(backend)?;
-    let mut app = App::new(cfg, device, sent, folder);
+    let mut app = App::new(device, sent, folder, songs, dedup_removed);
 
     let result = (|| -> Result<()> {
         loop {
@@ -446,8 +481,15 @@ pub fn run(cfg: &Config, device: Arc<dyn MusicDevice>, sent: SentLog, folder: Ta
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
 
-    if app.message.starts_with("传输结束") {
-        println!("{}", app.message);
+    // 退出界面后把传输结果留在终端里，方便回头查看哪几首没传成
+    if let Some(rep) = &app.last_report {
+        println!("本次传输：确认写入 {} 首，失败 {} 首，未出现在手表上 {} 首", rep.verified(), rep.fail, rep.missing.len());
+        for (name, err) in &rep.failed {
+            println!("  失败  {name} —— {err}");
+        }
+        for name in &rep.missing {
+            println!("  未出现 {name}（手表静默丢弃，下次运行会自动换个名字重传）");
+        }
     }
     result
 }

@@ -79,7 +79,22 @@ impl DeviceInfo {
 /// 一次批量传输的结果
 #[derive(Debug, Default)]
 pub struct UploadReport {
+    /// MTP 接口返回成功的文件数
     pub ok: usize,
     pub fail: usize,
     pub failed: Vec<(String, String)>,
+    /// 接口说成功、但传完在手表目录里找不到的文件（佳明幽灵条目或写入被吞）
+    pub missing: Vec<String>,
+}
+
+impl UploadReport {
+    /// 真正在手表上确认存在的文件数
+    pub fn verified(&self) -> usize {
+        self.ok.saturating_sub(self.missing.len())
+    }
+
+    /// 全部成功且一个没丢
+    pub fn is_clean(&self) -> bool {
+        self.fail == 0 && self.missing.is_empty()
+    }
 }

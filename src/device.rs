@@ -121,6 +121,7 @@ impl MusicDevice for LibMtpDevice {
         };
 
         let mut report = UploadReport::default();
+        let mut sent_ok: Vec<String> = Vec::with_capacity(items.len());
         let total = items.len();
         for (idx, item) in items.iter().enumerate() {
             on_progress(idx + 1, total, &item.remote_name);
@@ -162,13 +163,39 @@ impl MusicDevice for LibMtpDevice {
             };
 
             match result {
-                Ok(()) => report.ok += 1,
+                Ok(()) => {
+                    report.ok += 1;
+                    sent_ok.push(item.remote_name.clone());
+                }
                 Err(e) => {
                     report.fail += 1;
                     report.failed.push((item.remote_name.clone(), e));
                 }
             }
         }
+
+        // 传完再读一遍目录，逐个确认文件真的出现在手表上。
+        // 佳明的幽灵条目 bug 就是"接口说成功、文件其实不在"，只靠返回值看不出来。
+        if !sent_ok.is_empty() {
+            let present: std::collections::HashSet<String> = {
+                let pool = device.storage_pool();
+                match pool.iter().next() {
+                    Some((_, storage)) => storage
+                        .files_and_folders(Parent::Folder(parent_id))
+                        .into_iter()
+                        .filter(|f| !matches!(f.ftype(), Filetype::Folder))
+                        .map(|f| f.name().to_lowercase())
+                        .collect(),
+                    None => std::collections::HashSet::new(),
+                }
+            };
+            for name in sent_ok {
+                if !present.contains(&name.to_lowercase()) {
+                    report.missing.push(name);
+                }
+            }
+        }
+
         Ok(report)
     }
 }
