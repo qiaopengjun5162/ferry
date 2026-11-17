@@ -206,7 +206,7 @@ fn main() -> Result<()> {
                     .map(|(n, _)| n.as_str())
                     .chain(report.missing.iter().map(|n| n.as_str()))
                     .collect();
-                let ok: Vec<u64> = plan
+                let ok: Vec<[u8; 32]> = plan
                     .send
                     .iter()
                     .filter(|s| !bad.contains(s.remote_name.as_str()))

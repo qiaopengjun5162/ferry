@@ -14,7 +14,8 @@ pub struct Song {
     pub source: String,
     /// 扩展名（小写，不含点）。由底层决定映射成哪个 MTP 文件类型
     pub ext: String,
-    pub fingerprint: u64,
+    /// 内容指纹：整首文件的 SHA-256，跨版本稳定、可用于读回校验
+    pub fingerprint: [u8; 32],
 }
 
 impl Song {
@@ -32,7 +33,7 @@ pub struct RemoteSong {
     pub remote_name: String,
     pub size: u64,
     pub ext: String,
-    pub fingerprint: u64,
+    pub fingerprint: [u8; 32],
 }
 
 /// 手表某一目录里现有的文件

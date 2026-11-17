@@ -2,44 +2,34 @@
 
 use crate::config::{AUDIO_EXTS, Config};
 use crate::model::Song;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::Path;
 
-const SAMPLE: usize = 64 * 1024;
+const BUF_SIZE: usize = 64 * 1024;
 
-/// 计算文件内容指纹：采样头/中/尾各 64KB + 文件大小。
-/// 内容相同的文件一定得到相同指纹；对音乐这种大文件足够可靠，且不整首读入内存。
-pub fn content_fingerprint(path: &Path) -> Option<u64> {
+/// 计算文件内容指纹：整首文件的 SHA-256（流式读取，不全量载入内存）。
+///
+/// 用 SHA-256 而不是 Rust 的 DefaultHasher，是因为指纹要长期存进 sent.txt：
+/// DefaultHasher 的算法不承诺跨编译器版本稳定，升级 Rust 后旧指纹会全部失配、
+/// 导致大批歌被误判成新歌重传。SHA-256 是固定标准，永不改变，且可用于逐字节校验。
+pub fn content_fingerprint(path: &Path) -> Option<[u8; 32]> {
     let mut f = File::open(path).ok()?;
-    let size = f.metadata().ok()?.len();
-    let mut hasher = DefaultHasher::new();
-    size.hash(&mut hasher);
-    let mut buf = vec![0u8; SAMPLE];
-
-    let n = f.read(&mut buf).ok()?;
-    hasher.write(&buf[..n]);
-
-    if size > (SAMPLE * 3) as u64 {
-        f.seek(SeekFrom::Start(size / 2)).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BUF_SIZE];
+    loop {
         let n = f.read(&mut buf).ok()?;
-        hasher.write(&buf[..n]);
-        f.seek(SeekFrom::End(-(SAMPLE as i64))).ok()?;
-        let n = f.read(&mut buf).ok()?;
-        hasher.write(&buf[..n]);
-    } else {
-        f.seek(SeekFrom::Start(0)).ok()?;
-        loop {
-            let n = f.read(&mut buf).ok()?;
-            if n == 0 {
-                break;
-            }
-            hasher.write(&buf[..n]);
+        if n == 0 {
+            break;
         }
+        hasher.update(&buf[..n]);
     }
-    Some(hasher.finish())
+    let digest = hasher.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    Some(out)
 }
 
 fn is_audio(path: &Path) -> Option<String> {
@@ -112,7 +102,7 @@ fn has_number_prefix(name: &str) -> bool {
 /// 按内容指纹去重：同一首歌存了好几份（哪怕文件名不同）只保留一份。
 /// 返回（去重后的列表，被去掉的数量）。
 pub fn dedup_by_content(songs: Vec<Song>) -> (Vec<Song>, usize) {
-    let mut groups: HashMap<u64, Vec<Song>> = HashMap::new();
+    let mut groups: HashMap<[u8; 32], Vec<Song>> = HashMap::new();
     for s in songs {
         groups.entry(s.fingerprint).or_default().push(s);
     }
@@ -194,6 +184,27 @@ mod tests {
         let (kept, removed) = dedup_by_content(vec![a, b]);
         assert_eq!(kept.len(), 2);
         assert_eq!(removed, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn fingerprint_is_stable_and_sensitive() {
+        // 指纹必须是确定性的（同内容反复算都一样），且对 1 个字节的变化敏感。
+        // 这两点是"能长期记住一首歌 + 将来读回校验"的基础。
+        let dir = std::env::temp_dir().join(format!("gm-test-hash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut data = vec![0u8; MIN_TEST_SIZE];
+        let p = dir.join("x.mp3");
+        std::fs::write(&p, &data).unwrap();
+        let h1 = content_fingerprint(&p).unwrap();
+        let h2 = content_fingerprint(&p).unwrap();
+        assert_eq!(h1, h2, "同内容反复计算必须一致");
+        assert_eq!(h1.len(), 32, "SHA-256 应为 32 字节");
+
+        data[100] = 1; // 只改 1 个字节
+        std::fs::write(&p, &data).unwrap();
+        let h3 = content_fingerprint(&p).unwrap();
+        assert_ne!(h1, h3, "改 1 字节指纹就该变");
         std::fs::remove_dir_all(&dir).ok();
     }
 

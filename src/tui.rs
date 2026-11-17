@@ -37,8 +37,8 @@ struct Job {
     total: usize,
     done: usize,
     current: String,
-    /// 本次发出去的文件（手表上的名字, 内容指纹），传完后据此写已传记录
-    pending: Vec<(String, u64)>,
+    /// 本次发出去的文件（手表上的名字, 内容指纹 SHA-256），传完后据此写已传记录
+    pending: Vec<(String, [u8; 32])>,
 }
 
 struct App {
@@ -185,7 +185,7 @@ impl App {
             return;
         }
 
-        let pending: Vec<(String, u64)> =
+        let pending: Vec<(String, [u8; 32])> =
             plan.send.iter().map(|s| (s.remote_name.clone(), s.fingerprint)).collect();
 
         // 空间预检：装不下就别硬传，MTP 中途写满会留下半截文件
@@ -243,7 +243,7 @@ impl App {
             Ok(rep) => {
                 let failed: HashSet<&str> = rep.failed.iter().map(|(n, _)| n.as_str()).collect();
                 let missing: HashSet<&str> = rep.missing.iter().map(|s| s.as_str()).collect();
-                let ok_fps: Vec<u64> = pending
+                let ok_fps: Vec<[u8; 32]> = pending
                     .iter()
                     .filter(|(name, _)| {
                         !failed.contains(name.as_str()) && !missing.contains(name.as_str())

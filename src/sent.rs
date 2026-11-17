@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub struct SentLog {
     path: PathBuf,
-    fingerprints: HashSet<u64>,
+    /// 每首歌的 SHA-256（32 字节）
+    fingerprints: HashSet<[u8; 32]>,
     /// 上次 load 时遇到的坏行数量（格式不对、已忽略）
     bad_lines: usize,
 }
@@ -31,8 +32,8 @@ impl SentLog {
         self.bad_lines
     }
 
-    pub fn contains(&self, fp: u64) -> bool {
-        self.fingerprints.contains(&fp)
+    pub fn contains(&self, fp: &[u8; 32]) -> bool {
+        self.fingerprints.contains(fp)
     }
 
     pub fn len(&self) -> usize {
@@ -44,7 +45,7 @@ impl SentLog {
     }
 
     /// 追加一批指纹并立即落盘
-    pub fn add_all(&mut self, fps: impl Iterator<Item = u64>) -> Result<()> {
+    pub fn add_all(&mut self, fps: impl Iterator<Item = [u8; 32]>) -> Result<()> {
         let mut added = false;
         for fp in fps {
             added |= self.fingerprints.insert(fp);
@@ -60,7 +61,7 @@ impl SentLog {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("创建记录目录失败: {}", parent.display()))?;
         }
-        let mut body: Vec<String> = self.fingerprints.iter().map(|fp| format!("{fp:x}")).collect();
+        let mut body: Vec<String> = self.fingerprints.iter().map(hex::encode).collect();
         body.sort();
         let mut text = body.join("\n");
         text.push('\n');
@@ -85,8 +86,12 @@ impl SentLog {
     }
 }
 
-/// 从文本解析指纹，返回（有效指纹集合，被忽略的坏行数）。空行不算坏行。
-fn parse_fingerprints(text: &str) -> (HashSet<u64>, usize) {
+/// 从文本解析指纹，返回（有效指纹集合，被忽略的旧格式/坏行数量）。
+///
+/// 只有 64 位十六进制（32 字节 SHA-256）才是有效指纹。旧版存的是 u64 采样哈希
+/// （≤16 字符），算法不可复现、无法映射到新指纹，一律视为过期记录忽略掉——
+/// 代价是升级后重传一轮，换来长期稳定。
+fn parse_fingerprints(text: &str) -> (HashSet<[u8; 32]>, usize) {
     let mut set = HashSet::new();
     let mut bad = 0usize;
     for line in text.lines() {
@@ -94,14 +99,24 @@ fn parse_fingerprints(text: &str) -> (HashSet<u64>, usize) {
         if t.is_empty() {
             continue;
         }
-        match u64::from_str_radix(t, 16) {
-            Ok(v) => {
-                set.insert(v);
+        match hex::decode(t) {
+            Ok(bytes) if bytes.len() == 32 => {
+                let mut fp = [0u8; 32];
+                fp.copy_from_slice(&bytes);
+                set.insert(fp);
             }
-            Err(_) => bad += 1,
+            _ => bad += 1,
         }
     }
     (set, bad)
+}
+
+/// 生成一串测试用的假指纹（32 字节）
+#[cfg(test)]
+fn fp(n: u8) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[0] = n;
+    out
 }
 
 #[cfg(test)]
@@ -114,24 +129,25 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sent.txt");
         let mut log = SentLog::load(path.clone());
-        assert!(!log.contains(0xabcd));
-        log.add_all([0xabcd, 0x1234].into_iter()).unwrap();
-        assert!(log.contains(0xabcd));
+        assert!(!log.contains(&fp(0xab)));
+        log.add_all([fp(0xab), fp(0x12)].into_iter()).unwrap();
+        assert!(log.contains(&fp(0xab)));
 
         let reloaded = SentLog::load(path);
-        assert!(reloaded.contains(0xabcd));
-        assert!(reloaded.contains(0x1234));
+        assert!(reloaded.contains(&fp(0xab)));
+        assert!(reloaded.contains(&fp(0x12)));
         assert_eq!(reloaded.len(), 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn bad_lines_are_counted_not_silently_dropped() {
-        let (set, bad) = parse_fingerprints("abcd\nnot-hex\n\n1234\nxyz\n");
-        assert_eq!(bad, 2, "两行非法内容应被计数");
-        assert!(set.contains(&0xabcd));
-        assert!(set.contains(&0x1234));
-        assert_eq!(set.len(), 2);
+        let good = hex::encode(fp(0x11));
+        let legacy = "abcd"; // 旧版 u64 采样哈希
+        let (set, bad) = parse_fingerprints(&format!("{good}\nnot-hex!\n\n{legacy}\n"));
+        assert_eq!(bad, 2, "非法行 + 旧格式行共 2 行被忽略");
+        assert!(set.contains(&fp(0x11)));
+        assert_eq!(set.len(), 1);
     }
 
     #[test]
@@ -140,11 +156,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sent.txt");
         let mut log = SentLog::load(path.clone());
-        log.add_all([1u64, 2, 3].into_iter()).unwrap();
+        log.add_all([fp(1), fp(2), fp(3)].into_iter()).unwrap();
 
         let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
         assert!(!tmp.exists(), "rename 后不应残留临时文件");
-        assert!(SentLog::load(path).contains(2));
+        assert!(SentLog::load(path).contains(&fp(2)));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

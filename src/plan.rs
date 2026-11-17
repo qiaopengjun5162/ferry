@@ -171,7 +171,7 @@ pub fn build_plan(
                 status[idx] = Some(SkipReason::OnWatchOther);
                 continue;
             }
-            if sent.contains(song.fingerprint) {
+            if sent.contains(&song.fingerprint) {
                 skipped.push((song.name.clone(), SkipReason::SentBefore));
                 status[idx] = Some(SkipReason::SentBefore);
                 continue;
@@ -199,14 +199,20 @@ mod tests {
     use super::*;
     use crate::sent::SentLog;
 
-    fn song(name: &str, size: u64, fp: u64) -> Song {
+    fn fp(n: u8) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        out[0] = n;
+        out
+    }
+
+    fn song(name: &str, size: u64, seed: u8) -> Song {
         Song {
             path: format!("/tmp/{name}").into(),
             name: name.to_string(),
             size,
             source: "test".into(),
             ext: name.rsplit('.').next().unwrap_or("mp3").to_string(),
-            fingerprint: fp,
+            fingerprint: fp(seed),
         }
     }
 
@@ -253,7 +259,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sent.txt");
         let mut sent = SentLog::load(path.clone());
-        sent.add_all([7u64].into_iter()).unwrap();
+        sent.add_all([fp(7)].into_iter()).unwrap();
         let songs = vec![song("b.mp3", 10, 7)];
         let plan = build_plan(TargetFolder::Music, &songs, &[], &[], &sent, false);
         assert!(plan.send.is_empty());
@@ -266,7 +272,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gm-plan3-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut sent = SentLog::load(dir.join("sent.txt"));
-        sent.add_all([3u64].into_iter()).unwrap();
+        sent.add_all([fp(3)].into_iter()).unwrap();
         let songs = vec![song("c.mp3", 10, 3)];
         let existing = vec![track("c.mp3", 10)];
         let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &sent, true);
@@ -340,7 +346,7 @@ mod tests {
         assert_eq!(plan.status[0], Some(SkipReason::OnWatch), "第一首应跳过");
         assert_eq!(plan.status[1], None, "第二首同名但大小不同，应待传");
         assert_eq!(plan.send.len(), 1);
-        assert_eq!(plan.send[0].fingerprint, 2);
+        assert_eq!(plan.send[0].fingerprint, fp(2));
     }
 
     #[test]
