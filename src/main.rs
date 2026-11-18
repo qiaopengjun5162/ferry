@@ -9,7 +9,7 @@ use ferry::plan::{build_plan, SkipReason};
 use ferry::tag;
 use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs, tui};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Parser, Debug)]
@@ -122,6 +122,12 @@ enum RunCmd {
         /// 只看看认出什么，不保存也不上传
         #[arg(long)]
         dry_run: bool,
+        /// 证书上没印日期时，在这里指定比赛当天（2026-10-18）
+        #[arg(long, value_name = "日期")]
+        date: Option<chrono::NaiveDate>,
+        /// 证书上没印起跑时间时，在这里指定（07:30）
+        #[arg(long, value_name = "时刻")]
+        start: Option<chrono::NaiveTime>,
     },
     /// 保存佳明官方 Personal API 密钥（只读接口，用来核对数据）
     Key {
@@ -433,7 +439,7 @@ fn main() -> Result<()> {
                 println!("存在：{}", path.display());
                 println!("\n打开它，按顺序往 Connect 里填就行：connect.garmin.cn → 右上「+」→ 手动添加活动。");
             }
-            RunCmd::Cert { images, text, upload, dry_run } => {
+            RunCmd::Cert { images, text, upload, dry_run, date, start } => {
                 let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
 
                 if let Some(t) = text {
@@ -445,7 +451,7 @@ fn main() -> Result<()> {
                         .map(|l| l.trim().to_string())
                         .filter(|l| !l.is_empty())
                         .collect();
-                    let one = ferry::cert::extract(&rows, &t.display().to_string())?;
+                    let one = ferry::cert::extract(&rows, &short_name(&t), date, start)?;
                     println!("认出：{}", one.summary());
                     certs.push(one);
                 }
@@ -458,7 +464,7 @@ fn main() -> Result<()> {
                         continue;
                     }
                     let rows = ferry::cert::group_rows(&lines);
-                    match ferry::cert::extract(&rows, &img.display().to_string()) {
+                    match ferry::cert::extract(&rows, &short_name(img), date, start) {
                         Ok(one) => {
                             println!("  ✓ {}", one.summary());
                             certs.push(one);
@@ -761,6 +767,13 @@ fn serial_hash(serial: &str) -> u32 {
 }
 
 /// 把去重结果压成一句话，放在命令开头，让人先知道要处理多少。
+/// 清单里显示文件名就够了，整条绝对路径太长、看着像日志。
+fn short_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
 fn report_prepare(p: &ferry::activity::Prepared) -> String {
     format!(
         "合并重复 {} 次，之前导过 {} 次，跳过文件 {} 个",

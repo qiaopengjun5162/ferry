@@ -105,11 +105,22 @@ pub fn group_rows(lines: &[Line]) -> Vec<String> {
 }
 
 /// 从若干行文字里抠出一场比赛。字段缺了要明确说缺什么，别猜。
-pub fn extract(rows: &[String], source: &str) -> Result<Certificate> {
+///
+/// `date_hint` 是给人补的：不少证书只印了「2026 西安马拉松」，日期在赛事
+/// 官网上、不印在证书上。这种情况不要瞎猜一个日期，让人用 `--date` 指定。
+pub fn extract(
+    rows: &[String],
+    source: &str,
+    date_hint: Option<NaiveDate>,
+    start_hint: Option<NaiveTime>,
+) -> Result<Certificate> {
     let date = rows
         .iter()
         .find_map(|r| find_date(r))
-        .context("没认出比赛日期。成绩单上要有「2026年9月20日」或「2026-09-20」这样的日期")?;
+        .or(date_hint)
+        .context(
+            "没认出比赛日期——这张成绩单上没印日期。用 --date 2026-10-25 手动指定比赛当天",
+        )?;
 
     let duration_secs = pick_duration(rows)
         .context("没认出成绩。成绩单上要有「净计时成绩 3:52:10」或「枪声成绩 3:55:41」")?;
@@ -121,18 +132,25 @@ pub fn extract(rows: &[String], source: &str) -> Result<Certificate> {
     let start_time = rows
         .iter()
         .find(|r| contains_any(r, &["起跑", "发枪", "开始时间"]))
-        .and_then(|r| find_clock(r));
+        .and_then(|r| find_clock(r))
+        .or(start_hint);
 
     let race = pick_race(rows).unwrap_or_else(|| "马拉松".to_string());
     let bib = rows
         .iter()
         .find(|r| contains_any(r, &["参赛号", "号码布", "bib"]))
-        .and_then(|r| value_after(r, &["参赛号", "号码布", "bib"]))
+        // 「参赛号码」要排在「参赛号」前面，否则切出来会剩个「码：C23928」。
+        // 只取第一个词：排得紧的分段表会和号码挤在同一行（「C23928 21.0975km 01:48:55」）
+        .and_then(|r| value_after(r, &["参赛号码", "号码布", "参赛号", "bib"]))
+        .and_then(|v| v.split_whitespace().next().map(|s| s.to_string()))
         .filter(|v| !v.is_empty());
     let name = rows
         .iter()
         .find(|r| contains_any(r, &["姓名", "选手"]))
         .and_then(|r| value_after(r, &["选手姓名", "姓名", "选手"]))
+        // 双栏证书里左栏的「姓名」会和右栏的分段表并成一行，
+        // 只取开头的那个名字，别把「SPLIT POINT 分段点」也当成姓名
+        .map(|v| first_words(&v, 3))
         .filter(|v| !v.is_empty());
 
     Ok(Certificate {
@@ -167,6 +185,19 @@ fn value_after(row: &str, labels: &[&str]) -> Option<String> {
     None
 }
 
+/// 取开头几个词，遇到表头类字样就停。中文名是一个词，英文名是两三个词。
+fn first_words(v: &str, max: usize) -> String {
+    const STOP: [&str; 14] = [
+        "SPLIT", "POINT", "ELAPSED", "TIME", "NAME", "GENDER", "BIB", "FINISH",
+        "分段", "成绩", "用时", "排名", "净计时", "号码",
+    ];
+    v.split_whitespace()
+        .take_while(|t| !STOP.iter().any(|s| t.to_uppercase().contains(s)))
+        .take(max)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// 成绩优先取「净计时 / 净成绩 / 芯片」，其次「枪声 / 大会」，最后随便一个时间。
 fn pick_duration(rows: &[String]) -> Option<u32> {
     let tiers: [&[&str]; 3] = [
@@ -192,8 +223,20 @@ fn pick_duration(rows: &[String]) -> Option<u32> {
 }
 
 fn pick_distance(rows: &[String]) -> Option<f64> {
+    // 有分段表的时候，「5km 00:24:38」这类途中点会被读成「这场比赛 5 公里」，
+    // 所以先判断有没有分段表，再决定要不要相信带时间的距离行。
+    let split_table = has_split_table(rows);
+
     // 1. 明确写了「42.195 公里」
     for row in rows {
+        // 「平均时速 11.24km/h」「平均配速 00:05:21/km」里也有 km，
+        // 但那是速度/配速，照字面读会把 11.24 当成 11 公里的比赛
+        if is_speed_or_pace(row) || is_split_row(row) {
+            continue;
+        }
+        if split_table && count_clocks(row) > 0 {
+            continue;
+        }
         if contains_any(row, &["公里", "km", "千米"]) {
             if let Some(v) = manual::parse_distance_m(row) {
                 if (1000.0..=200_000.0).contains(&v) {
@@ -202,22 +245,70 @@ fn pick_distance(rows: &[String]) -> Option<f64> {
             }
         }
     }
-    // 2. 只写了项目名
+    // 2. 写了项目名（全程 / 半程优先，免得「全程」里也含「程」）
     for row in rows {
         let l = row.to_lowercase();
         if l.contains("全程") || l.contains("全马") || l.contains("full marathon") {
             return Some(42_195.0);
         }
+    }
+    for row in rows {
+        let l = row.to_lowercase();
         if l.contains("半程") || l.contains("半马") || l.contains("half marathon") {
             return Some(21_097.5);
+        }
+    }
+    // 3. 只写了「马拉松项目成绩证书」——证书抬头已经说清是哪个项目了
+    for row in rows {
+        let l = row.to_lowercase();
+        if l.contains("马拉松") || l.contains("marathon") {
+            return Some(42_195.0);
         }
     }
     None
 }
 
+/// 成绩单里有没有分段表。西马这种证书会列 5km/10km/…/终点 的累计时间，
+/// 一眼看去全是「5km」「40km」，不能当成比赛距离。
+fn has_split_table(rows: &[String]) -> bool {
+    rows.iter().filter(|r| count_clocks(r) > 0).count() >= 3
+}
+
+/// 一行里有几个 h:mm:ss 形式的时间。
+fn count_clocks(row: &str) -> usize {
+    row.split_whitespace()
+        .filter(|t| {
+            let t = t.trim_matches(|c: char| !c.is_ascii_digit() && c != ':');
+            let parts: Vec<&str> = t.split(':').collect();
+            parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        })
+        .count()
+}
+
+/// 速度 / 配速行：11.24km/h、00:05:21/km、5'30"/km。
+fn is_speed_or_pace(row: &str) -> bool {
+    let l = row.to_lowercase();
+    l.contains("km/h")
+        || l.contains("km／h")
+        || l.contains("/km")
+        || l.contains("／km")
+        || l.contains("配速")
+        || l.contains("时速")
+        || l.contains("speed")
+        || l.contains("pace")
+}
+
+/// 分段点行：带「分段 / split / 终点」字样的表头或汇总行。
+fn is_split_row(row: &str) -> bool {
+    let l = row.to_lowercase();
+    l.contains("分段") || l.contains("split") || l.contains("终点") || l.contains("finish")
+}
+
 fn pick_race(rows: &[String]) -> Option<String> {
-    // 标题行：含「马拉松」且不是「全程马拉松 42.195 公里」这种纯项目行
-    let mut best: Option<&String> = None;
+    // 标题行：含「马拉松」且不是「全程马拉松 42.195 公里」这种纯项目行。
+    // 只按「谁最长」挑会吃亏：证书顶部一排赞助商 logo 识别出来是乱码，
+    // 跟赛事名挤在同一行，拼起来就成了「西安马拉松赛 度小满 映西当田110合」。
+    let mut best: Option<(&String, i32)> = None;
     for row in rows {
         if !row.contains("马拉松") {
             continue;
@@ -229,25 +320,99 @@ fn pick_race(rows: &[String]) -> Option<String> {
             || head.starts_with("全程")
             || head.starts_with("半程")
             || head.starts_with("项目")
+            || row.contains("证书")
+            || row.to_lowercase().contains("certificate")
             || row.contains("公里")
             || row.to_lowercase().contains("km");
         if is_project_only {
             continue;
         }
+        let score = race_score(row);
         match best {
-            Some(b) if b.chars().count() >= row.chars().count() => {}
-            _ => best = Some(row),
+            Some((_, b)) if b >= score => {}
+            _ => best = Some((row, score)),
         }
     }
-    best.map(|r| {
-        r.replace(['•', '·', '|', '　'], " ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .trim()
-            .to_string()
+    best.map(|(r, _)| {
+        let name = clean_tokens(r);
+        // 不少证书把年份单独排成一行（「2026」在赛事名左边），
+        // 拼起来才是「2026度小满西安马拉松赛」，不然光看名字不知道哪一届
+        match find_year(rows) {
+            Some(y) if !name.contains(&y) => format!("{y}{name}"),
+            _ => name,
+        }
     })
     .filter(|s| !s.is_empty())
+}
+
+/// 给每行赛事名打分：写成「××马拉松赛」的最像正名；混进数字乱码的扣分。
+fn race_score(row: &str) -> i32 {
+    let mut score = 0;
+    if row.contains("马拉松赛") {
+        score += 10;
+    }
+    // 正名的结尾就是赛事名称本身，后面跟着别的字多半是拼进了 logo
+    let tail = row.trim_end();
+    if tail.ends_with('赛') || tail.ends_with("马拉松") {
+        score += 5;
+    }
+    if looks_garbled(row) {
+        score -= 20;
+    }
+    // 名字长一点通常更完整（「度小满西安马拉松赛」优于「西安马拉松赛」），
+    // 但超过十二个字就不再加分，免得把拼进来的元素也算成"更详细"
+    score += row.chars().count().min(12) as i32 - 6;
+    score
+}
+
+/// OCR 把 logo 认成文字时，常常是「田110合」这种「汉字-数字-汉字」的串。
+/// 注意「2026兰州马拉松」是正常的年份+名称，数字在开头，不算乱码。
+fn looks_garbled(row: &str) -> bool {
+    let chars: Vec<char> = row.chars().collect();
+    chars.windows(3).any(|w| {
+        w[1].is_ascii_digit()
+            && !w[0].is_ascii()
+            && !w[2].is_ascii()
+            && !w[0].is_whitespace()
+            && !w[2].is_whitespace()
+    })
+}
+
+/// 把一行拆成词，丢掉数字夹汉字的乱码串，再把中文直接连起来（中文不加空格）。
+fn clean_tokens(row: &str) -> String {
+    let mut out = String::new();
+    for token in row.split_whitespace() {
+        let t = token.trim_matches(|c: char| "•·|　-—".contains(c));
+        if t.is_empty()
+            || looks_garbled(t)
+            || t.chars().all(|c| c.is_ascii_digit())
+            || t.chars().all(|c| c.is_ascii_punctuation())
+        {
+            continue;
+        }
+        let needs_space = out.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())
+            && t.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+        if needs_space {
+            out.push(' ');
+        }
+        out.push_str(t);
+    }
+    out
+}
+
+/// 单独成行或行首的四位年份。
+fn find_year(rows: &[String]) -> Option<String> {
+    rows.iter().find_map(|r| {
+        r.split_whitespace().find_map(|t| {
+            let t = t.trim_matches(|c: char| !c.is_alphanumeric());
+            if t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()) {
+                let y: i32 = t.parse().ok()?;
+                (2000..=2100).contains(&y).then(|| t.to_string())
+            } else {
+                None
+            }
+        })
+    })
 }
 
 fn find_date(row: &str) -> Option<NaiveDate> {
@@ -457,7 +622,7 @@ mod tests {
 枪声成绩 3:55:41
 净计时成绩 3:52:10",
         );
-        let c = extract(&r, "cert.png").unwrap();
+        let c = extract(&r, "cert.png", None, None).unwrap();
         assert_eq!(c.date, NaiveDate::from_ymd_opt(2026, 9, 20).unwrap());
         assert_eq!(c.duration_secs, 3 * 3600 + 52 * 60 + 10, "要取净成绩，不是枪声成绩");
         assert!((c.km() - 42.195).abs() < 0.01);
@@ -474,15 +639,67 @@ mod tests {
 净成绩 1:42:05
 2026年10月25日",
         );
-        let c = extract(&r, "x.png").unwrap();
+        let c = extract(&r, "x.png", None, None).unwrap();
         assert!((c.km() - 21.0975).abs() < 0.01);
         assert_eq!(c.duration_secs, 6125);
     }
 
     #[test]
+    fn 真证书_西马_没有印刷日期也不被时速和分段骗到() {
+        // 2026 度小满西安马拉松的真实证书，按识别出的行序贴进来。
+        // 这张证书三个坑：① 没印日期 ② 印了「平均时速 11.24km/h」
+        // ③ 有 5km/21.0975km 分段表 —— 后两条一旦误读，距离就成了 11 公里或 5 公里。
+        let r = rows(
+            "2026XIAN MARATHON
+西安马拉松赛
+2026
+度小满西安马拉松赛
+马拉松项目成绩证书
+MARATHON CERTIFICATE
+姓名：乔鹏军
+参赛号码： C23928
+枪时成绩： 03:51:54
+净计时成绩：03:45:04
+平均配速： 00:05:21/km
+平均时速： 11.24km/h
+分段成绩（净计时）NET SPLIT TIME
+05km 00:24:38 00:24:38
+21.0975km 01:48:55
+40km 03:33:13
+终点 FINISH 03:45:04",
+        );
+        let err = extract(&r, "ximg.jpg", None, None).unwrap_err();
+        assert!(format!("{err:#}").contains("--date"), "要说清怎么补日期：{err:#}");
+
+        let hint = NaiveDate::from_ymd_opt(2026, 10, 25);
+        let c = extract(&r, "ximg.jpg", hint, None).unwrap();
+        assert!((c.km() - 42.195).abs() < 0.01, "不能把时速或分段当距离：{} km", c.km());
+        assert_eq!(c.duration_secs, 3 * 3600 + 45 * 60 + 4, "要取净计时，不是枪时");
+        assert_eq!(c.bib.as_deref(), Some("C23928"), "参赛号别切出个「码：」");
+        assert_eq!(c.name.as_deref(), Some("乔鹏军"));
+        assert!(c.race.contains("度小满西安马拉松赛"), "赛事名：{}", c.race);
+        assert!(c.race.starts_with("2026"), "年份要带上：{}", c.race);
+    }
+
+    #[test]
+    fn 分段表里的距离不会被当成比赛距离() {
+        let r = rows(
+            "完赛证书
+2026年10月25日
+马拉松项目
+05km 00:24:38 00:24:38
+10km 00:49:17 00:24:39
+15km 01:14:41 00:25:24
+净计时成绩 03:45:04",
+        );
+        let c = extract(&r, "x.png", None, None).unwrap();
+        assert!((c.km() - 42.195).abs() < 0.01, "{} km", c.km());
+    }
+
+    #[test]
     fn 缺日期时明确说缺什么() {
         let r = rows("完赛证书\n净计时成绩 3:52:10\n42.195公里");
-        let err = extract(&r, "x.png").unwrap_err();
+        let err = extract(&r, "x.png", None, None).unwrap_err();
         assert!(format!("{err:#}").contains("日期"), "要说清缺什么：{err:#}");
     }
 
@@ -507,3 +724,4 @@ mod tests {
         assert_eq!(all[0].duration_secs, 13900);
     }
 }
+
