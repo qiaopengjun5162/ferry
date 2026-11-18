@@ -23,6 +23,17 @@ pub struct ManualRun {
 }
 
 impl ManualRun {
+    pub fn new(
+        date: NaiveDate,
+        time: Option<NaiveTime>,
+        sport: Sport,
+        distance_m: f64,
+        duration_secs: u32,
+        raw: String,
+    ) -> Self {
+        Self { date, time, sport, distance_m, duration_secs, raw }
+    }
+
     pub fn pace_secs_per_km(&self) -> Option<u32> {
         if self.distance_m < 1.0 {
             return None;
@@ -321,6 +332,16 @@ fn parse_duration(s: &str) -> Option<(u32, bool)> {
     }
 }
 
+/// 给成绩单模块用的薄封装：只关心「多少米」。
+pub fn parse_distance_m(s: &str) -> Option<f64> {
+    parse_distance(s).map(|(m, _)| m)
+}
+
+/// 给成绩单模块用的薄封装：只关心「多少秒」。
+pub fn parse_duration_secs(s: &str) -> Option<u32> {
+    parse_duration(s).map(|(v, _)| v)
+}
+
 /// 解析距离，返回 (米, 是否带单位)。
 fn parse_distance(s: &str) -> Option<(f64, bool)> {
     let t = s.trim();
@@ -429,11 +450,15 @@ pub fn format_pace(secs: Option<u32>) -> String {
 
 /// 生成一张能打印、能对着填的清单。
 pub fn render(runs: &[ManualRun]) -> String {
+    render_with_title(runs, "旧跑步记录 · 手动录入清单")
+}
+
+pub fn render_with_title(runs: &[ManualRun], title: &str) -> String {
     let mut out = String::new();
     let total_km: f64 = runs.iter().map(|r| r.km()).sum();
     let total_secs: u32 = runs.iter().map(|r| r.duration_secs).sum();
 
-    out.push_str("# 旧跑步记录 · 手动录入清单\n\n");
+    out.push_str(&format!("# {title}\n\n"));
     out.push_str(&format!(
         "共 {} 条，合计 {:.2} km，累计 {}。\n\n",
         runs.len(),

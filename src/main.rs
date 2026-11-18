@@ -18,7 +18,7 @@ use std::sync::Arc;
     about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
     long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
     version,
-    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传\n  ferry run manual                  导不出文件时：把记录抄成清单，照着手动录入"
+    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传\n  ferry run manual                  导不出文件时：把记录抄成清单，照着手动录入\n  ferry run cert 完赛证书.png        从成绩单图片认出比赛信息（本机识别）"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -105,6 +105,21 @@ enum RunCmd {
         /// 清单写到哪儿（默认 ~/.ferry/runs/manual-checklist.md）
         #[arg(long, value_name = "路径")]
         out: Option<PathBuf>,
+    },
+    /// 从成绩单图片里认出马拉松记录（本机识别，不上传图片）
+    Cert {
+        /// 成绩单图片，可以一次给多张
+        #[arg(value_name = "图片", required_unless_present = "text")]
+        images: Vec<PathBuf>,
+        /// 已经有识别好的文字时，直接给文本文件，跳过识别
+        #[arg(long, value_name = "文件")]
+        text: Option<PathBuf>,
+        /// 顺手写进 Garmin Connect（要先用 ferry run login 登录）
+        #[arg(long)]
+        upload: bool,
+        /// 只看看认出什么，不保存也不上传
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -400,6 +415,105 @@ fn main() -> Result<()> {
                 );
                 println!("存在：{}", path.display());
                 println!("\n打开它，按顺序往 Connect 里填就行：connect.garmin.cn → 右上「+」→ 手动添加活动。");
+            }
+            RunCmd::Cert { images, text, upload, dry_run } => {
+                let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
+
+                if let Some(t) = text {
+                    let bytes = std::fs::read(&t)
+                        .with_context(|| format!("读不了 {}", t.display()))?;
+                    let raw = ferry::activity::manual::decode_text(&bytes);
+                    let rows: Vec<String> = raw
+                        .lines()
+                        .map(|l| l.trim().to_string())
+                        .filter(|l| !l.is_empty())
+                        .collect();
+                    let one = ferry::cert::extract(&rows, &t.display().to_string())?;
+                    println!("认出：{}", one.summary());
+                    certs.push(one);
+                }
+
+                for img in &images {
+                    println!("正在识别 {} …", img.display());
+                    let lines = ferry::cert::ocr_image(&state_dir, img)?;
+                    if lines.is_empty() {
+                        println!("  这张图里没读到文字，跳过");
+                        continue;
+                    }
+                    let rows = ferry::cert::group_rows(&lines);
+                    match ferry::cert::extract(&rows, &img.display().to_string()) {
+                        Ok(one) => {
+                            println!("  ✓ {}", one.summary());
+                            certs.push(one);
+                        }
+                        Err(e) => println!("  ✗ {} —— {e:#}", img.display()),
+                    }
+                }
+
+                if certs.is_empty() {
+                    return Err(anyhow::anyhow!(
+                        "一张都没认出来。确认图片里能看清「日期、项目、净计时成绩」这三样"
+                    ));
+                }
+                if dry_run {
+                    println!("\n（--dry-run：只识别，没保存也没上传）");
+                    for c in &certs {
+                        println!("{}", c.summary());
+                    }
+                    return Ok(());
+                }
+
+                for c in &certs {
+                    ferry::cert::upsert(&state_dir, c)?;
+                }
+                let all = ferry::cert::load_store(&state_dir);
+                let md = ferry::cert::render_checklist(&all);
+                let path = state_dir.join("runs").join("races-checklist.md");
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&path, &md)?;
+                println!("\n清单已更新：{}（累计 {} 场）", path.display(), all.len());
+
+                if upload {
+                    let client = ferry::connect::Client::load(&state_dir)?;
+                    for c in &certs {
+                        let t = c
+                            .start_time
+                            .or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0))
+                            .unwrap();
+                        let naive = c.date.and_time(t);
+                        let begin_ms = chrono::TimeZone::from_local_datetime(
+                            &chrono::Local,
+                            &naive,
+                        )
+                        .single()
+                        .map(|d| d.timestamp_millis())
+                        .unwrap_or(0);
+                        let act = ferry::connect::ManualActivity {
+                            name: c.race.clone(),
+                            begin_ms,
+                            distance_m: c.distance_m,
+                            duration_secs: c.duration_secs,
+                            description: format!(
+                                "由成绩单导入 · {} · 净成绩 {}",
+                                c.source,
+                                ferry::activity::manual::format_duration(c.duration_secs)
+                            ),
+                        };
+                        print!("写入 Connect：{} … ", c.race);
+                        match client.add_manual_activity(&act) {
+                            Ok(msg) => println!("{msg}"),
+                            Err(e) => println!("失败（{e:#}）"),
+                        }
+                    }
+                    println!(
+                        "\n提示：自动写入失败的话，清单在 {}，照着填一次就好。",
+                        path.display()
+                    );
+                } else {
+                    println!("想直接写进 Connect：加 --upload（需先 ferry run login）");
+                }
             }
             RunCmd::Status => {
                 let ledger = RunLedger::load(RunLedger::default_path(&state_dir));

@@ -368,6 +368,79 @@ impl Client {
     }
 }
 
+/// 手动添加活动用的数据。佳明的「手动添加」就是这几样：类型、开始时间、距离、时长。
+pub struct ManualActivity {
+    pub name: String,
+    /// 开始时间的时间戳（毫秒）
+    pub begin_ms: i64,
+    pub distance_m: f64,
+    pub duration_secs: u32,
+    pub description: String,
+}
+
+impl Client {
+    /// 往 Connect 里「手动添加活动」——不需要轨迹文件，只要有摘要。
+    ///
+    /// 走的是网页版手动添加时用的那个接口。非官方，佳明改版可能失效；
+    /// 失败时调用方要能退回「生成清单、人手填」，所以这里把原因说清楚。
+    pub fn add_manual_activity(&self, act: &ManualActivity) -> Result<String> {
+        let body = serde_json::json!({
+            "activityType": { "typeId": 1, "typeKey": "running" },
+            "beginTimestamp": act.begin_ms,
+            "distance": act.distance_m,
+            "duration": f64::from(act.duration_secs),
+            "name": act.name,
+            "description": act.description,
+        });
+
+        let domain = self.region.domain();
+        let urls = [
+            format!("https://connect.{domain}/modern/proxy/activity-service/activity"),
+            format!("https://connectapi.{domain}/activity-service/activity"),
+            format!("https://connect.{domain}/activity-service/activity"),
+        ];
+        let mut last_err = String::new();
+        for url in urls {
+            let r = self
+                .agent
+                .post(&url)
+                .set("User-Agent", APP_UA)
+                .set("Authorization", &format!("Bearer {}", self.tokens.access_token))
+                .set("Content-Type", "application/json")
+                .send_string(&body.to_string());
+
+            match r {
+                Ok(resp) => {
+                    let text = resp.into_string().unwrap_or_default();
+                    let id = serde_json::from_str::<serde_json::Value>(&text)
+                        .ok()
+                        .and_then(|v| v.get("activityId").and_then(|x| x.as_i64()));
+                    return Ok(match id {
+                        Some(id) => format!("已写入，活动编号 {id}"),
+                        None => format!("接口返回成功：{text}"),
+                    });
+                }
+                Err(ureq::Error::Status(code, resp)) => {
+                    let text = resp.into_string().unwrap_or_default();
+                    if code == 401 || code == 403 {
+                        anyhow::bail!("被拒（{code}）：登录态失效，重跑 ferry run login");
+                    }
+                    if code == 404 {
+                        last_err = format!("{code}");
+                        continue; // 换下一个域名
+                    }
+                    anyhow::bail!(
+                        "接口不收（HTTP {code}）：{}",
+                        text.chars().take(160).collect::<String>()
+                    );
+                }
+                Err(e) => last_err = describe(e),
+            }
+        }
+        anyhow::bail!("手动添加接口不可用（{last_err}），先用生成的清单在网页上填")
+    }
+}
+
 enum UploadResult {
     Ok,
     Duplicate,
