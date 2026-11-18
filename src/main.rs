@@ -18,7 +18,9 @@ use std::sync::Arc;
     about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
     long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
     version,
-    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传\n  ferry run manual                  导不出文件时：把记录抄成清单，照着手动录入\n  ferry run cert 完赛证书.png        从成绩单图片认出比赛信息（本机识别）"
+    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传\n  ferry run manual                  导不出文件时：把记录抄成清单，照着手动录入\n  ferry run cert 完赛证书.png        从成绩单图片认出比赛信息（本机识别）
+  ferry run key                     保存佳明官方只读密钥（在 Connect 网页生成）
+  ferry run check                   核对成绩单里的比赛，到底进 Connect 了没有"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -120,6 +122,21 @@ enum RunCmd {
         /// 只看看认出什么，不保存也不上传
         #[arg(long)]
         dry_run: bool,
+    },
+    /// 保存佳明官方 Personal API 密钥（只读接口，用来核对数据）
+    Key {
+        /// 密钥；不写就交互式输入（不回显）
+        #[arg(value_name = "密钥")]
+        key: Option<String>,
+    },
+    /// 用官方的只读接口核对：成绩单里那几场，到底进 Connect 了没有
+    Check {
+        /// 只查这个日期之后（默认覆盖成绩单里最早的一场）
+        #[arg(long, value_name = "日期")]
+        from: Option<String>,
+        /// 只查到这天为止（默认覆盖最晚的一场）
+        #[arg(long, value_name = "日期")]
+        to: Option<String>,
     },
 }
 
@@ -513,6 +530,88 @@ fn main() -> Result<()> {
                     );
                 } else {
                     println!("想直接写进 Connect：加 --upload（需先 ferry run login）");
+                }
+            }
+            RunCmd::Key { key } => {
+                let key = match key {
+                    Some(k) => k,
+                    None => rpassword::prompt_password(
+                        "粘贴佳明 Personal API 密钥（输入时不显示）: ",
+                    )
+                    .context("读取密钥失败")?,
+                };
+                ferry::personal::Client::save_key(&state_dir, &key)?;
+                println!("密钥已保存：{}", ferry::personal::key_path(&state_dir).display());
+
+                let mut client = ferry::personal::Client::open(&state_dir)?;
+                let today = chrono::Local::now().date_naive();
+                let since = today - chrono::Duration::days(30);
+                let acts = client.activities(since, today)?;
+                println!("验证通过：近 30 天读到 {} 条活动。", acts.len());
+                println!("\n下一步可以跑：ferry run check（核对成绩单里的比赛是否已录入）");
+            }
+            RunCmd::Check { from, to } => {
+                let certs = ferry::cert::load_store(&state_dir);
+                if certs.is_empty() {
+                    return Err(anyhow::anyhow!(
+                        "还没有成绩单记录。先跑 ferry run cert <成绩单图片>，再来核对"
+                    ));
+                }
+                let parse = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d");
+                let earliest = certs.iter().map(|c| c.date).min().unwrap();
+                let latest = certs.iter().map(|c| c.date).max().unwrap();
+                let from_d = match from.as_deref() {
+                    Some(s) => parse(s).map_err(|_| anyhow::anyhow!("--from 要写成 2026-09-01"))?,
+                    None => earliest - chrono::Duration::days(1),
+                };
+                let to_d = match to.as_deref() {
+                    Some(s) => parse(s).map_err(|_| anyhow::anyhow!("--to 要写成 2026-10-01"))?,
+                    None => latest + chrono::Duration::days(1),
+                };
+                if from_d > to_d {
+                    return Err(anyhow::anyhow!("--from 比 --to 还晚"));
+                }
+
+                let mut client = ferry::personal::Client::open(&state_dir)?;
+                let acts = client.activities(from_d, to_d)?;
+                let rows = ferry::personal::reconcile(&certs, &acts);
+
+                println!(
+                    "\n官方接口核对（只读）· {} ~ {} · 这段时间共有 {} 条活动\n",
+                    from_d.format("%Y-%m-%d"),
+                    to_d.format("%Y-%m-%d"),
+                    acts.len()
+                );
+                let mut missing = 0usize;
+                for r in &rows {
+                    let head = format!(
+                        "{} {}",
+                        r.cert.date.format("%Y-%m-%d"),
+                        r.cert.race
+                    );
+                    match &r.found {
+                        Some(a) => println!(
+                            "  ✓ {head}\n      Connect 里已有：{} · {:.2} km · {} · 编号 {}",
+                            a.clock(),
+                            a.km(),
+                            ferry::activity::manual::format_duration(a.duration_secs as u32),
+                            a.id
+                        ),
+                        None => {
+                            missing += 1;
+                            println!("  ✗ {head}\n      还没录入");
+                        }
+                    }
+                }
+
+                let ok = rows.len() - missing;
+                println!("\n{ok}/{} 场已经在 Connect 里。", rows.len());
+                if missing > 0 {
+                    println!(
+                        "还差的这几场：网页版 connect.garmin.cn → 右上「+」→ 手动添加活动，\n\
+                         照 {} 里那张表填，填完再跑一次 ferry run check 确认。",
+                        state_dir.join("runs/races-checklist.md").display()
+                    );
                 }
             }
             RunCmd::Status => {
