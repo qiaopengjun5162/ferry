@@ -136,22 +136,8 @@ pub fn extract(
         .or(start_hint);
 
     let race = pick_race(rows).unwrap_or_else(|| "马拉松".to_string());
-    let bib = rows
-        .iter()
-        .find(|r| contains_any(r, &["参赛号", "号码布", "bib"]))
-        // 「参赛号码」要排在「参赛号」前面，否则切出来会剩个「码：C23928」。
-        // 只取第一个词：排得紧的分段表会和号码挤在同一行（「C23928 21.0975km 01:48:55」）
-        .and_then(|r| value_after(r, &["参赛号码", "号码布", "参赛号", "bib"]))
-        .and_then(|v| v.split_whitespace().next().map(|s| s.to_string()))
-        .filter(|v| !v.is_empty());
-    let name = rows
-        .iter()
-        .find(|r| contains_any(r, &["姓名", "选手"]))
-        .and_then(|r| value_after(r, &["选手姓名", "姓名", "选手"]))
-        // 双栏证书里左栏的「姓名」会和右栏的分段表并成一行，
-        // 只取开头的那个名字，别把「SPLIT POINT 分段点」也当成姓名
-        .map(|v| first_words(&v, 3))
-        .filter(|v| !v.is_empty());
+    let bib = find_field(rows, &["参赛号码", "号码布", "参赛号", "bib"], is_bib);
+    let name = find_field(rows, &["选手姓名", "姓名", "选手"], is_person_name);
 
     Ok(Certificate {
         race,
@@ -185,17 +171,60 @@ fn value_after(row: &str, labels: &[&str]) -> Option<String> {
     None
 }
 
-/// 取开头几个词，遇到表头类字样就停。中文名是一个词，英文名是两三个词。
-fn first_words(v: &str, max: usize) -> String {
-    const STOP: [&str; 14] = [
-        "SPLIT", "POINT", "ELAPSED", "TIME", "NAME", "GENDER", "BIB", "FINISH",
-        "分段", "成绩", "用时", "排名", "净计时", "号码",
+/// 找一个单值字段（姓名、参赛号这类）。
+///
+/// 证书有两种版式：一种是「净计时成绩 3:52:10」写在同一行；另一种是填表式，
+/// 标签在上、值在下，而且右边的分段表会跟标签并到一行
+/// （「参赛号码 15KM 01:12:35」）。所以先在标签所在行找像样的值，
+/// 找不到就往下看一行 —— 不能因为标签行里有别的列，就把「15KM」当参赛号。
+fn find_field(rows: &[String], labels: &[&str], ok: fn(&str) -> bool) -> Option<String> {
+    let i = rows.iter().position(|r| contains_any(r, labels))?;
+    for (offset, row) in rows[i..].iter().take(4).enumerate() {
+        let first_row: String;
+        let hay: &str = if offset == 0 {
+            first_row = value_after(row, labels).unwrap_or_default();
+            &first_row
+        } else {
+            row.as_str()
+        };
+        if let Some(v) = hay
+            .split_whitespace()
+            .map(|t| t.trim_matches(|c: char| ":：,，、.。()（）".contains(c)))
+            .find(|t| ok(t))
+        {
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
+/// 参赛号：字母数字混排、带数字，但别把分段表的「15KM」当号码。
+fn is_bib(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty()
+        && t.len() <= 12
+        && t.chars().all(|c| c.is_ascii_alphanumeric())
+        && t.chars().any(|c| c.is_ascii_digit())
+        && !t.to_uppercase().ends_with("KM")
+        && !t.to_uppercase().ends_with('H')
+}
+
+/// 人名：两到六个汉字，或者纯英文字母（QIAO PENGJUN 会被拆成两个词，取前一个）。
+/// 表格里的「分段点」「净计时」也是两三个汉字，得挡掉。
+fn is_person_name(s: &str) -> bool {
+    const NOT_NAME: [&str; 12] = [
+        "分段", "成绩", "排名", "项目", "号码", "终点", "起点", "用时", "时间", "姓名", "选手",
+        "计时",
     ];
-    v.split_whitespace()
-        .take_while(|t| !STOP.iter().any(|s| t.to_uppercase().contains(s)))
-        .take(max)
-        .collect::<Vec<_>>()
-        .join(" ")
+    let t = s.trim();
+    if NOT_NAME.iter().any(|w| t.contains(w)) {
+        return false;
+    }
+    let cjk = t.chars().count();
+    if (2..=6).contains(&cjk) && t.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+        return true;
+    }
+    t.len() >= 2 && t.len() <= 24 && t.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 /// 成绩优先取「净计时 / 净成绩 / 芯片」，其次「枪声 / 大会」，最后随便一个时间。
@@ -355,6 +384,11 @@ fn race_score(row: &str) -> i32 {
     let tail = row.trim_end();
     if tail.ends_with('赛') || tail.ends_with("马拉松") {
         score += 5;
+    }
+    // 印章上的「××马拉松赛组委会」也含「马拉松赛」，但那是公章不是标题
+    const ORG: [&str; 8] = ["组委会", "委员会", "协会", "公司", "集团", "银行", "主办", "承办"];
+    if ORG.iter().any(|w| row.contains(w)) || tail.ends_with('会') {
+        score -= 30;
     }
     if looks_garbled(row) {
         score -= 20;
@@ -701,6 +735,41 @@ MARATHON CERTIFICATE
         let r = rows("完赛证书\n净计时成绩 3:52:10\n42.195公里");
         let err = extract(&r, "x.png", None, None).unwrap_err();
         assert!(format!("{err:#}").contains("日期"), "要说清缺什么：{err:#}");
+    }
+
+    #[test]
+    fn 真证书_榆林_填表版式也能取对姓名和号码() {
+        // 2026 宝源·金澜榆林马拉松：标签在上、值在下，右栏分段表和标签并成一行。
+        // 坑：①「参赛号码」那行混着「15KM 01:12:35」 ②「姓名」下面先是表头「分段点」
+        // ③ 底部印章「2026榆林马拉松赛组委会」也含「马拉松赛」
+        let r = rows(
+            "2026宝源-金澜榆林马拉松
+2026年9月26日
+成绩证书
+CERTIFICATE
+姓名 分段成绩（净计时）
+分段点 每5KM用时
+乔鹏军 5KM 00:24:12 00:24:12
+10KM 00:48:07 00:23:56
+参赛号码 15KM 01:12:35 00:24:28
+B11272 20KM 01:37:24 00:24:50
+21.0975KM 01:42:43
+比赛项目 25KM 02:02:15 00:24:50
+马拉松 35KM 02:52:07 00:25:11
+枪声成绩 40KM 03:18:18 00:26:12
+终点 03:30:02
+03:31:46
+净计时成绩 枪声成绩 372 名 枪声成绩 404 名
+03:30:02 净计时成绩 363 名 净计时成绩 395 名
+2026檢林马拉松赛森会",
+        );
+        let c = extract(&r, "yulin.jpg", None, None).unwrap();
+        assert_eq!(c.date, NaiveDate::from_ymd_opt(2026, 9, 26).unwrap());
+        assert_eq!(c.duration_secs, 3 * 3600 + 30 * 60 + 2);
+        assert!((c.km() - 42.195).abs() < 0.01);
+        assert_eq!(c.bib.as_deref(), Some("B11272"), "别把分段表的 15KM 当号码");
+        assert_eq!(c.name.as_deref(), Some("乔鹏军"), "别把表头「分段点」当姓名");
+        assert_eq!(c.race, "2026宝源-金澜榆林马拉松", "印章上的组委会不是标题");
     }
 
     #[test]
