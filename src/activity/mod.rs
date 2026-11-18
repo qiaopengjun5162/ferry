@@ -9,6 +9,7 @@
 pub mod fit;
 pub mod gpx;
 pub mod ledger;
+pub mod manual;
 pub mod model;
 pub mod tcx;
 pub mod zip;

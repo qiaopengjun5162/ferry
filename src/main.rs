@@ -1,6 +1,6 @@
 //! 命令行入口。核心逻辑都在 lib 里，这里只负责解析参数、组装、调度。
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use ferry::activity::{self, RunLedger};
 use ferry::device::{probe, LibMtpDevice};
@@ -18,7 +18,7 @@ use std::sync::Arc;
     about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
     long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
     version,
-    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传"
+    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传\n  ferry run manual                  导不出文件时：把记录抄成清单，照着手动录入"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -97,6 +97,15 @@ enum RunCmd {
     },
     /// 看一眼运动数据账本
     Status,
+    /// 导不出文件时：把记录抄成清单，照着在 Connect 里手动录入
+    Manual {
+        /// 汇总表或文字清单（csv / txt / md 都行）；不写就从粘贴板往终端里贴
+        #[arg(value_name = "文件")]
+        file: Option<PathBuf>,
+        /// 清单写到哪儿（默认 ~/.ferry/runs/manual-checklist.md）
+        #[arg(long, value_name = "路径")]
+        out: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -341,6 +350,56 @@ fn main() -> Result<()> {
                 println!("登录成功：{}（{}）", client.display_name(), client.region_label());
                 println!("账号数据页：{}", client.base_url());
                 println!("登录态已存在 ~/.ferry/connect.json，下次不用再登。");
+            }
+            RunCmd::Manual { file, out } => {
+                let text = match file {
+                    Some(p) => {
+                        let bytes = std::fs::read(&p)
+                            .with_context(|| format!("读不了 {}", p.display()))?;
+                        ferry::activity::manual::decode_text(&bytes)
+                    }
+                    None => {
+                        println!("把咕咚里的记录一行一条粘进来，粘完按 Ctrl-D 结束。");
+                        println!("例：2025-03-16 07:40 跑步 10.00 km 1:02:30");
+                        println!("   2025-04-02 06:10 半程马拉松 21.10km 1小时52分30秒\n");
+                        std::io::read_to_string(std::io::stdin())?
+                    }
+                };
+
+                let parsed = ferry::activity::manual::parse(&text);
+                if !parsed.bad.is_empty() {
+                    println!("这些行没看懂，已跳过（缺日期/距离/时长的会列在这里）：");
+                    for (line, why) in parsed.bad.iter().take(10) {
+                        println!("  - {why}：{line}");
+                    }
+                    if parsed.bad.len() > 10 {
+                        println!("  …… 还有 {} 行", parsed.bad.len() - 10);
+                    }
+                    println!();
+                }
+                if parsed.runs.is_empty() {
+                    return Err(anyhow::anyhow!(
+                        "一条都没认出来。每行至少要有「日期 + 距离 + 时长」，例：2025-03-16 07:40 跑步 10km 1:02:30"
+                    ));
+                }
+
+                let md = ferry::activity::manual::render(&parsed.runs);
+                let path = out.unwrap_or_else(|| state_dir.join("runs").join("manual-checklist.md"));
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&path, &md)?;
+
+                let total_km: f64 = parsed.runs.iter().map(|r| r.km()).sum();
+                let total_secs: u32 = parsed.runs.iter().map(|r| r.duration_secs).sum();
+                println!(
+                    "清单生成好了：{} 条，合计 {:.2} km，{}。",
+                    parsed.runs.len(),
+                    total_km,
+                    ferry::activity::manual::format_duration(total_secs)
+                );
+                println!("存在：{}", path.display());
+                println!("\n打开它，按顺序往 Connect 里填就行：connect.garmin.cn → 右上「+」→ 手动添加活动。");
             }
             RunCmd::Status => {
                 let ledger = RunLedger::load(RunLedger::default_path(&state_dir));
