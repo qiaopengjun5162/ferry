@@ -300,6 +300,14 @@ ferry run cert 证书.png --upload                 # 认完顺手写进 Connect�
 下次再丢同一张证书进去（哪怕重拍、重新识别），它认得出是同一场，直接跳过。
 真要重传，加全局 `--force`。
 
+`ferry run cert --upload` 不给图片也行：直接把之前认出来的几场写进去，不重走识别。
+
+> 写活动这个接口不在官方文档里。请求体的字段结构（`activityTypeDTO` /
+> `summaryDTO.startTimeLocal` / `timeZoneUnitDTO` …）是照 `gccli`（Go）和
+> `python-garminconnect` 两份开源实现对齐的，不是猜的。但国区账号能不能走通
+> 这条路，取决于佳明有没有对普通账号开放它——被挡住时会明确报 403，
+> 那时照清单在网页上填最快（两个字段一行，两分钟）。
+
 > 手机上拍的证书也能认（会读照片的旋转方向）；建议拍正、别反光、四角都进画面。
 
 ### 确认到底加进去了没有：`ferry run key` + `ferry run check`
