@@ -80,10 +80,10 @@ pub fn print_import_report(o: &crate::activity::ImportOutcome) {
         }
     }
     if !o.written.is_empty() {
-        println!("\n导入包在：{}", o.ready_dir.display());
-        println!("下一步二选一：");
-        println!("  · 网页导入：打开 https://connect.garmin.cn ，右上角云朵图标 → 导入数据，把这些文件一次拖进去");
-        println!("  · 命令直传：ferry run connect <同一个文件夹>（需先 ferry run login）");
+        println!("\n文件已经准备好了：{}", o.ready_dir.display());
+        println!("两条路，挑一条：");
+        println!("  · 没有数据线：打开 https://connect.garmin.cn ，点右上角的云朵图标 → 导入数据，把这些文件拖进去");
+        println!("  · 有数据线：插上手表（手表上选「文件传输」），把刚才那句话再跑一遍，我直接写进去");
     }
 }
 

@@ -18,6 +18,7 @@ pub mod model;
 pub mod plan;
 pub mod personal;
 pub mod playlist;
+pub mod route;
 pub mod scanner;
 pub mod sent;
 pub mod tag;

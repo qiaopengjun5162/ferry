@@ -135,7 +135,7 @@ pub fn extract(
         .find_map(|r| find_date(r))
         .or(date_hint)
         .context(
-            "没认出比赛日期——这张成绩单上没印日期。用 --date 2026-10-25 手动指定比赛当天",
+            "没认出比赛日期——这张成绩单上没印日期。再跑一次，把日期补在后面：ferry 这张图 --date 2026-10-25",
         )?;
 
     let duration_secs = pick_duration(rows)

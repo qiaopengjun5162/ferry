@@ -9,58 +9,76 @@ use ferry::plan::{build_plan, SkipReason};
 use ferry::tag;
 use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs, tui};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "ferry",
-    about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
-    long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
+    about = "Ferry · 把电脑上的东西送进佳明",
+    long_about = "Ferry：把电脑上的东西送进佳明。\n\n给它一个文件或一个文件夹，它自己认：\n  歌 → 送进手表\n  跑步记录 → 送进手表\n  成绩单照片 → 认出来，写进佳明账号\n不加东西，就打开彩色界面。",
     version,
-    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传\n  ferry run manual                  导不出文件时：把记录抄成清单，照着手动录入\n  ferry run cert 完赛证书.png        从成绩单图片认出比赛信息（本机识别）
-  ferry run key                     保存佳明官方只读密钥（在 Connect 网页生成）
-  ferry run check                   核对成绩单里的比赛，到底进 Connect 了没有"
+    after_help = "怎么用（就这一种）:\n  ferry 歌.mp3            把歌送进手表\n  ferry ~/下载             看一眼里面是什么，该送的送进去\n  ferry 完赛证书.jpg       认出来，写进佳明账号\n  ferry                   （什么都不加）打开界面，看手表上已经有什么\n\n它只做一件事：把东西送进佳明。\n装不下、格式不对、要开会员的，它会当场直说，不让你猜。\n\n更细的开关（一般用不到）: ferry scan / send / verify / clean / run --help"
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 
+    /// 要送进佳明的东西：文件或文件夹，可以给多个
+    #[arg(value_name = "东西")]
+    things: Vec<PathBuf>,
+
     /// 只扫这个目录（可多次指定；不写则扫整个家目录）
-    #[arg(long, value_name = "路径", global = true)]
+    #[arg(long, value_name = "路径", global = true, hide = true)]
     dir: Vec<PathBuf>,
 
     /// 目标目录: music | podcasts | audiobooks（默认 music）
-    #[arg(long, value_name = "目录", default_value = "music", global = true)]
+    #[arg(long, value_name = "目录", default_value = "music", global = true, hide = true)]
     folder: String,
 
     /// 忽略「已传过 / 已在手表」，重传（自动换名避开冲突）
-    #[arg(long, global = true)]
+    #[arg(long, global = true, hide = true)]
     force: bool,
 
     /// clean 时确认真的删除（不加只看预览）
-    #[arg(long, short = 'y', global = true)]
+    #[arg(long, short = 'y', global = true, hide = true)]
     yes: bool,
+
+    /// 成绩单上没印日期时，用它补一个（2026-10-18）
+    #[arg(long, value_name = "日期", global = true)]
+    date: Option<chrono::NaiveDate>,
+
+    /// 成绩单上没印起跑时间时，用它补一个（07:30）
+    #[arg(long, value_name = "时刻", global = true)]
+    start: Option<chrono::NaiveTime>,
 }
 
 #[derive(Subcommand, Debug)]
 enum Command {
     /// 只扫描本地音乐，列出清单
+    #[command(hide = true)]
     Scan,
     /// 读取手表容量与三个目录的内容
+    #[command(hide = true)]
     Info,
     /// 预览：这次会传哪些、跳过哪些（不改动手表）
+    #[command(hide = true)]
     Plan,
     /// 真正开始传输
+    #[command(hide = true)]
     Send,
     /// 把当前目录里已有的歌生成一个 .m3u8 歌单（旧清单会被替换掉）
+    #[command(hide = true)]
     Playlist,
     /// 主动巡检：把传过的歌从手表读回，重新校验内容是否完好
+    #[command(hide = true)]
     Verify,
     /// 预览某个目录里的文件（要删加 --yes）
+    #[command(hide = true)]
     Clean,
     /// 运动数据：把咕咚 / 数字心动 / Keep 的旧记录摆渡进佳明
-    #[command(subcommand)]
+    #[command(hide = true, subcommand)]
     Run(RunCmd),
 }
 
@@ -128,12 +146,6 @@ enum RunCmd {
         /// 只看看认出什么，不保存也不上传
         #[arg(long)]
         dry_run: bool,
-        /// 证书上没印日期时，在这里指定比赛当天（2026-10-18）
-        #[arg(long, value_name = "日期")]
-        date: Option<chrono::NaiveDate>,
-        /// 证书上没印起跑时间时，在这里指定（07:30）
-        #[arg(long, value_name = "时刻")]
-        start: Option<chrono::NaiveTime>,
     },
     /// 保存佳明官方 Personal API 密钥（只读接口，用来核对数据）
     Key {
@@ -152,7 +164,15 @@ enum RunCmd {
     },
 }
 
-fn main() -> Result<()> {
+fn main() {
+    // 报错只说人话：不加 "Error:" 前缀，也不打一串技术链条。
+    if let Err(e) = real_main() {
+        eprintln!("\n{e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn real_main() -> Result<()> {
     let cli = Cli::parse();
 
     let folder = TargetFolder::parse(&cli.folder)
@@ -160,7 +180,7 @@ fn main() -> Result<()> {
             "不认识的目录: {}（可选 music / podcasts / audiobooks）", cli.folder
         ))?;
 
-    let cfg = Config::discover(cli.dir);
+    let cfg = Config::discover(cli.dir.clone());
     let state_dir = cfg.home.join(ferry::config::APP_DIR_NAME);
     let device: Arc<dyn MusicDevice> = Arc::new(LibMtpDevice);
     let sent = SentLog::load(SentLog::default_path(&cfg.home));
@@ -170,8 +190,22 @@ fn main() -> Result<()> {
 
     let is_send = matches!(cli.command, Some(Command::Send));
 
+    // 丢东西进来（不带子命令）：看它是什么，送它去该去的地方
+    if cli.command.is_none() && !cli.things.is_empty() {
+        return send_things(&cli, &state_dir, device, sent, folder);
+    }
+
     match cli.command {
-        None => tui::run(&cfg, device.clone(), sent, folder)?,
+        None => {
+            // 不在终端里（被脚本调、双击运行）就别开全屏界面，画不出来还让人懵
+            if !std::io::stdout().is_terminal() {
+                use clap::CommandFactory;
+                Cli::command().print_help()?;
+                println!();
+                return Ok(());
+            }
+            tui::run(&cfg, device.clone(), sent, folder)?
+        }
         Some(Command::Scan) => {
             let (songs, removed) = scan_songs(&cfg);
             let total: u64 = songs.iter().map(|s| s.size).sum();
@@ -181,7 +215,7 @@ fn main() -> Result<()> {
             }
         }
         Some(Command::Info) => {
-            let w = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+            let w = probe(device.as_ref()).map_err(ask_for_watch)?;
             println!("手表: {}", w.name);
             println!("总容量: {}    剩余: {}", human(w.total), human(w.free));
             println!("可再放约 {} 首（按 8MB/首 估）", w.free / (8 * 1024 * 1024));
@@ -195,7 +229,7 @@ fn main() -> Result<()> {
             }
         }
         Some(Command::Verify) => {
-            let w = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+            let w = probe(device.as_ref()).map_err(ask_for_watch)?;
             let ledger = Ledger::open(&cfg.home, &w.serial)?;
             let targets = ledger.confirmed_targets();
             if targets.is_empty() {
@@ -221,7 +255,7 @@ fn main() -> Result<()> {
             }
         }
         Some(Command::Playlist) => {
-            let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+            let info = probe(device.as_ref()).map_err(ask_for_watch)?;
             let tracks = info.tracks(folder);
             let content = ferry::playlist::build(tracks);
             let count = content.lines().count().saturating_sub(1);
@@ -270,7 +304,7 @@ fn main() -> Result<()> {
             println!("完成。手表的 {} 目录里应该能看到这个歌单了。", folder.dir_name());
         }
         Some(Command::Clean) => {
-            let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+            let info = probe(device.as_ref()).map_err(ask_for_watch)?;
             let tracks = info.tracks(folder);
             if tracks.is_empty() {
                 println!("{} 目录是空的，没什么可删。", folder.dir_name());
@@ -321,7 +355,7 @@ fn main() -> Result<()> {
                 if paths.is_empty() {
                     anyhow::bail!("告诉我要导哪些文件，例如：ferry run watch ~/Downloads/咕咚");
                 }
-                let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+                let info = probe(device.as_ref()).map_err(ask_for_watch)?;
                 let mut ledger = RunLedger::load(RunLedger::default_path(&state_dir));
                 let prep = activity::prepare(&paths, &ledger, "watch", cli.force)?;
                 let outcome_like = report_prepare(&prep);
@@ -452,7 +486,8 @@ fn main() -> Result<()> {
                 println!("存在：{}", path.display());
                 println!("\n打开它，按顺序往 Connect 里填就行：connect.garmin.cn → 右上「+」→ 手动添加活动。");
             }
-            RunCmd::Cert { images, text, upload, dry_run, date, start } => {
+            RunCmd::Cert { images, text, upload, dry_run } => {
+                let (date, start) = (cli.date, cli.start);
                 let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
 
                 // 先确认登录态：不然认完一堆图、清单都写好了才发现没登录，白等一场
@@ -720,10 +755,26 @@ fn main() -> Result<()> {
             }
         },
         Some(Command::Plan) | Some(Command::Send) => {
-            let (songs, removed) = scan_songs(&cfg);
+            ship_music(&cfg, device, sent, folder, cli.force, !is_send)?;
+        }
+    }
+    Ok(())
+}
+
+/// 把本地音乐送进手表。命令行和「丢个文件夹进来」都走这一条。
+fn ship_music(
+    cfg: &Config,
+    device: Arc<dyn MusicDevice>,
+    sent: SentLog,
+    folder: TargetFolder,
+    force: bool,
+    dry_run: bool,
+) -> Result<()> {
+    {
+            let (songs, removed) = scan_songs(cfg);
             println!("本地 {} 首（内容去重跳过 {removed} 首）", songs.len());
 
-            let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+            let info = probe(device.as_ref()).map_err(ask_for_watch)?;
 
             let mut plan = build_plan(
                 folder,
@@ -731,7 +782,7 @@ fn main() -> Result<()> {
                 info.tracks(folder),
                 &info.other_tracks(folder),
                 &sent,
-                cli.force,
+                force,
             );
             println!(
                 "目标目录: {}（{}）  已跳过 {} 首，待传 {} 首 / {}",
@@ -764,11 +815,11 @@ fn main() -> Result<()> {
             if plan.skipped.len() > 5 {
                 println!("  …… 还有 {} 首被跳过", plan.skipped.len() - 5);
             }
-            if plan.skip_count(SkipReason::SentBefore) > 0 && !cli.force {
+            if plan.skip_count(SkipReason::SentBefore) > 0 && !force {
                 println!("提示: 想重传被记为「已传过」的歌，加 --force");
             }
 
-            if !is_send {
+            if dry_run {
                 for item in &plan.send {
                     let rename = if item.remote_name != item.local_name {
                         format!("  ->  {}", item.remote_name)
@@ -823,8 +874,243 @@ fn main() -> Result<()> {
                 sent.add_all(report.verified.iter().map(|v| v.fingerprint))?;
             }
         }
+    Ok(())
+}
+
+/// 「丢东西进来」的唯一入口：看清是什么，送它去该去的地方。
+///
+/// 每一步各自兜错：一件事没成，不该把其余几件也一起停下。
+fn send_things(
+    cli: &Cli,
+    state_dir: &Path,
+    device: Arc<dyn MusicDevice>,
+    sent: SentLog,
+    folder: TargetFolder,
+) -> Result<()> {
+    let things = &cli.things;
+    let force = cli.force;
+    let c = ferry::route::survey(things);
+    println!("看了一眼：{}。", c.say());
+    if !c.has_work() {
+        anyhow::bail!(
+            "这里没有能送进佳明的东西。\n\
+             我认三种：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）。"
+        );
+    }
+
+    let mut trouble: Vec<&str> = Vec::new();
+    let mut waiting_watch = false;
+    let mut waiting_login = false;
+
+    if c.music > 0 {
+        println!("\n— 歌 —");
+        // 只扫给的那几个地方，不顺手把整个家目录翻一遍
+        let music_cfg = Config::discover(things.to_vec());
+        if let Err(e) = ship_music(&music_cfg, device.clone(), sent, folder, force, false) {
+            println!("没送成：{e:#}");
+            trouble.push("歌");
+        }
+    }
+
+    if c.runs > 0 {
+        println!("\n— 跑步记录 —");
+        match ship_runs(things, state_dir, device.clone(), force) {
+            Ok(true) => {}
+            Ok(false) => waiting_watch = true,
+            Err(e) => {
+                println!("没弄成：{e:#}");
+                trouble.push("跑步记录");
+            }
+        }    }
+
+    if c.images > 0 {
+        println!("\n— 成绩单 —");
+        match ship_certs(things, state_dir, force, cli.date, cli.start) {
+            Ok(true) => {}
+            Ok(false) => waiting_login = true,
+            Err(e) => {
+                println!("没认出来：{e:#}");
+                trouble.push("成绩单");
+            }
+        }
+    }
+
+    if !trouble.is_empty() {
+        println!(
+            "\n没成的是：{}。上面每一条都写了原因，照着做一次就好。",
+            trouble.join("、")
+        );
+    } else if waiting_watch && waiting_login {
+        println!("\n整理好了。就差两步：插上手表再跑一次；想自动写进账号，先 ferry run login。");
+    } else if waiting_watch {
+        println!("\n整理好了，只差插上手表再跑一次。");
+    } else if waiting_login {
+        println!("\n成绩单存好了，只差登录一次就能自动写进账号。");
+    } else {
+        println!("\n都送进去了。");
     }
     Ok(())
+}
+
+/// 旧跑步记录：能写进手表就写，手表不在就把整理好的文件留在那儿。
+/// 返回 false 表示「还差插上手表这一步」。
+fn ship_runs(
+    paths: &[PathBuf],
+    state_dir: &Path,
+    device: Arc<dyn MusicDevice>,
+    force: bool,
+) -> Result<bool> {
+    let out_dir = state_dir.join("runs").join("ready");
+    let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
+    if ledger.bad_lines() > 0 {
+        eprintln!("提示：运动账本里有 {} 行损坏已忽略", ledger.bad_lines());
+    }
+    let outcome = activity::import(paths, &out_dir, &mut ledger, "ready", force)?;
+    ferry::util::print_import_report(&outcome);
+    if outcome.kept.is_empty() && outcome.already.is_empty() {
+        anyhow::bail!("这些文件里读不出运动记录（没有时间、距离这样的内容）");
+    }
+
+    let info = match probe(device.as_ref()) {
+        Ok(i) => i,
+        Err(_) => {
+            // 上面那段报告已经说了「插手表 / 拖网页」两条路，这里不重复。
+            return Ok(false);
+        }
+    };
+
+    let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
+    let prep = activity::prepare(paths, &ledger, "watch", force)?;
+    if prep.kept.is_empty() {
+        println!("这些之前已经写进手表了，没有新的。要重来加 --force。");
+        return Ok(true);
+    }
+    let dir = state_dir.join("runs").join("fit");
+    let serial = serial_hash(&info.serial);
+    let files = activity::write_fit(&prep.kept, &dir, serial)?;
+    println!("正在写进手表（{} 次运动）…", files.len());
+    let rep = device.push_activities(&files, &mut |cur, all, name| {
+        println!("[{cur}/{all}] {name}");
+    })?;
+    ferry::util::print_activity_push(&rep, files.len());
+    let failed: std::collections::HashSet<String> =
+        rep.failed.iter().map(|(n, _)| n.clone()).collect();
+    for (act, f) in prep.kept.iter().zip(files.iter()) {
+        if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
+            if !failed.contains(n) {
+                ledger.record(act, "watch", n)?;
+            }
+        }
+    }
+    println!("拔掉数据线，重启一次手表，在「历史 / 活动」里就能看到。");
+    Ok(true)
+}
+
+/// 成绩单照片：认出来存好；已经登录过就顺手写进佳明账号。
+/// 返回 false 表示「还差登录这一步」。
+fn ship_certs(
+    paths: &[PathBuf],
+    state_dir: &Path,
+    force: bool,
+    date: Option<chrono::NaiveDate>,
+    start: Option<chrono::NaiveTime>,
+) -> Result<bool> {
+    let images = ferry::route::collect(paths, ferry::route::Kind::Image);
+    if images.is_empty() {
+        anyhow::bail!("这些路径里没有图片");
+    }
+
+    let client = ferry::connect::Client::load(state_dir).ok();
+    let mut certs = Vec::new();
+    for img in &images {
+        print!("认 {} … ", short_name(img));
+        match ferry::cert::ocr_image(state_dir, img) {
+            Ok(lines) if lines.is_empty() => println!("这张图里没读到字"),
+            Ok(lines) => {
+                let rows = ferry::cert::group_rows(&lines);
+                match ferry::cert::extract(&rows, &short_name(img), date, start) {
+                    Ok(one) => {
+                        println!("{}", one.summary());
+                        certs.push(one);
+                    }
+                    Err(e) => println!("没认出来（{e:#}）"),
+                }
+            }
+            Err(e) => println!("打不开（{e:#}）"),
+        }
+    }
+    if certs.is_empty() {
+        anyhow::bail!("一张都没认出来。图片里要能看清「日期、项目、净成绩」这三样");
+    }
+
+    for c in &certs {
+        ferry::cert::upsert(state_dir, c)?;
+    }
+    let all = ferry::cert::load_store(state_dir);
+    let path = state_dir.join("runs").join("races-checklist.md");
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(&path, ferry::cert::render_checklist(&all))?;
+    println!(
+        "记下了 {} 场，清单在 {}",
+        all.len(),
+        ferry::util::pretty_path(&path)
+    );
+
+    let Some(client) = client else {
+        println!("想让我直接写进佳明账号，先登录一次：ferry run login");
+        return Ok(false);
+    };
+
+    for c in &certs {
+        if let Some(b) = all.iter().find(|x| x.is_same_race(c)) {
+            if b.is_uploaded() && !force {
+                println!(
+                    "跳过（账号里已经有了，编号 {}）：{}",
+                    b.activity_id.as_deref().unwrap_or("-"),
+                    c.race
+                );
+                continue;
+            }
+        }
+        let t = c
+            .start_time
+            .or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0))
+            .unwrap();
+        let act = ferry::connect::ManualActivity {
+            name: c.race.clone(),
+            start_local: c.date.and_time(t),
+            distance_m: c.distance_m,
+            duration_secs: c.duration_secs,
+            type_key: "running".to_string(),
+            description: format!(
+                "由成绩单导入 · {} · 净成绩 {}",
+                c.source,
+                ferry::activity::manual::format_duration(c.duration_secs)
+            ),
+        };
+        print!("写进佳明账号：{} … ", c.race);
+        match client.add_manual_activity(&act) {
+            Ok(r) => {
+                println!("{}", r.note);
+                let id = r.id.map(|v| v.to_string());
+                ferry::cert::mark_uploaded(state_dir, c.date, c.distance_m, id.as_deref())?;
+            }
+            Err(e) => println!("没成（{e:#}），照着清单在网页填一次就行"),
+        }
+    }
+    Ok(true)
+}
+
+/// 手表没连上时，先说该做什么，再说技术原因（留给要改代码的人）。
+fn ask_for_watch(e: impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!(
+        "没找到手表。\n\
+         把数据线插上，手表屏幕上会问「是否允许访问」，选允许；\n\
+         没有弹窗的话，下拉通知栏点一下「文件传输」那一条，再跑一次。\n\
+         （技术原因：{e}）"
+    )
 }
 
 /// 手表序列号 → FIT 里的 32 位设备号。只用来区分「这台表」，不需要可逆。
