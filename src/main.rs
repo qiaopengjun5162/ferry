@@ -546,19 +546,12 @@ fn main() -> Result<()> {
                             .start_time
                             .or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0))
                             .unwrap();
-                        let naive = c.date.and_time(t);
-                        let begin_ms = chrono::TimeZone::from_local_datetime(
-                            &chrono::Local,
-                            &naive,
-                        )
-                        .single()
-                        .map(|d| d.timestamp_millis())
-                        .unwrap_or(0);
                         let act = ferry::connect::ManualActivity {
                             name: c.race.clone(),
-                            begin_ms,
+                            start_local: c.date.and_time(t),
                             distance_m: c.distance_m,
                             duration_secs: c.duration_secs,
+                            type_key: "running".to_string(),
                             description: format!(
                                 "由成绩单导入 · {} · 净成绩 {}",
                                 c.source,

@@ -14,7 +14,11 @@ use sha1::Sha1;
 use std::path::{Path, PathBuf};
 
 const CLIENT_ID: &str = "GCM_ANDROID_DARK";
-const CONSUMER_URL: &str = "https://thegarth.s3.amazonaws.com/oauth_consumer.json";
+/// 佳明 App 内置的 OAuth1 凭据。这是公开值——garth、gccli、python-garminconnect
+/// 都把它嵌在源码里。以前这里是去 garth 的 S3 桶现拉，那是个第三方依赖，
+/// 桶哪天没了登录就整个断掉，所以改成自带。
+const CONSUMER_KEY: &str = "fc3e99d2-118c-44b8-8ae3-03370dde24c0";
+const CONSUMER_SECRET: &str = "E08WAR897WEy2knn7aFBrvegVAf0AFdWBBF";
 const SSO_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 const APP_UA: &str = "com.garmin.android.apps.connectmobile";
 
@@ -204,7 +208,7 @@ impl Client {
         };
 
         // 3. 用票据换 OAuth1
-        let consumer = fetch_consumer(&agent)?;
+        let consumer = (CONSUMER_KEY.to_string(), CONSUMER_SECRET.to_string());
         let login_url = service;
         let preauth = format!(
             "https://connectapi.{domain}/oauth-service/oauth/preauthorized"
@@ -371,11 +375,67 @@ impl Client {
 /// 手动添加活动用的数据。佳明的「手动添加」就是这几样：类型、开始时间、距离、时长。
 pub struct ManualActivity {
     pub name: String,
-    /// 开始时间的时间戳（毫秒）
-    pub begin_ms: i64,
+    /// 活动开始的本地时间（不带时区；时区另给，见 `time_zone()`）
+    pub start_local: chrono::NaiveDateTime,
     pub distance_m: f64,
     pub duration_secs: u32,
+    /// 佳明的运动类型键，跑步是 `running`（对应 activity_types.properties）
+    pub type_key: String,
     pub description: String,
+}
+
+impl ManualActivity {
+    /// 组装「新建活动」的请求体。
+    ///
+    /// 结构照两份验证过的实现来：`gccli`（Go）的 `CreateManualActivity`、
+    /// `python-garminconnect` 的 `create_manual_activity`。它们都只给
+    /// `activityTypeDTO.typeKey`，开始时间走 `summaryDTO.startTimeLocal` 的
+    /// 本地时间字符串 —— 而不是时间戳。原来的写法（beginTimestamp + 平铺的
+    /// distance/name）两边都没有，属于猜的，接口不会认。
+    fn body(&self) -> serde_json::Value {
+        serde_json::json!({
+            "activityTypeDTO": { "typeKey": self.type_key },
+            "accessControlRuleDTO": { "typeId": 2, "typeKey": "private" },
+            "timeZoneUnitDTO": { "unitKey": time_zone() },
+            "activityName": self.name,
+            "metadataDTO": { "autoCalcCalories": true },
+            "summaryDTO": {
+                "startTimeLocal": self.start_local.format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
+                "distance": self.distance_m,
+                "duration": f64::from(self.duration_secs),
+            },
+        })
+    }
+}
+
+/// 本机所在时区的 IANA 名字，佳明要的是 `Asia/Shanghai` 这种。
+///
+/// 优先级：环境变量 TZ → /etc/localtime 指向的 zoneinfo 路径 → 按当前
+/// UTC 偏移凑一个合法的 Etc/GMT±N。最后那档只是为了别崩，正常情况下用不到。
+pub fn time_zone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let tz = tz.trim().trim_start_matches(':');
+        if !tz.is_empty() {
+            return tz.to_string();
+        }
+    }
+    if let Ok(link) = std::fs::read_link("/etc/localtime") {
+        let s = link.to_string_lossy();
+        if let Some(idx) = s.find("zoneinfo/") {
+            let name = &s[idx + "zoneinfo/".len()..];
+            if !name.is_empty() {
+                return name.to_string();
+            }
+        }
+    }
+    use chrono::Offset;
+    let hours = chrono::Local::now().offset().fix().local_minus_utc() / 3600;
+    if hours == 0 {
+        "Etc/UTC".to_string()
+    } else {
+        // IANA 的 Etc/GMT 系列符号是反的：UTC+8 叫 Etc/GMT-8
+        format!("Etc/GMT{}", -hours)
+    }
 }
 
 /// 写入成功后的回执。编号有就记下来，方便账单和核对。
@@ -390,21 +450,22 @@ impl Client {
     /// 走的是网页版手动添加时用的那个接口。非官方，佳明改版可能失效；
     /// 失败时调用方要能退回「生成清单、人手填」，所以这里把原因说清楚。
     pub fn add_manual_activity(&self, act: &ManualActivity) -> Result<Uploaded> {
-        let body = serde_json::json!({
-            "activityType": { "typeId": 1, "typeKey": "running" },
-            "beginTimestamp": act.begin_ms,
-            "distance": act.distance_m,
-            "duration": f64::from(act.duration_secs),
-            "name": act.name,
-            "description": act.description,
-        });
+        let body = act.body();
 
         let domain = self.region.domain();
-        let urls = [
-            format!("https://connect.{domain}/modern/proxy/activity-service/activity"),
-            format!("https://connectapi.{domain}/activity-service/activity"),
-            format!("https://connect.{domain}/activity-service/activity"),
-        ];
+        // connectapi 是 gccli / python-garminconnect 都在用的那一个；后面两个只是
+        // 万一佳明换域名时的退路。FERRY_CONNECT_BASE 是给本地假服务器验证用的。
+        let urls = match std::env::var("FERRY_CONNECT_BASE") {
+            Ok(base) if !base.trim().is_empty() => vec![format!(
+                "{}/activity-service/activity",
+                base.trim().trim_end_matches('/')
+            )],
+            _ => vec![
+                format!("https://connectapi.{domain}/activity-service/activity"),
+                format!("https://connect.{domain}/modern/proxy/activity-service/activity"),
+                format!("https://connect.{domain}/activity-service/activity"),
+            ],
+        };
         let mut last_err = String::new();
         for url in urls {
             let r = self
@@ -412,27 +473,42 @@ impl Client {
                 .post(&url)
                 .set("User-Agent", APP_UA)
                 .set("Authorization", &format!("Bearer {}", self.tokens.access_token))
+                .set("Accept", "application/json")
                 .set("Content-Type", "application/json")
                 .send_string(&body.to_string());
 
             match r {
                 Ok(resp) => {
                     let text = resp.into_string().unwrap_or_default();
-                    let id = serde_json::from_str::<serde_json::Value>(&text)
-                        .ok()
-                        .and_then(|v| v.get("activityId").and_then(|x| x.as_i64()));
-                    return Ok(Uploaded {
-                        note: match id {
-                            Some(id) => format!("已写入，活动编号 {id}"),
-                            None => format!("接口返回成功：{text}"),
-                        },
-                        id,
-                    });
+                    let id = id_from(&text);
+                    let mut note = match id {
+                        Some(id) => format!("已写入，活动编号 {id}"),
+                        None => format!("接口返回成功：{}", text.chars().take(120).collect::<String>()),
+                    };
+                    // 建活动的接口不收描述，得单独补一次；失败不算写入失败
+                    if let (Some(id), false) = (id, act.description.trim().is_empty()) {
+                        if let Err(e) = self.set_description(&url, id, &act.description) {
+                            note.push_str(&format!("（备注没写上：{e}）"));
+                        }
+                    }
+                    return Ok(Uploaded { note, id });
                 }
                 Err(ureq::Error::Status(code, resp)) => {
                     let text = resp.into_string().unwrap_or_default();
-                    if code == 401 || code == 403 {
-                        anyhow::bail!("被拒（{code}）：登录态失效，重跑 ferry run login");
+                    if code == 401 {
+                        anyhow::bail!("登录态失效（401），重跑 ferry run login");
+                    }
+                    if code == 403 {
+                        // 403 有两种来源：登录态过期，或者国区网关把这个接口挡住了。
+                        // 不区分清楚就会让人一直重登，所以把两条路都说出来。
+                        anyhow::bail!(
+                            "被拒（403）：可能登录态过期，也可能国区不对外开放这个接口。{}",
+                            if text.contains("ForbiddenException") {
+                                "（网关回的是 ForbiddenException，更像后者；照清单在网页上填更快）"
+                            } else {
+                                ""
+                            }
+                        );
                     }
                     if code == 404 {
                         last_err = format!("{code}");
@@ -447,6 +523,36 @@ impl Client {
             }
         }
         anyhow::bail!("手动添加接口不可用（{last_err}），先用生成的清单在网页上填")
+    }
+
+    /// 补写活动备注。新建接口不认 description，得再 PUT 一次活动本体
+    /// （python-garminconnect 的 `set_activity_description` 就是这么做的）。
+    fn set_description(&self, create_url: &str, id: i64, desc: &str) -> Result<()> {
+        let url = format!("{}/{}", create_url.trim_end_matches('/'), id);
+        let body = serde_json::json!({ "activityId": id, "description": desc }).to_string();
+        let r = self
+            .agent
+            .put(&url)
+            .set("User-Agent", APP_UA)
+            .set("Authorization", &format!("Bearer {}", self.tokens.access_token))
+            .set("Accept", "application/json")
+            .set("Content-Type", "application/json")
+            .send_string(&body);
+        match r {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(code, _)) => anyhow::bail!("HTTP {code}"),
+            Err(e) => anyhow::bail!("{}", describe(e)),
+        }
+    }
+}
+
+/// 新建活动的回执里取活动编号。佳明有时给数字、有时给字符串。
+fn id_from(text: &str) -> Option<i64> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    match v.get("activityId") {
+        Some(serde_json::Value::Number(n)) => n.as_i64(),
+        Some(serde_json::Value::String(s)) => s.parse().ok(),
+        _ => None,
     }
 }
 
@@ -510,21 +616,6 @@ impl CookieJar {
     fn header(&self) -> String {
         self.0.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
     }
-}
-
-fn fetch_consumer(agent: &ureq::Agent) -> Result<(String, String)> {
-    let resp = agent
-        .get(CONSUMER_URL)
-        .set("User-Agent", APP_UA)
-        .call()
-        .map_err(|e| anyhow::anyhow!("读取佳明 OAuth 凭据失败: {}", describe(e)))?;
-    let v: serde_json::Value = resp.into_json().context("凭据格式不对")?;
-    let key = v.get("consumer_key").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let secret = v.get("consumer_secret").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    if key.is_empty() || secret.is_empty() {
-        anyhow::bail!("佳明的 OAuth 凭据不可用（服务可能改了）");
-    }
-    Ok((key, secret))
 }
 
 fn read_json(r: std::result::Result<ureq::Response, ureq::Error>) -> Result<serde_json::Value> {
@@ -713,5 +804,47 @@ mod tests {
         assert!(matches!(classify(body), UploadResult::Duplicate));
         let ok = r#"{"detailedImportResult":{"successes":[{"internalId":1}]}}"#;
         assert!(matches!(classify(ok), UploadResult::Ok));
+    }
+
+    #[test]
+    fn 手动活动的请求体用佳明认的那几个字段() {
+        // 这个结构不是猜的：照 gccli（Go）CreateManualActivity 和
+        // python-garminconnect create_manual_activity 两份实现对齐。
+        // 之前用 beginTimestamp + 平铺 distance/name，接口不认。
+        let act = ManualActivity {
+            name: "2026宝源-金澜榆林马拉松".into(),
+            start_local: chrono::NaiveDate::from_ymd_opt(2026, 9, 26)
+                .unwrap()
+                .and_hms_opt(7, 30, 0)
+                .unwrap(),
+            distance_m: 42195.0,
+            duration_secs: 12602,
+            type_key: "running".into(),
+            description: "由成绩单导入".into(),
+        };
+        let v = act.body();
+        assert_eq!(v["activityTypeDTO"]["typeKey"], "running");
+        assert_eq!(v["accessControlRuleDTO"]["typeKey"], "private");
+        assert_eq!(v["activityName"], "2026宝源-金澜榆林马拉松");
+        assert_eq!(v["summaryDTO"]["startTimeLocal"], "2026-09-26T07:30:00.000");
+        assert_eq!(v["summaryDTO"]["distance"], 42195.0);
+        assert_eq!(v["summaryDTO"]["duration"], 12602.0);
+        assert!(v["metadataDTO"]["autoCalcCalories"].as_bool().unwrap());
+        assert!(!v["timeZoneUnitDTO"]["unitKey"].as_str().unwrap().is_empty());
+        assert!(v.get("beginTimestamp").is_none(), "时间戳那是旧写法，别再塞回来");
+    }
+
+    #[test]
+    fn 回执里的活动编号数字和字符串都认() {
+        assert_eq!(id_from(r#"{"activityId":3456789012}"#), Some(3456789012));
+        assert_eq!(id_from(r#"{"activityId":"3456789012"}"#), Some(3456789012));
+        assert_eq!(id_from("{}"), None);
+    }
+
+    #[test]
+    fn 时区取出来是佳明要的那种名字() {
+        let tz = time_zone();
+        assert!(tz.contains('/'), "要 Asia/Shanghai 这种带斜杠的 IANA 名，拿到 {tz}");
+        assert!(!tz.starts_with(':'), "别把 TZ 的冒号前缀带进去：{tz}");
     }
 }
