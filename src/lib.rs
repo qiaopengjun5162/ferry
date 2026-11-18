@@ -7,7 +7,9 @@
 //!
 //! 这样将来换底层库、或接到别的平台（CLI / 图形界面 / 服务），都不用动核心逻辑。
 
+pub mod activity;
 pub mod config;
+pub mod connect;
 pub mod device;
 pub mod folder;
 pub mod ledger;

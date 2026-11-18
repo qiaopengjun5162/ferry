@@ -27,7 +27,63 @@ pub fn avg_song_size(sizes: impl Iterator<Item = u64>) -> u64 {
     sum.checked_div(n).unwrap_or(8 * 1024 * 1024)
 }
 
-/// 统一打印一次传输结果。CLI 和 TUI 退出后都调用它，避免两处打印逻辑各写一遍、日后改漏。
+/// 打印「整理运动数据」的结果。
+pub fn print_import_report(o: &crate::activity::ImportOutcome) {
+    println!(
+        "\n整理完成：可用 {} 次运动，输出 {} 个 TCX",
+        o.kept.len(),
+        o.written.len()
+    );
+    for a in o.kept.iter().take(20) {
+        println!("  ① {}  ← {}", a.brief(), a.source.display());
+    }
+    if o.kept.len() > 20 {
+        println!("  …… 还有 {} 次", o.kept.len() - 20);
+    }
+    if !o.merged.is_empty() {
+        println!("\n合并掉的重复（同一次运动的多份文件）：{} 份", o.merged.len());
+        for (a, why) in o.merged.iter().take(5) {
+            println!("  - {}  {}", a.brief(), why);
+        }
+    }
+    if !o.already.is_empty() {
+        println!("\n之前已经导过、这次跳过：{} 次", o.already.len());
+    }
+    if !o.skipped.is_empty() {
+        println!("\n没处理的文件：{} 个", o.skipped.len());
+        for s in o.skipped.iter().take(8) {
+            println!("  - {}  {}", s.path.display(), s.reason);
+        }
+        if o.skipped.len() > 8 {
+            println!("  …… 还有 {} 个", o.skipped.len() - 8);
+        }
+    }
+    if !o.written.is_empty() {
+        println!("\n导入包在：{}", o.ready_dir.display());
+        println!("下一步二选一：");
+        println!("  · 网页导入：打开 https://connect.garmin.cn ，右上角云朵图标 → 导入数据，把这些文件一次拖进去");
+        println!("  · 命令直传：ferry run connect <同一个文件夹>（需先 ferry run login）");
+    }
+}
+
+/// 打印「写进手表」的结果。
+pub fn print_activity_push(rep: &crate::activity::model::ActivityPushReport, total: usize) {
+    println!(
+        "\n写入手表：成功 {} 个 / 共 {} 个，失败 {} 个（目录 {}）",
+        rep.ok,
+        if total > 0 { total } else { rep.ok + rep.fail },
+        rep.fail,
+        rep.folder
+    );
+    for (name, err) in &rep.failed {
+        println!("  失败  {name} —— {err}");
+    }
+    for note in &rep.notes {
+        println!("  提示  {note}");
+    }
+}
+
+/// 打印一次传输结果。CLI 和 TUI 退出后都调用它，避免两处打印逻辑各写一遍、日后改漏。
 ///
 /// `total` 为本次计划要传的首数，为 0 时不显示「共 N 首」。
 pub fn print_report(rep: &UploadReport, total: usize) {

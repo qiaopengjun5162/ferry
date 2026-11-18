@@ -1,6 +1,7 @@
 //! 手表设备层。MTP 操作被封装在 MusicDevice trait 后面，
 //! 当前用 libmtp-rs 实现；将来换 mtp-rs 只需新增一个实现，其余模块不用改。
 
+use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
 use crate::model::{
     DeviceInfo, FolderContents, RemoteSong, StoredTrack, UploadReport, VerifiedUpload, VerifyReport,
@@ -125,6 +126,14 @@ pub trait MusicDevice: Send + Sync {
         targets: &[(String, [u8; 32])],
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<VerifyReport>;
+
+    /// 把已经写好的活动文件（.fit）塞进手表的运动记录目录。
+    /// 手表重启后会重新索引，历史里就能看到这些记录。
+    fn push_activities(
+        &self,
+        files: &[std::path::PathBuf],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<ActivityPushReport>;
 }
 
 pub struct LibMtpDevice;
@@ -423,6 +432,140 @@ impl MusicDevice for LibMtpDevice {
 
         Ok(report)
     }
+
+    fn push_activities(
+        &self,
+        files: &[std::path::PathBuf],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<ActivityPushReport> {
+        let mut device = open_device()?;
+        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        let storage_id = select_storage(&device)?;
+
+        let (folder_id, folder_label) = {
+            let pool = device.storage_pool();
+            let storage = pool.by_id(storage_id).context("手表无存储")?;
+            ensure_activity_folder(storage)?
+        };
+
+        let mut report = ActivityPushReport { folder: folder_label.clone(), ..Default::default() };
+        report.notes.push(format!("文件已写进 {folder_label}，拔线后重启手表才会重新索引"));
+
+        for (idx, path) in files.iter().enumerate() {
+            let name = match path.file_name().and_then(|n| n.to_str()) {
+                Some(n) => n.to_string(),
+                None => {
+                    report.fail += 1;
+                    report.failed.push((path.display().to_string(), "文件名不是合法 UTF-8".into()));
+                    continue;
+                }
+            };
+            on_progress(idx + 1, files.len(), &name);
+
+            let local_hash = match hash_local_file(path) {
+                Some(h) => h,
+                None => {
+                    report.fail += 1;
+                    report.failed.push((name, "读取本地文件失败".into()));
+                    continue;
+                }
+            };
+            let md = match File::open(path).and_then(|f| f.metadata()) {
+                Ok(m) => m,
+                Err(e) => {
+                    report.fail += 1;
+                    report.failed.push((name, format!("读取本地文件失败: {e}")));
+                    continue;
+                }
+            };
+            let modification_date = md.modified().map(|t| t.into()).unwrap_or_else(|_| Utc::now());
+
+            let sent: std::result::Result<u32, String> = {
+                let pool = device.storage_pool();
+                match pool.by_id(storage_id) {
+                    None => Err("无存储".into()),
+                    Some(storage) => {
+                        let meta = FileMetadata {
+                            file_size: md.len(),
+                            file_name: &name,
+                            file_type: Filetype::Unknown,
+                            modification_date,
+                        };
+                        storage
+                            .send_file_from_path_with_callback(
+                                path,
+                                Parent::Folder(folder_id),
+                                meta,
+                                |_sent, _all| CallbackReturn::Continue,
+                            )
+                            .map(|f| f.id())
+                            .map_err(|e| e.to_string())
+                    }
+                }
+            };
+
+            match sent {
+                Ok(object_id) => match readback_hash(&device, storage_id, object_id) {
+                    Ok(back) if back == local_hash => report.ok += 1,
+                    Ok(_) => {
+                        report.fail += 1;
+                        report.failed.push((name, "读回内容和本地不一致".into()));
+                    }
+                    Err(e) => {
+                        // 读回通道不可用时只确认「文件在」，不谎报校验通过
+                        report.ok += 1;
+                        report.notes.push(format!("{name} 已写入，但没能读回校验：{e}"));
+                    }
+                },
+                Err(e) => {
+                    report.fail += 1;
+                    report.failed.push((name, e));
+                }
+            }
+        }
+
+        Ok(report)
+    }
+}
+
+/// 在某个目录下按名字（大小写不敏感、多个候选）找子目录。
+fn child_folder_id(storage: &Storage, parent: Parent, names: &[&str]) -> Option<(u32, String)> {
+    for f in storage.files_and_folders(parent) {
+        if !matches!(f.ftype(), Filetype::Folder) {
+            continue;
+        }
+        let name = f.name();
+        if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            return Some((f.id(), name.to_string()));
+        }
+    }
+    None
+}
+
+/// 找手表的运动记录目录。
+///
+/// 不同固件摆的位置不一样：有的是 `GARMIN/Activity`，有的直接在根目录。
+/// 先认现成的，实在没有才创建，避免把文件丢进一个手表根本不看的地方。
+fn ensure_activity_folder(storage: &Storage) -> Result<(u32, String)> {
+    const NAMES: [&str; 3] = ["Activity", "Activities", "ACTIVITY"];
+
+    if let Some((gid, gname)) = child_folder_id(storage, Parent::Root, &["GARMIN", "Garmin"]) {
+        if let Some((id, name)) = child_folder_id(storage, Parent::Folder(gid), &NAMES) {
+            return Ok((id, format!("{gname}/{name}")));
+        }
+        let (id, name) = storage
+            .create_folder("Activity", Parent::Folder(gid))
+            .map_err(|e| anyhow::anyhow!("无法在 {gname} 下创建 Activity 目录: {e}"))?;
+        return Ok((id, format!("{gname}/{name}")));
+    }
+
+    if let Some((id, name)) = child_folder_id(storage, Parent::Root, &NAMES) {
+        return Ok((id, name));
+    }
+    let (id, name) = storage
+        .create_folder("Activity", Parent::Root)
+        .map_err(|e| anyhow::anyhow!("无法创建 Activity 目录: {e}"))?;
+    Ok((id, name.to_string()))
 }
 
 /// 供界面使用的便捷函数：读手表状态，失败时给出可读信息而不是 panic。

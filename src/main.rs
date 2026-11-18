@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use ferry::activity::{self, RunLedger};
 use ferry::device::{probe, LibMtpDevice};
 use ferry::ledger::{Ledger, reserve_names};
 use ferry::plan::{build_plan, SkipReason};
@@ -17,7 +18,7 @@ use std::sync::Arc;
     about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
     long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
     version,
-    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）"
+    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）\n  ferry run import ~/Downloads/咕咚   把旧跑步记录整理成可导入的包\n  ferry run watch ~/Downloads/咕咚    转成 FIT 直接写进手表\n  ferry run login           登录佳明（国区），之后可 ferry run connect 直传\n  ferry run connect --dry-run ~/.ferry/runs/ready   先看要传哪些，不真传"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -56,6 +57,46 @@ enum Command {
     Verify,
     /// 预览某个目录里的文件（要删加 --yes）
     Clean,
+    /// 运动数据：把咕咚 / 数字心动 / Keep 的旧记录摆渡进佳明
+    #[command(subcommand)]
+    Run(RunCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum RunCmd {
+    /// 整理成一个文件夹，可一次拖进 Garmin Connect 网页
+    Import {
+        /// 文件或文件夹（可多个），会自动一层层翻
+        #[arg(value_name = "路径")]
+        paths: Vec<PathBuf>,
+        /// 输出到哪儿（默认 ~/.ferry/runs/ready）
+        #[arg(long, value_name = "目录")]
+        out: Option<PathBuf>,
+    },
+    /// 转成 FIT 写进手表，拔线重启后能在「历史」里翻到
+    Watch {
+        #[arg(value_name = "路径")]
+        paths: Vec<PathBuf>,
+    },
+    /// 直接上传到 Garmin Connect（需先 ferry run login）
+    Connect {
+        #[arg(value_name = "路径")]
+        paths: Vec<PathBuf>,
+        /// 只看看要传哪些，不真传
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 登录 Garmin Connect，把登录态存在本地
+    Login {
+        /// 账号邮箱；不写就交互式问
+        #[arg(long, value_name = "邮箱")]
+        user: Option<String>,
+        /// 区域：cn（默认）或 global
+        #[arg(long, value_name = "区域")]
+        region: Option<String>,
+    },
+    /// 看一眼运动数据账本
+    Status,
 }
 
 fn main() -> Result<()> {
@@ -67,6 +108,7 @@ fn main() -> Result<()> {
         ))?;
 
     let cfg = Config::discover(cli.dir);
+    let state_dir = cfg.home.join(ferry::config::APP_DIR_NAME);
     let device: Arc<dyn MusicDevice> = Arc::new(LibMtpDevice);
     let sent = SentLog::load(SentLog::default_path(&cfg.home));
     if sent.bad_lines() > 0 {
@@ -203,6 +245,131 @@ fn main() -> Result<()> {
             let n = device.remove(folder, &names).map_err(|e| anyhow::anyhow!("删除失败：{e}"))?;
             println!("\n已删除 {n} 个文件，释放 {}", human(bytes));
         }
+        Some(Command::Run(action)) => match action {
+            RunCmd::Import { paths, out } => {
+                if paths.is_empty() {
+                    anyhow::bail!("告诉我要整理哪个文件夹，例如：ferry run import ~/Downloads/咕咚");
+                }
+                let out_dir = out.unwrap_or_else(|| state_dir.join("runs").join("ready"));
+                let mut ledger = RunLedger::load(RunLedger::default_path(&state_dir));
+                if ledger.bad_lines() > 0 {
+                    eprintln!("提示：运动账本里有 {} 行损坏已忽略", ledger.bad_lines());
+                }
+                let outcome = activity::import(&paths, &out_dir, &mut ledger, "ready", cli.force)?;
+                ferry::util::print_import_report(&outcome);
+                if outcome.kept.is_empty() {
+                    if outcome.already.is_empty() {
+                        return Err(anyhow::anyhow!("没有可导入的运动记录"));
+                    }
+                    println!("这些都是之前导过的，没有新增。要重新生成，加 --force。");
+                }
+            }
+            RunCmd::Watch { paths } => {
+                if paths.is_empty() {
+                    anyhow::bail!("告诉我要导哪些文件，例如：ferry run watch ~/Downloads/咕咚");
+                }
+                let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+                let mut ledger = RunLedger::load(RunLedger::default_path(&state_dir));
+                let prep = activity::prepare(&paths, &ledger, "watch", cli.force)?;
+                let outcome_like = report_prepare(&prep);
+                if prep.kept.is_empty() {
+                    println!("没有需要写进手表的运动记录（{outcome_like}）");
+                    return Ok(());
+                }
+                let dir = state_dir.join("runs").join("fit");
+                let serial = serial_hash(&info.serial);
+                let files = activity::write_fit(&prep.kept, &dir, serial)?;
+                println!("为 {} 次运动生成 FIT，开始写入手表…", files.len());
+                let rep = device.push_activities(&files, &mut |cur, all, name| {
+                    println!("[{cur}/{all}] {name}");
+                })?;
+                ferry::util::print_activity_push(&rep, files.len());
+                let failed: std::collections::HashSet<String> =
+                    rep.failed.iter().map(|(n, _)| n.clone()).collect();
+                for (act, f) in prep.kept.iter().zip(files.iter()) {
+                    if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
+                        if !failed.contains(n) {
+                            ledger.record(act, "watch", n)?;
+                        }
+                    }
+                }
+                println!("\n拔掉数据线，把手表重启一次，然后在「历史 / 活动」里就能看到这些记录了。");
+            }
+            RunCmd::Connect { paths, dry_run } => {
+                if paths.is_empty() {
+                    anyhow::bail!("告诉我要传哪些文件，例如：ferry run connect ~/.ferry/runs/ready");
+                }
+                let mut ledger = RunLedger::load(RunLedger::default_path(&state_dir));
+                let prep = activity::prepare(&paths, &ledger, "connect", cli.force)?;
+                println!("待上传：{} 次运动（{}）", prep.kept.len(), report_prepare(&prep));
+                if prep.kept.is_empty() {
+                    return Ok(());
+                }
+                if dry_run {
+                    for a in prep.kept.iter().take(30) {
+                        println!("  将上传  {}  ← {}", a.brief(), a.source.display());
+                    }
+                    println!("\n这是预演，什么都没传。去掉 --dry-run 才真的上传。");
+                    return Ok(());
+                }
+                let dir = state_dir.join("runs").join("ready");
+                let written = activity::write_ready(&prep.kept, &dir)?;
+                let client = ferry::connect::Client::load(&state_dir)?;
+                let rep = client.upload_files(&written, &mut |cur, all, name| {
+                    println!("[{cur}/{all}] {name}");
+                })?;
+                println!(
+                    "\n上传完成：成功 {} 个，失败 {} 个，跳过 {} 个（已存在）",
+                    rep.ok,
+                    rep.failed.len(),
+                    rep.skipped
+                );
+                for (name, why) in &rep.failed {
+                    println!("  失败  {name} —— {why}");
+                }
+                if rep.failed.is_empty() {
+                    for (act, f) in prep.kept.iter().zip(written.iter()) {
+                        if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
+                            ledger.record(act, "connect", n)?;
+                        }
+                    }
+                    println!("已记进账本，下次不会重复上传。");
+                }
+            }
+            RunCmd::Login { user, region } => {
+                let client = ferry::connect::Client::login(&state_dir, user, region)?;
+                println!("登录成功：{}（{}）", client.display_name(), client.region_label());
+                println!("账号数据页：{}", client.base_url());
+                println!("登录态已存在 ~/.ferry/connect.json，下次不用再登。");
+            }
+            RunCmd::Status => {
+                let ledger = RunLedger::load(RunLedger::default_path(&state_dir));
+                if ledger.is_empty() {
+                    println!("运动账本还是空的。先跑一次 ferry run import <文件夹>。");
+                    return Ok(());
+                }
+                println!("运动账本：{} 条记录", ledger.len());
+                let mut by_channel: std::collections::BTreeMap<&str, usize> = Default::default();
+                for r in ledger.records() {
+                    *by_channel.entry(r.channel.as_str()).or_default() += 1;
+                }
+                for (ch, n) in by_channel {
+                    println!("  {ch:<8} {n} 次");
+                }
+                println!("\n最近 10 条：");
+                for r in ledger.records().iter().rev().take(10) {
+                    let t = chrono::DateTime::from_timestamp(r.start, 0)
+                        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+                        .unwrap_or_else(|| r.start.to_string());
+                    println!(
+                        "  {t}  {:.2} km  {}  {}",
+                        f64::from(r.distance) / 1000.0,
+                        r.name,
+                        r.channel
+                    );
+                }
+            }
+        },
         Some(Command::Plan) | Some(Command::Send) => {
             let (songs, removed) = scan_songs(&cfg);
             println!("本地 {} 首（内容去重跳过 {removed} 首）", songs.len());
@@ -309,4 +476,24 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// 手表序列号 → FIT 里的 32 位设备号。只用来区分「这台表」，不需要可逆。
+fn serial_hash(serial: &str) -> u32 {
+    let mut h: u32 = 2_166_136_261;
+    for b in serial.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    h
+}
+
+/// 把去重结果压成一句话，放在命令开头，让人先知道要处理多少。
+fn report_prepare(p: &ferry::activity::Prepared) -> String {
+    format!(
+        "合并重复 {} 次，之前导过 {} 次，跳过文件 {} 个",
+        p.merged.len(),
+        p.already.len(),
+        p.skipped.len()
+    )
 }
