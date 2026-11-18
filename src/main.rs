@@ -109,9 +109,12 @@ enum RunCmd {
         out: Option<PathBuf>,
     },
     /// 从成绩单图片里认出马拉松记录（本机识别，不上传图片）
+    ///
+    /// 也可以只写 `ferry run cert --upload`：不再识别，直接把之前认出来的那几场
+    /// 写进 Connect。
     Cert {
         /// 成绩单图片，可以一次给多张
-        #[arg(value_name = "图片", required_unless_present = "text")]
+        #[arg(value_name = "图片", required_unless_present_any = ["text", "upload"])]
         images: Vec<PathBuf>,
         /// 已经有识别好的文字时，直接给文本文件，跳过识别
         #[arg(long, value_name = "文件")]
@@ -442,8 +445,15 @@ fn main() -> Result<()> {
             RunCmd::Cert { images, text, upload, dry_run, date, start } => {
                 let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
 
-                if let Some(t) = text {
-                    let bytes = std::fs::read(&t)
+                // 先确认登录态：不然认完一堆图、清单都写好了才发现没登录，白等一场
+                let client = if upload && !dry_run {
+                    Some(ferry::connect::Client::load(&state_dir)?)
+                } else {
+                    None
+                };
+
+                if let Some(t) = &text {
+                    let bytes = std::fs::read(t)
                         .with_context(|| format!("读不了 {}", t.display()))?;
                     let raw = ferry::activity::manual::decode_text(&bytes);
                     let rows: Vec<String> = raw
@@ -451,7 +461,7 @@ fn main() -> Result<()> {
                         .map(|l| l.trim().to_string())
                         .filter(|l| !l.is_empty())
                         .collect();
-                    let one = ferry::cert::extract(&rows, &short_name(&t), date, start)?;
+                    let one = ferry::cert::extract(&rows, &short_name(t), date, start)?;
                     println!("认出：{}", one.summary());
                     certs.push(one);
                 }
@@ -474,9 +484,23 @@ fn main() -> Result<()> {
                 }
 
                 if certs.is_empty() {
-                    return Err(anyhow::anyhow!(
-                        "一张都没认出来。确认图片里能看清「日期、项目、净计时成绩」这三样"
-                    ));
+                    // `ferry run cert --upload`：不给图片，就是把之前认出来的那几场写进去
+                    if upload && images.is_empty() && text.is_none() {
+                        certs = ferry::cert::load_store(&state_dir);
+                        if certs.is_empty() {
+                            return Err(anyhow::anyhow!(
+                                "还没有认过任何成绩单。先跑 ferry run cert <成绩单图片>"
+                            ));
+                        }
+                        println!("不再识别，把已经认出来的 {} 场写进 Connect：", certs.len());
+                        for c in &certs {
+                            println!("  · {}", c.summary());
+                        }
+                    } else {
+                        return Err(anyhow::anyhow!(
+                            "一张都没认出来。确认图片里能看清「日期、项目、净计时成绩」这三样"
+                        ));
+                    }
                 }
                 if dry_run {
                     println!("\n（--dry-run：只识别，没保存也没上传）");
@@ -498,8 +522,7 @@ fn main() -> Result<()> {
                 std::fs::write(&path, &md)?;
                 println!("\n清单已更新：{}（累计 {} 场）", path.display(), all.len());
 
-                if upload {
-                    let client = ferry::connect::Client::load(&state_dir)?;
+                if let Some(client) = client {
                     // 以磁盘上的状态为准：这次刚识别的记录里没有「已写入」，
                     // 但同一场上次可能已经传过了，不能再传一遍。
                     let known = ferry::cert::load_store(&state_dir);
