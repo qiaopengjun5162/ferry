@@ -56,6 +56,9 @@ impl Region {
 pub struct Tokens {
     pub region: String,
     pub access_token: String,
+    /// 刷新令牌。DI 那条路会给；老路不给。现在还没用上，先存着。
+    #[serde(default)]
+    pub refresh_token: Option<String>,
     pub expires_at: i64,
     pub display_name: String,
     pub consumer_key: String,
@@ -101,7 +104,14 @@ impl Client {
     }
 
     /// 走佳明 App 的登录流程，成功后把 token 存在本地。
-    pub fn login(home: &Path, user: Option<String>, region: Option<String>) -> Result<Self> {
+    ///
+    /// `password` 给了就直接用（脚本、测试），没给就走终端隐藏输入。
+    pub fn login(
+        home: &Path,
+        user: Option<String>,
+        region: Option<String>,
+        password: Option<String>,
+    ) -> Result<Self> {
         let region = match region.as_deref().map(Region::parse) {
             Some(Some(r)) => r,
             Some(None) => anyhow::bail!("区域只能是 cn（国区）或 global（国际区）"),
@@ -115,8 +125,11 @@ impl Client {
         if email.trim().is_empty() {
             anyhow::bail!("账号不能为空");
         }
-        let password = rpassword::prompt_password("佳明密码（输入时不显示）: ")
-            .context("读取密码失败")?;
+        let password = match password {
+            Some(p) => p,
+            None => rpassword::prompt_password("佳明密码（输入时不显示）: ")
+                .context("读取密码失败")?,
+        };
         if password.is_empty() {
             anyhow::bail!("密码不能为空");
         }
@@ -158,7 +171,17 @@ impl Client {
                 "captchaToken": "",
             }));
 
-        let body = read_json(r).context("登录请求失败（网络或佳明服务不可达）")?;
+        // 密码错了、账号被锁，佳明也都回 HTTP 401 + 一段 JSON 说明原因。
+        // 所以这里不能按「状态码不是 200 就当网络问题」处理——那会让人对着
+        // 一个输错的密码去查网络。先把 body 读出来，按 responseStatus 说话。
+        let resp = match r {
+            Ok(resp) => resp,
+            Err(ureq::Error::Status(_, resp)) => resp,
+            Err(e) => anyhow::bail!("登录请求发不出去（网络或代理问题）：{}", describe(e)),
+        };
+        let body: serde_json::Value = resp
+            .into_json()
+            .context("佳明返回的内容看不懂（可能被网关拦了）")?;
         let status_type = body
             .pointer("/responseStatus/type")
             .and_then(|v| v.as_str())
@@ -203,55 +226,28 @@ impl Client {
                     .pointer("/responseStatus/message")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
-                anyhow::bail!("登录失败：{other} {msg}（检查账号密码；国区账号要用「国区」登录）");
+                let plain = match other {
+                    "INVALID_USERNAME_PASSWORD" => "账号或密码不对",
+                    "TOO_MANY_FAILED_LOGIN_ATTEMPTS" => {
+                        "密码错太多次，账号被暂时锁了，等一会儿或去网页登录解一下"
+                    }
+                    "ACCOUNT_LOCKED" => "账号被锁了，先去 connect.garmin.cn 网页解锁",
+                    "CAPTCHA_REQUIRED" => "佳明要图形验证码，这一步命令行过不去，先在网页登录一次",
+                    _ => "登录没通过",
+                };
+                anyhow::bail!("{plain}（佳明返回 {other} {msg}）");
             }
         };
 
-        // 3. 用票据换 OAuth1
+        // 3+4. 用票据换 Bearer token。
+        //
+        // 佳明 App 现在走的是 DI 直换（diauth 域 + Basic 认证），老的
+        // 「OAuth1 预授权 → OAuth2」那条路还留着当退路：先 DI，不行再退。
+        // 注意票据是一次性的，先试的那条一旦用掉，后试的失败是正常的。
         let consumer = (CONSUMER_KEY.to_string(), CONSUMER_SECRET.to_string());
         let login_url = service;
-        let preauth = format!(
-            "https://connectapi.{domain}/oauth-service/oauth/preauthorized"
-        );
-        let query = vec![
-            ("ticket".to_string(), ticket.clone()),
-            ("login-url".to_string(), login_url),
-            ("accepts-mfa-tokens".to_string(), "true".to_string()),
-        ];
-        let auth = oauth_header("GET", &preauth, &query, &[], &consumer, "", "");
-        let r = agent
-            .get(&format!("{preauth}?{}", form_encode(&query)))
-            .set("User-Agent", APP_UA)
-            .set("Authorization", &auth)
-            .set("Cookie", &jar.header())
-            .call();
-        let text = r
-            .map_err(|e| anyhow::anyhow!("换取 OAuth1 失败: {}", describe(e)))
-            .and_then(|r| r.into_string().map_err(|e| anyhow::anyhow!("{e}")))?;
-        let oauth1 = parse_kv(&text);
-        let token = oauth1.get("oauth_token").cloned().unwrap_or_default();
-        let secret = oauth1.get("oauth_token_secret").cloned().unwrap_or_default();
-        if token.is_empty() {
-            anyhow::bail!("佳明没返回 OAuth1 票据（可能是账号风控或区域不匹配）");
-        }
-
-        // 4. 换 OAuth2 access token
-        let exchange = format!("https://connectapi.{domain}/oauth-service/oauth/exchange/user/2.0");
-        let body_params = vec![("audience".to_string(), "GARMIN_CONNECT_MOBILE_ANDROID_DI".to_string())];
-        let auth = oauth_header("POST", &exchange, &[], &body_params, &consumer, &token, &secret);
-        let r = agent
-            .post(&exchange)
-            .set("User-Agent", APP_UA)
-            .set("Authorization", &auth)
-            .set("Content-Type", "application/x-www-form-urlencoded")
-            .send_string(&form_encode(&body_params));
-        let v = read_json(r).context("换取 access token 失败")?;
-        let access = v
-            .get("access_token")
-            .and_then(|x| x.as_str())
-            .context("没拿到 access token")?
-            .to_string();
-        let expires_in = v.get("expires_in").and_then(|x| x.as_i64()).unwrap_or(0);
+        let (access, refresh, expires_in) =
+            exchange_ticket(&agent, domain, &ticket, &login_url, &consumer, &jar.header())?;
 
         let tokens = Tokens {
             region: match region {
@@ -259,6 +255,7 @@ impl Client {
                 Region::Global => "global".into(),
             },
             access_token: access,
+            refresh_token: refresh,
             expires_at: if expires_in > 0 { chrono::Utc::now().timestamp() + expires_in } else { 0 },
             display_name: email.trim().to_string(),
             consumer_key: consumer.0,
@@ -616,6 +613,153 @@ impl CookieJar {
     fn header(&self) -> String {
         self.0.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
     }
+}
+
+/// 换 token 用的 App 身份。DI 端点要 Basic 认证，用户名是 client_id、密码空。
+const DI_CLIENT_ID: &str = "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2";
+const DI_UA: &str = "GCM-Android-5.23";
+const DI_UA_FULL: &str =
+    "com.garmin.android.apps.connectmobile/5.23; ; Google/sdk_gphone64_arm64/google; Android/33; Dalvik/2.1.0";
+
+/// 服务票据换 Bearer token，返回 (access, refresh, expires_in)。
+///
+/// 佳明 App 现在走 DI 直换；老的「OAuth1 预授权 → OAuth2」还留着当退路。
+/// 票据是一次性的：先试的那条一旦把它用掉，后试的失败是正常的。
+fn exchange_ticket(
+    agent: &ureq::Agent,
+    domain: &str,
+    ticket: &str,
+    login_url: &str,
+    consumer: &(String, String),
+    cookie: &str,
+) -> Result<(String, Option<String>, i64)> {
+    match di_exchange(agent, domain, ticket, login_url) {
+        Ok(t) => Ok(t),
+        Err(di_err) => match legacy_exchange(agent, domain, ticket, login_url, consumer, cookie) {
+            Ok(t) => Ok(t),
+            Err(old_err) => anyhow::bail!(
+                "两种换令牌方式都没成。\n  DI 直换（App 现在用的）：{di_err:#}\n  \
+                 老路（OAuth1 预授权）：{old_err:#}\n  \
+                 票据只能用一次——如果第一条已经把它消费掉，第二条失败是正常的。"
+            ),
+        },
+    }
+}
+
+/// DI 直换：POST diauth.<区>/di-oauth2-service/oauth/token。
+///
+/// 结构照 gccli 的 `exchangeServiceTicket`：四个表单字段 + Basic(client_id:) +
+/// 一串「我是安卓 App」的头。grant_type 里那个地址写死 garmin.com，国区也一样，
+/// 这是佳明自己的常量。
+fn di_exchange(
+    agent: &ureq::Agent,
+    domain: &str,
+    ticket: &str,
+    service_url: &str,
+) -> Result<(String, Option<String>, i64)> {
+    let url = format!("https://diauth.{domain}/di-oauth2-service/oauth/token");
+    let form = vec![
+        ("client_id".to_string(), DI_CLIENT_ID.to_string()),
+        ("service_ticket".to_string(), ticket.to_string()),
+        (
+            "grant_type".to_string(),
+            "https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket".to_string(),
+        ),
+        ("service_url".to_string(), service_url.to_string()),
+    ];
+    let basic = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("{DI_CLIENT_ID}:"),
+    );
+    let r = agent
+        .post(&url)
+        .set("Authorization", &format!("Basic {basic}"))
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .set("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
+        .set("Cache-Control", "no-cache")
+        .set("User-Agent", DI_UA)
+        .set("X-Garmin-User-Agent", DI_UA_FULL)
+        .set("X-Garmin-Paired-App-Version", "10861")
+        .set("X-Garmin-Client-Platform", "Android")
+        .set("X-App-Ver", "10861")
+        .set("X-Lang", "en")
+        .set("X-GCExperience", "GC5")
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .send_string(&form_encode(&form));
+
+    let v = read_json(r).context("DI 换令牌失败")?;
+    let access = v
+        .get("access_token")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .context("DI 没返回 access_token")?
+        .to_string();
+    let refresh = v
+        .get("refresh_token")
+        .and_then(|x| x.as_str())
+        .map(str::to_string);
+    let expires_in = v.get("expires_in").and_then(|x| x.as_i64()).unwrap_or(0);
+    Ok((access, refresh, expires_in))
+}
+
+/// 老路：先换 OAuth1 票据，再换 OAuth2 access token。
+fn legacy_exchange(
+    agent: &ureq::Agent,
+    domain: &str,
+    ticket: &str,
+    login_url: &str,
+    consumer: &(String, String),
+    cookie: &str,
+) -> Result<(String, Option<String>, i64)> {
+    let preauth = format!("https://connectapi.{domain}/oauth-service/oauth/preauthorized");
+    let query = vec![
+        ("ticket".to_string(), ticket.to_string()),
+        ("login-url".to_string(), login_url.to_string()),
+        ("accepts-mfa-tokens".to_string(), "true".to_string()),
+    ];
+    let auth = oauth_header("GET", &preauth, &query, &[], consumer, "", "");
+    let text = agent
+        .get(&format!("{preauth}?{}", form_encode(&query)))
+        .set("User-Agent", APP_UA)
+        .set("Authorization", &auth)
+        .set("Cookie", cookie)
+        .call()
+        .map_err(|e| anyhow::anyhow!("预授权请求没成：{}", describe(e)))?
+        .into_string()
+        .unwrap_or_default();
+    let oauth1 = parse_kv(&text);
+    let token = oauth1.get("oauth_token").cloned().unwrap_or_default();
+    let secret = oauth1.get("oauth_token_secret").cloned().unwrap_or_default();
+    if token.is_empty() {
+        anyhow::bail!("佳明没给 OAuth1 票据：{}", truncate(&text, 160));
+    }
+
+    let exchange = format!("https://connectapi.{domain}/oauth-service/oauth/exchange/user/2.0");
+    let body_params = vec![(
+        "audience".to_string(),
+        "GARMIN_CONNECT_MOBILE_ANDROID_DI".to_string(),
+    )];
+    let auth = oauth_header("POST", &exchange, &[], &body_params, consumer, &token, &secret);
+    let v = read_json(
+        agent
+            .post(&exchange)
+            .set("User-Agent", APP_UA)
+            .set("Authorization", &auth)
+            .set("Content-Type", "application/x-www-form-urlencoded")
+            .send_string(&form_encode(&body_params)),
+    )
+    .context("换 access token 失败")?;
+    let access = v
+        .get("access_token")
+        .and_then(|x| x.as_str())
+        .context("没拿到 access token")?
+        .to_string();
+    let refresh = v
+        .get("refresh_token")
+        .and_then(|x| x.as_str())
+        .map(str::to_string);
+    let expires_in = v.get("expires_in").and_then(|x| x.as_i64()).unwrap_or(0);
+    Ok((access, refresh, expires_in))
 }
 
 fn read_json(r: std::result::Result<ureq::Response, ureq::Error>) -> Result<serde_json::Value> {

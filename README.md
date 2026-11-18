@@ -186,10 +186,14 @@ ferry run login                 # 国区账号（connect.garmin.cn）默认
 ferry run login --region global # 国际区账号
 ferry run connect --dry-run ~/.ferry/runs/ready   # 先看要传哪些
 ferry run connect ~/.ferry/runs/ready             # 真传
-
 # 4) 看账本：哪些导过、什么时候、多远
 ferry run status
 ```
+
+登录走的是佳明 App 自己的 SSO，不用开浏览器、不经过第三方。拿到票据后有两条换 token
+的路：App 现在用的 DI 直换（`diauth.<区>`），和老一点的 OAuth1 预授权——先试前者，
+不行自动退后者。密码只在终端里输一次（不回显），登录态存 `~/.ferry/connect.json`
+（权限 600），里面是 access token，**不存密码**。
 
 导出的东西是什么形态都行，直接丢给 Ferry：
 

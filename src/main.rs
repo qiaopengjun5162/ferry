@@ -96,6 +96,9 @@ enum RunCmd {
         /// 区域：cn（默认）或 global
         #[arg(long, value_name = "区域")]
         region: Option<String>,
+        /// 从标准输入读一行当密码（给脚本用；手动登录别加这个，密码会留在命令历史里）
+        #[arg(long)]
+        password_stdin: bool,
     },
     /// 看一眼运动数据账本
     Status,
@@ -386,8 +389,15 @@ fn main() -> Result<()> {
                     println!("已记进账本，下次不会重复上传。");
                 }
             }
-            RunCmd::Login { user, region } => {
-                let client = ferry::connect::Client::login(&state_dir, user, region)?;
+            RunCmd::Login { user, region, password_stdin } => {
+                let password = if password_stdin {
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line)?;
+                    Some(line.trim_end_matches(['\r', '\n']).to_string())
+                } else {
+                    None
+                };
+                let client = ferry::connect::Client::login(&state_dir, user, region, password)?;
                 println!("登录成功：{}（{}）", client.display_name(), client.region_label());
                 println!("账号数据页：{}", client.base_url());
                 println!("登录态已存在 ~/.ferry/connect.json，下次不用再登。");
