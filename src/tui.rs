@@ -5,10 +5,12 @@ use crate::config::Config;
 use crate::device::{probe, MusicDevice};
 use crate::folder::TargetFolder;
 use crate::ledger::{Ledger, reserve_names};
-use crate::model::{DeviceInfo, Song, UploadReport};
+use crate::model::{DeviceInfo, RemoteSong, Song, UploadReport};
 use crate::plan::{build_plan, SkipReason};
+use crate::playlist;
 use crate::scanner::scan_songs;
 use crate::sent::SentLog;
+use crate::tag;
 use crate::util::{avg_song_size, human, print_report, trunc};
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -219,6 +221,8 @@ impl App {
             }
         };
         let mut items = plan.send;
+        // 无损 / 冷门格式先归一成 MP3，必须在账本烧名之前
+        let transcoded = tag::normalize_extensions(&mut items);
         if let Err(e) = reserve_names(&mut ledger, &mut items, self.folder.dir_name()) {
             self.message = format!("分配文件名失败：{e}");
             return;
@@ -237,7 +241,97 @@ impl App {
 
         self.job = Some(Job { rx, total, done: 0, current: String::new() });
         self.ledger = Some(ledger);
-        self.message = format!("开始传输 {total} 首到 {} …", folder.dir_name());
+        self.message = if transcoded > 0 {
+            format!("开始传输 {total} 首到 {}（{transcoded} 首先转 MP3）…", folder.dir_name())
+        } else {
+            format!("开始传输 {total} 首到 {} …", folder.dir_name())
+        };
+    }
+
+    /// 生成当前目录的歌单：删掉旧清单 → 烧一个新名字 → 后台上传。
+    /// 复用传输的 Job 通道，进度条和结果提示都不用另写一套。
+    fn start_playlist(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        let Ok(w) = &self.watch else {
+            self.message = "手表没连上，无法生成歌单".into();
+            return;
+        };
+        let tracks = w.tracks(self.folder).to_vec();
+        let serial = w.serial.clone();
+        let content = playlist::build(&tracks);
+        let count = content.lines().count().saturating_sub(1);
+        if count == 0 {
+            self.message = format!("{} 目录里还没有歌，先把歌传上去", self.folder.dir_name());
+            return;
+        }
+        let old = playlist::generated_names(&tracks);
+
+        let temp = match playlist::write_temp(&content) {
+            Ok(t) => t,
+            Err(e) => {
+                self.message = format!("写入临时歌单失败：{e}");
+                return;
+            }
+        };
+        let fingerprint = match crate::scanner::content_fingerprint(temp.path()) {
+            Some(f) => f,
+            None => {
+                self.message = "读取临时歌单失败".into();
+                return;
+            }
+        };
+        // 清单也用账本烧名：固定名字重传会被佳明静默丢弃
+        let mut ledger = match Ledger::open(&self.home, &serial) {
+            Ok(l) => l,
+            Err(e) => {
+                self.message = format!("打开文件名账本失败：{e}");
+                return;
+            }
+        };
+        let title = format!("Ferry {}", self.folder.label());
+        let remote_name =
+            match ledger.reserve(&title, playlist::EXT, fingerprint, self.folder.dir_name()) {
+                Ok(n) => n,
+                Err(e) => {
+                    self.message = format!("分配歌单文件名失败：{e}");
+                    return;
+                }
+            };
+        let item = RemoteSong {
+            path: temp.path().to_path_buf(),
+            local_name: format!("{title}.{}", playlist::EXT),
+            remote_name,
+            size: content.len() as u64,
+            ext: playlist::EXT.to_string(),
+            fingerprint,
+        };
+
+        let total = 1;
+        let folder = self.folder;
+        let (tx, rx) = mpsc::channel();
+        let device = Arc::clone(&self.device);
+        thread::spawn(move || {
+            // 临时文件跟着进线程，传完（离开作用域）自动删
+            let _keep_temp = temp;
+            let mut cb = |cur: usize, all: usize, name: &str| {
+                let _ = tx.send(Msg::Progress { cur, total: all, name: name.to_string() });
+            };
+            let res = (|| -> std::result::Result<UploadReport, String> {
+                if !old.is_empty() {
+                    device.remove(folder, &old).map_err(|e| e.to_string())?;
+                }
+                device.upload(&[item], folder, &mut cb).map_err(|e| e.to_string())
+            })();
+            let _ = tx.send(Msg::Done(res));
+        });
+
+        self.job = Some(Job { rx, total, done: 0, current: String::new() });
+        // 歌单不写账本 confirm：它会被反复重新生成、旧清单会被删掉，
+        // 记进去会让 ferry verify 把旧清单误报成「丢失」。
+        self.ledger = None;
+        self.message = format!("生成歌单：{count} 首，正在写入 {}", self.folder.dir_name());
     }
 
     /// 处理后台线程消息；传完则刷新手表、写已传记录并返回 true
@@ -308,6 +402,7 @@ impl App {
             KeyCode::Char(' ') => self.toggle(),
             KeyCode::Char('a') | KeyCode::Char('A') => self.select_all(),
             KeyCode::Char('n') | KeyCode::Char('N') => self.select_none(),
+            KeyCode::Char('p') | KeyCode::Char('P') => self.start_playlist(),
             KeyCode::Char('1') => self.switch_folder(TargetFolder::Music),
             KeyCode::Char('2') => self.switch_folder(TargetFolder::Podcasts),
             KeyCode::Char('3') => self.switch_folder(TargetFolder::Audiobooks),
@@ -469,9 +564,9 @@ fn ui(frame: &mut ratatui::Frame, app: &mut App) {
     }
 
     let help_text = if app.message.is_empty() {
-        "回车 开始传输   1/2/3 或 Tab 切目录   r 刷新手表   q 退出".to_string()
+        "回车 开始传输   1/2/3 或 Tab 切目录   p 生成歌单   r 刷新手表   q 退出".to_string()
     } else {
-        format!("{}    |    回车 传输   q 退出", app.message)
+        format!("{}    |    回车 传输   p 歌单   q 退出", app.message)
     };
     let help = Paragraph::new(help_text)
         .style(Style::default().fg(Color::Yellow))

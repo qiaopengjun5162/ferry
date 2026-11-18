@@ -96,8 +96,11 @@ impl Ledger {
         Ok(Self { path, taken, confirmed, next_seq })
     }
 
-    /// 分配并烧掉一个新名字。名字形如 `pl000042-干净歌名.mp3`。
+    /// 分配并烧掉一个新名字。名字形如 `晴天-pl000042.mp3`。
     /// 调用方应在真正发送前调用；一旦调用，这个名字就永不再给别人。
+    ///
+    /// 序号放在**结尾**而不是开头：手表上没有 ID3 标签时显示的是文件名，
+    /// `晴天-pl000042` 比 `pl000042-晴天` 好认得多，排序也仍按歌名走。
     pub fn reserve(
         &mut self,
         base: &str,
@@ -109,14 +112,14 @@ impl Ledger {
         self.next_seq += 1;
         let clean = sanitize_name(base);
         let ext = if ext.is_empty() { "mp3" } else { ext };
-        let name = format!("pl{seq:06}-{clean}.{ext}");
+        let name = format!("{clean}-pl{seq:06}.{ext}");
 
         // 极端情况下（同名清洗后撞车）继续往后找，绝不复用
         let mut name = name;
         while self.taken.contains(&name.to_lowercase()) {
             let seq = self.next_seq;
             self.next_seq += 1;
-            name = format!("pl{seq:06}-{clean}.{ext}");
+            name = format!("{clean}-pl{seq:06}.{ext}");
         }
 
         let event = LedgerEvent::Reserve {
@@ -211,17 +214,56 @@ pub fn reserve_names(
     Ok(pending)
 }
 
-/// 从 `pl000042-xxx.mp3` 里解析出序号 42
+/// 从 `晴天-pl000042.mp3`（新格式）或 `pl000042-晴天.mp3`（旧账本格式）
+/// 里解析出序号 42。
 fn parse_seq(name: &str) -> Option<u64> {
-    let digits: String = name
-        .chars()
-        .skip(2)
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    if digits.is_empty() {
-        None
-    } else {
-        digits.parse().ok()
+    let (stem, _) = split_ext(name);
+    if let Some(pos) = stem.rfind("-pl") {
+        let digits = &stem[pos + 3..];
+        if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+            return digits.parse().ok();
+        }
+    }
+    if let Some(rest) = stem.strip_prefix("pl") {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() && rest[digits.len()..].starts_with('-') {
+            return digits.parse().ok();
+        }
+    }
+    None
+}
+
+/// 剥掉账本序号标签，还原成用户看得懂的名字（`晴天-pl000042.mp3` → `晴天.mp3`）。
+/// 没有序号标签时返回 `None`，兼容旧账本的前缀格式。
+pub fn strip_seq_tag(name: &str) -> Option<String> {
+    let (stem, ext) = split_ext(name);
+    if let Some(pos) = stem.rfind("-pl") {
+        let digits = &stem[pos + 3..];
+        if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+            return Some(format!("{}{ext}", &stem[..pos]));
+        }
+    }
+    if let Some(rest) = stem.strip_prefix("pl") {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() && rest[digits.len()..].starts_with('-') {
+            return Some(format!("{}{ext}", &rest[digits.len() + 1..]));
+        }
+    }
+    None
+}
+
+/// 把 `名字.扩展名` 拆成（主干, ".扩展名"）。判不出扩展名时 ext 为空串。
+fn split_ext(name: &str) -> (&str, &str) {
+    match name.rsplit_once('.') {
+        Some((pre, ext))
+            if !pre.is_empty()
+                && !ext.is_empty()
+                && ext.len() <= 5
+                && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            (pre, &name[pre.len()..])
+        }
+        _ => (name, ""),
     }
 }
 
@@ -294,8 +336,7 @@ mod tests {
         {
             let mut ledger = Ledger::open(&home, "SERIAL-001").unwrap();
             name1 = ledger.reserve("My Song", "mp3", fp(1), "Music").unwrap();
-            assert!(name1.starts_with("pl000001-"));
-            assert!(name1.ends_with(".mp3"));
+            assert_eq!(name1, "My Song-pl000001.mp3", "序号放结尾，手表上更好认");
             assert!(ledger.is_name_taken(&name1));
             assert!(!ledger.is_sent(fp(1)), "reserve 还不算已传");
         }
@@ -303,7 +344,7 @@ mod tests {
             let mut ledger = Ledger::open(&home, "SERIAL-001").unwrap();
             let name2 = ledger.reserve("My Song", "mp3", fp(1), "Music").unwrap();
             assert_ne!(name1, name2, "重启后必须分配新名字，不能复用");
-            assert!(name2.starts_with("pl000002-"), "序号应从账本恢复到 2");
+            assert_eq!(name2, "My Song-pl000002.mp3", "序号应从账本恢复到 2");
         }
         std::fs::remove_dir_all(&home).ok();
     }
@@ -355,10 +396,22 @@ mod tests {
     }
 
     #[test]
-    fn parse_seq_reads_prefix() {
-        assert_eq!(parse_seq("pl000042-song.mp3"), Some(42));
-        assert_eq!(parse_seq("pl000001-x.m4a"), Some(1));
+    fn parse_seq_reads_both_name_formats() {
+        // 新格式：序号在结尾
+        assert_eq!(parse_seq("晴天-pl000042.mp3"), Some(42));
+        assert_eq!(parse_seq("x-pl000001.m4a"), Some(1));
+        // 旧账本格式：序号在开头，仍要能认出来
+        assert_eq!(parse_seq("pl000007-old.mp3"), Some(7));
         assert_eq!(parse_seq("weird"), None);
+        assert_eq!(parse_seq("a-pl.mp3"), None, "没有数字不算");
+    }
+
+    #[test]
+    fn strip_seq_tag_recovers_readable_name() {
+        assert_eq!(strip_seq_tag("晴天-pl000042.mp3").as_deref(), Some("晴天.mp3"));
+        assert_eq!(strip_seq_tag("pl000007-old.mp3").as_deref(), Some("old.mp3"));
+        assert_eq!(strip_seq_tag("没有标签.mp3"), None);
+        assert_eq!(strip_seq_tag("a-pl.mp3"), None);
     }
 
     #[test]

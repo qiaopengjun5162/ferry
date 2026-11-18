@@ -27,6 +27,7 @@ fn filetype_for_ext(ext: &str) -> Filetype {
         "aac" => Filetype::Aac,
         "ogg" => Filetype::Ogg,
         "wma" => Filetype::Wma,
+        "m3u8" | "m3u" => Filetype::Text,
         _ => Filetype::Mp3,
     }
 }
@@ -202,15 +203,23 @@ impl MusicDevice for LibMtpDevice {
         let mut report = UploadReport::default();
         // 传成功的文件：(名字, 实际发出去那份的哈希, 设备对象 id, 原始文件指纹)
         let mut sent_ok: Vec<(String, [u8; 32], u32, [u8; 32])> = Vec::with_capacity(items.len());
+        // 降级提示（转码失败、标签没写成）会逐首重复，最多展示 8 条，其余合并成一句
+        const MAX_NOTES: usize = 8;
+        let mut note_overflow = 0usize;
         let total = items.len();
         for (idx, item) in items.iter().enumerate() {
             on_progress(idx + 1, total, &item.remote_name);
 
-            // 播客/有声书：复制一份并写入 genre 标签（佳明靠它分类），
-            // 音乐目录直接用原文件。StagedFile 离开作用域会自动删临时副本。
+            // 播客/有声书：复制一份并写入 genre 标签（佳明靠它分类）；
+            // 无损格式：转成 MP3。音乐目录里佳明原生支持的格式直接用原文件。
+            // StagedFile 离开作用域会自动删临时副本。
             let staged = tag::stage(item, folder);
             if let Some(note) = &staged.note {
-                report.notes.push(note.clone());
+                if report.notes.len() < MAX_NOTES {
+                    report.notes.push(note.clone());
+                } else {
+                    note_overflow += 1;
+                }
             }
 
             // 基准哈希 = 实际发出去的这份文件的哈希。
@@ -323,6 +332,10 @@ impl MusicDevice for LibMtpDevice {
                     report.notes.push(format!("「{name}」无法读回校验（{e}），仅确认文件存在，未写入校验记录"));
                 }
             }
+        }
+
+        if note_overflow > 0 {
+            report.notes.push(format!("另有 {note_overflow} 首有类似提示，已省略"));
         }
 
         Ok(report)

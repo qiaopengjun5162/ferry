@@ -13,8 +13,14 @@ const SKIP_DIRS: &[&str] = &[
     "neutts_samples", "samples",
 ];
 
-/// 佳明手表支持的音频扩展名
-pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "wav", "aac", "ogg", "wma"];
+/// 会被扫描的音频扩展名。
+///
+/// 分两类：
+/// - **佳明能直接播**：mp3 / m4a / wav / aac / ogg / wma —— 原样传。
+/// - **佳明播不了**：flac / opus / aiff / ape / wv —— 上传前用 ffmpeg 自动转成
+///   192kbps MP3（见 `tag::needs_transcode`），这样无损曲库也能进表。
+pub const AUDIO_EXTS: &[&str] =
+    &["mp3", "m4a", "wav", "aac", "ogg", "wma", "flac", "opus", "aiff", "aif", "ape", "wv"];
 
 /// 小于这个大小的多半是测试片段/提示音，不传
 pub const MIN_MUSIC_SIZE: u64 = 500 * 1024;

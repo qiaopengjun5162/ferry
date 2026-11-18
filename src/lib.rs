@@ -13,6 +13,7 @@ pub mod folder;
 pub mod ledger;
 pub mod model;
 pub mod plan;
+pub mod playlist;
 pub mod scanner;
 pub mod sent;
 pub mod tag;

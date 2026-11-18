@@ -7,6 +7,7 @@
 //!   3. 本地记录说传过、但手表上找不到 → 也跳过，除非用户显式要求重传。
 
 use crate::folder::TargetFolder;
+use crate::ledger::strip_seq_tag;
 use crate::model::{RemoteSong, Song, StoredTrack};
 use crate::sent::SentLog;
 use std::collections::{HashMap, HashSet};
@@ -143,13 +144,25 @@ pub fn build_plan(
     for t in existing {
         let key = t.name.to_lowercase();
         used.insert(key.clone());
-        on_watch.insert(key, t.size);
+        on_watch.entry(key).or_insert(t.size);
+        // 账本改名后手表上是「晴天-pl000042.mp3」，本地是「晴天.mp3」。
+        // 再登记一份剥掉序号的干净名字，这样即使 sent.txt 丢了也能按名+大小认出
+        // 「这首已经在表上」，不会白传一遍。
+        if let Some(clean) = strip_seq_tag(&t.name) {
+            on_watch.entry(clean.to_lowercase()).or_insert(t.size);
+        }
     }
     let mut other_watch: HashMap<String, u64> = HashMap::with_capacity(elsewhere.len());
     for t in elsewhere {
         let key = t.name.to_lowercase();
         if !on_watch.contains_key(&key) {
             other_watch.insert(key, t.size);
+        }
+        if let Some(clean) = strip_seq_tag(&t.name) {
+            let clean = clean.to_lowercase();
+            if !on_watch.contains_key(&clean) {
+                other_watch.entry(clean).or_insert(t.size);
+            }
         }
     }
 
@@ -347,6 +360,22 @@ mod tests {
         assert_eq!(plan.status[1], None, "第二首同名但大小不同，应待传");
         assert_eq!(plan.send.len(), 1);
         assert_eq!(plan.send[0].fingerprint, fp(2));
+    }
+
+    #[test]
+    fn matches_ledger_renamed_track_on_watch() {
+        // 账本把名字改成了「晴天-pl000042.mp3」，本地还是「晴天.mp3」。
+        // 大小一致就该认出是同一首，不再重传（哪怕 sent.txt 丢了）。
+        let songs = vec![song("晴天.mp3", 4_000_000, 1)];
+        let existing = vec![track("晴天-pl000042.mp3", 4_000_000)];
+        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        assert!(plan.send.is_empty(), "剥掉序号后应认出已在手表上");
+        assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
+
+        // 大小不同就是另一份内容，仍要传（用新名字，避开幽灵条目）
+        let other = vec![track("晴天-pl000042.mp3", 5_000_000)];
+        let plan = build_plan(TargetFolder::Music, &songs, &other, &[], &empty_sent(), false);
+        assert_eq!(plan.send.len(), 1);
     }
 
     #[test]

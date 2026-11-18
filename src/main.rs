@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use ferry::device::{probe, LibMtpDevice};
 use ferry::ledger::{Ledger, reserve_names};
 use ferry::plan::{build_plan, SkipReason};
+use ferry::tag;
 use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs, tui};
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use std::sync::Arc;
     about = "Ferry · 渡 —— 把音乐、数据、AI 建议摆渡过河，不经过佳明的云",
     long_about = "按内容去重；手表上任何目录已有的内容默认跳过，不会重复传。\n不带子命令时打开彩色终端界面。",
     version,
-    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）"
+    after_help = "示例:\n  ferry                     打开彩色界面\n  ferry scan                只扫描本地音乐\n  ferry plan --folder 播客  预览要传哪些播客\n  ferry send --dir ~/Podcasts --folder podcasts\n  ferry playlist            把当前目录的歌生成一个 .m3u8 歌单\n  ferry verify              把传过的歌读回校验一遍（查坏文件）\n  ferry clean --yes         清空当前目标目录（真的删）"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -49,6 +50,8 @@ enum Command {
     Plan,
     /// 真正开始传输
     Send,
+    /// 把当前目录里已有的歌生成一个 .m3u8 歌单（旧清单会被替换掉）
+    Playlist,
     /// 主动巡检：把传过的歌从手表读回，重新校验内容是否完好
     Verify,
     /// 预览某个目录里的文件（要删加 --yes）
@@ -121,6 +124,55 @@ fn main() -> Result<()> {
                     report.unreadable.len()
                 ));
             }
+        }
+        Some(Command::Playlist) => {
+            let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
+            let tracks = info.tracks(folder);
+            let content = ferry::playlist::build(tracks);
+            let count = content.lines().count().saturating_sub(1);
+            if count == 0 {
+                println!("{} 目录里还没有歌，先把歌传上去，再来生成歌单。", folder.dir_name());
+                return Ok(());
+            }
+
+            // 旧清单一律先删：清单每次内容都会变，不删就在手表里越堆越多
+            let old = ferry::playlist::generated_names(tracks);
+            if !old.is_empty() {
+                let removed = device
+                    .remove(folder, &old)
+                    .map_err(|e| anyhow::anyhow!("删除旧歌单失败：{e}"))?;
+                println!("先清掉 {removed} 个旧歌单");
+            }
+
+            let temp = ferry::playlist::write_temp(&content)?;
+            let fingerprint = ferry::scanner::content_fingerprint(temp.path())
+                .ok_or_else(|| anyhow::anyhow!("读取临时歌单失败"))?;
+
+            // 清单也用账本烧名：佳明的幽灵条目规则对任何文件都生效，
+            // 用固定名字重传会被静默丢弃。
+            let mut ledger = Ledger::open(&cfg.home, &info.serial)?;
+            let title = format!("Ferry {}", folder.label());
+            let remote_name =
+                ledger.reserve(&title, ferry::playlist::EXT, fingerprint, folder.dir_name())?;
+
+            let item = ferry::model::RemoteSong {
+                path: temp.path().to_path_buf(),
+                local_name: format!("{title}.{}", ferry::playlist::EXT),
+                remote_name: remote_name.clone(),
+                size: content.len() as u64,
+                ext: ferry::playlist::EXT.to_string(),
+                fingerprint,
+            };
+
+            println!("生成歌单：{count} 首 -> {remote_name}");
+            let report = device.upload(&[item], folder, &mut |_, _, _| {})?;
+            print_report(&report, 1);
+            if report.verified.is_empty() {
+                return Err(anyhow::anyhow!("歌单没能确认写入手表"));
+            }
+            // 故意不 confirm 进账本：歌单会反复重生成、旧的会被删掉，
+            // 记进去会让 ferry verify 把旧清单误报成「丢失」。
+            println!("完成。手表的 {} 目录里应该能看到这个歌单了。", folder.dir_name());
         }
         Some(Command::Clean) => {
             let info = probe(device.as_ref()).map_err(|e| anyhow::anyhow!("未连接手表：{e}"))?;
@@ -207,7 +259,12 @@ fn main() -> Result<()> {
                     } else {
                         String::new()
                     };
-                    println!("  待传 {} ({}){rename}", item.local_name, human(item.size));
+                    let trans = if tag::needs_transcode(&item.ext) {
+                        "  [无损，传前转 MP3]"
+                    } else {
+                        ""
+                    };
+                    println!("  待传 {} ({}){rename}{trans}", item.local_name, human(item.size));
                 }
                 return Ok(());
             }
@@ -215,6 +272,13 @@ fn main() -> Result<()> {
             if plan.send.is_empty() {
                 println!("没有需要传的歌。");
                 return Ok(());
+            }
+
+            // 无损 / 冷门格式先归一成 MP3：文件名和 MTP 文件类型都得按 mp3 算。
+            // 必须在账本烧名之前做，否则会烧出「名字还是 .flac、内容已是 MP3」的怪文件。
+            let transcoded = tag::normalize_extensions(&mut plan.send);
+            if transcoded > 0 {
+                println!("其中 {transcoded} 首是无损/冷门格式，会先转成 192k MP3 再传");
             }
 
             // 传输前先给每首歌烧一个永不复用的新名字（借鉴 pelican 的账本）。
