@@ -2,6 +2,24 @@
 
 use crate::model::{UploadReport, VerifyReport};
 
+/// 把路径显示得短一点：压缩包里解出来的文件，显示成「包名 › 文件名」，
+/// 而不是一串 /var/folders/... 的临时目录。
+pub fn pretty_path(p: &std::path::Path) -> String {
+    let s = p.display().to_string();
+    if let Some(pos) = s.find("ferry-unzip/") {
+        let rest = &s[pos + "ferry-unzip/".len()..];
+        if let Some((pack, file)) = rest.split_once('/') {
+            // 目录名是「包名-字节数」，显示时把大小尾巴去掉
+            let pack = match pack.rsplit_once('-') {
+                Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => head,
+                _ => pack,
+            };
+            return format!("{pack} › {file}");
+        }
+    }
+    s
+}
+
 pub fn human(bytes: u64) -> String {
     bytefmt::format(bytes)
 }
@@ -34,8 +52,11 @@ pub fn print_import_report(o: &crate::activity::ImportOutcome) {
         o.kept.len(),
         o.written.len()
     );
+    if o.zips > 0 {
+        println!("（已自动解开 {} 个压缩包，不用你手动解压）", o.zips);
+    }
     for a in o.kept.iter().take(20) {
-        println!("  ① {}  ← {}", a.brief(), a.source.display());
+        println!("  ① {}  ← {}", a.brief(), pretty_path(&a.source));
     }
     if o.kept.len() > 20 {
         println!("  …… 还有 {} 次", o.kept.len() - 20);

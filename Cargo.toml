@@ -23,6 +23,7 @@ crossterm = "0.28"
 bytefmt = "0.1"
 chrono = "0.4"
 roxmltree = "0.20"
+flate2 = "1"
 ureq = { version = "2.10", default-features = false, features = ["tls", "json"] }
 hmac = "0.12"
 sha1 = "0.10"
