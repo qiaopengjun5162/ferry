@@ -355,6 +355,8 @@ mod tests {
             bib: None,
             name: None,
             source: "t".into(),
+            uploaded_at: None,
+            activity_id: None,
         }
     }
 

@@ -378,12 +378,18 @@ pub struct ManualActivity {
     pub description: String,
 }
 
+/// 写入成功后的回执。编号有就记下来，方便账单和核对。
+pub struct Uploaded {
+    pub id: Option<i64>,
+    pub note: String,
+}
+
 impl Client {
     /// 往 Connect 里「手动添加活动」——不需要轨迹文件，只要有摘要。
     ///
     /// 走的是网页版手动添加时用的那个接口。非官方，佳明改版可能失效；
     /// 失败时调用方要能退回「生成清单、人手填」，所以这里把原因说清楚。
-    pub fn add_manual_activity(&self, act: &ManualActivity) -> Result<String> {
+    pub fn add_manual_activity(&self, act: &ManualActivity) -> Result<Uploaded> {
         let body = serde_json::json!({
             "activityType": { "typeId": 1, "typeKey": "running" },
             "beginTimestamp": act.begin_ms,
@@ -415,9 +421,12 @@ impl Client {
                     let id = serde_json::from_str::<serde_json::Value>(&text)
                         .ok()
                         .and_then(|v| v.get("activityId").and_then(|x| x.as_i64()));
-                    return Ok(match id {
-                        Some(id) => format!("已写入，活动编号 {id}"),
-                        None => format!("接口返回成功：{text}"),
+                    return Ok(Uploaded {
+                        note: match id {
+                            Some(id) => format!("已写入，活动编号 {id}"),
+                            None => format!("接口返回成功：{text}"),
+                        },
+                        id,
                     });
                 }
                 Err(ureq::Error::Status(code, resp)) => {

@@ -116,7 +116,7 @@ enum RunCmd {
         /// 已经有识别好的文字时，直接给文本文件，跳过识别
         #[arg(long, value_name = "文件")]
         text: Option<PathBuf>,
-        /// 顺手写进 Garmin Connect（要先用 ferry run login 登录）
+        /// 顺手写进 Garmin Connect（要先用 ferry run login 登录；传过的不再传）
         #[arg(long)]
         upload: bool,
         /// 只看看认出什么，不保存也不上传
@@ -500,7 +500,25 @@ fn main() -> Result<()> {
 
                 if upload {
                     let client = ferry::connect::Client::load(&state_dir)?;
+                    // 以磁盘上的状态为准：这次刚识别的记录里没有「已写入」，
+                    // 但同一场上次可能已经传过了，不能再传一遍。
+                    let known = ferry::cert::load_store(&state_dir);
+                    let (mut done, mut skipped, mut failed) = (0usize, 0usize, 0usize);
                     for c in &certs {
+                        let before = known.iter().find(|x| x.is_same_race(c));
+                        if let Some(b) = before {
+                            if b.is_uploaded() && !cli.force {
+                                let id = b.activity_id.as_deref().unwrap_or("-");
+                                println!(
+                                    "跳过（已在 Connect 里，编号 {id}）：{} {}",
+                                    c.date.format("%Y-%m-%d"),
+                                    c.race
+                                );
+                                skipped += 1;
+                                continue;
+                            }
+                        }
+
                         let t = c
                             .start_time
                             .or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0))
@@ -526,14 +544,41 @@ fn main() -> Result<()> {
                         };
                         print!("写入 Connect：{} … ", c.race);
                         match client.add_manual_activity(&act) {
-                            Ok(msg) => println!("{msg}"),
-                            Err(e) => println!("失败（{e:#}）"),
+                            Ok(r) => {
+                                println!("{}", r.note);
+                                let id = r.id.map(|v| v.to_string());
+                                ferry::cert::mark_uploaded(
+                                    &state_dir,
+                                    c.date,
+                                    c.distance_m,
+                                    id.as_deref(),
+                                )?;
+                                done += 1;
+                            }
+                            Err(e) => {
+                                println!("失败（{e:#}）");
+                                failed += 1;
+                            }
                         }
                     }
+
+                    if done > 0 {
+                        let fresh = ferry::cert::load_store(&state_dir);
+                        std::fs::write(&path, ferry::cert::render_checklist(&fresh))?;
+                    }
                     println!(
-                        "\n提示：自动写入失败的话，清单在 {}，照着填一次就好。",
-                        path.display()
+                        "\n写入结果：成功 {done} 条，已有跳过 {skipped} 条，失败 {failed} 条。"
                     );
+                    if failed > 0 {
+                        println!(
+                            "失败的照着清单在网页上填一次就行：{}",
+                            ferry::util::pretty_path(&path)
+                        );
+                    } else if skipped > 0 || done > 0 {
+                        println!(
+                            "想核对一下：ferry run check（用官方只读接口看这几场在不在）"
+                        );
+                    }
                 } else {
                     println!("想直接写进 Connect：加 --upload（需先 ferry run login）");
                 }

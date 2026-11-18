@@ -454,6 +454,14 @@ pub fn render(runs: &[ManualRun]) -> String {
 }
 
 pub fn render_with_title(runs: &[ManualRun], title: &str) -> String {
+    render_with_title_marks(runs, title, &[])
+}
+
+/// 和 `render_with_title` 一样，只是最后一列可以带「已录入」的说明。
+///
+/// `marks` 和 `runs` 一一对应，空串表示还没录入（打空勾）。成绩单那条线
+/// 上传成功之后会把活动编号写回来，跑第二遍就能看出哪几场已经进 Connect 了。
+pub fn render_with_title_marks(runs: &[ManualRun], title: &str, marks: &[String]) -> String {
     let mut out = String::new();
     let total_km: f64 = runs.iter().map(|r| r.km()).sum();
     let total_secs: u32 = runs.iter().map(|r| r.duration_secs).sum();
@@ -479,14 +487,18 @@ pub fn render_with_title(runs: &[ManualRun], title: &str) -> String {
             .map(|t| t.format("%H:%M").to_string())
             .unwrap_or_else(|| "-".into());
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {:.2} km | {} | {} | ☐ |\n",
+            "| {} | {} | {} | {} | {:.2} km | {} | {} | {} |\n",
             i + 1,
             r.date.format("%Y-%m-%d"),
             t,
             r.sport.label(),
             r.km(),
             format_duration(r.duration_secs),
-            format_pace_or_speed(r.sport, r.km(), r.duration_secs)
+            format_pace_or_speed(r.sport, r.km(), r.duration_secs),
+            match marks.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                Some(note) => format!("✔ {note}"),
+                None => "☐".to_string(),
+            }
         ));
     }
     out.push_str(&format!(

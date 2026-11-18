@@ -42,11 +42,27 @@ pub struct Certificate {
     pub name: Option<String>,
     #[serde(default)]
     pub source: String,
+    /// 已经写进 Connect 的时间（本地时间字符串）。有值就不再重复上传，
+    /// 否则同一条成绩单跑两遍就会在 Connect 里堆两条一样的活动。
+    #[serde(default)]
+    pub uploaded_at: Option<String>,
+    /// Connect 返回的活动编号，写回来方便对账和手动核对。
+    #[serde(default)]
+    pub activity_id: Option<String>,
 }
 
 impl Certificate {
     pub fn km(&self) -> f64 {
         self.distance_m / 1000.0
+    }
+
+    /// 是不是同一条记录：同一天、距离差不到 500 米。
+    pub fn is_same_race(&self, other: &Certificate) -> bool {
+        self.date == other.date && (self.distance_m - other.distance_m).abs() < 500.0
+    }
+
+    pub fn is_uploaded(&self) -> bool {
+        self.uploaded_at.is_some()
     }
 
     pub fn summary(&self) -> String {
@@ -148,6 +164,8 @@ pub fn extract(
         bib,
         name,
         source: source.to_string(),
+        uploaded_at: None,
+        activity_id: None,
     })
 }
 
@@ -587,36 +605,94 @@ pub fn load_store(home: &Path) -> Vec<Certificate> {
 }
 
 /// 加一条：同一天、距离相同的算同一场，用新的覆盖旧的。
+///
+/// 「已写入 Connect」这类状态不算识别结果，重新识别一次不能把它抹掉，
+/// 否则再跑一遍 `--upload` 就会往 Connect 里塞第二条一样的活动。
 pub fn upsert(home: &Path, cert: &Certificate) -> Result<()> {
     let mut all = load_store(home);
-    let same = |a: &Certificate| {
-        a.date == cert.date && (a.distance_m - cert.distance_m).abs() < 500.0
-    };
-    all.retain(|c| !same(c));
-    all.push(cert.clone());
+    let mut cert = cert.clone();
+    if let Some(old) = all.iter().find(|c| c.is_same_race(&cert)) {
+        cert.uploaded_at = cert.uploaded_at.or_else(|| old.uploaded_at.clone());
+        cert.activity_id = cert.activity_id.or_else(|| old.activity_id.clone());
+        cert.bib = cert.bib.or_else(|| old.bib.clone());
+        cert.name = cert.name.or_else(|| old.name.clone());
+        // 起跑时间是证书上常有、偶尔没有的东西。上次用 --start 补过的话，
+        // 这次重新识别（又没给 --start）不该把它清空。
+        cert.start_time = cert.start_time.or(old.start_time);
+    }
+    all.retain(|c| !c.is_same_race(&cert));
+    all.push(cert);
     all.sort_by_key(|c| c.date);
+    save_store(home, &all)
+}
 
+/// 记下「这场已经写进 Connect 了」。找不到对应记录就什么都不做。
+pub fn mark_uploaded(
+    home: &Path,
+    date: NaiveDate,
+    distance_m: f64,
+    activity_id: Option<&str>,
+) -> Result<()> {
+    let mut all = load_store(home);
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let mut hit = false;
+    for c in &mut all {
+        if c.date == date && (c.distance_m - distance_m).abs() < 500.0 {
+            c.uploaded_at = Some(now.clone());
+            c.activity_id = activity_id.map(str::to_string);
+            hit = true;
+        }
+    }
+    if hit {
+        save_store(home, &all)?;
+    }
+    Ok(())
+}
+
+fn save_store(home: &Path, all: &[Certificate]) -> Result<()> {
     let path = store_path(home);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&all)?)?;
+    std::fs::write(&path, serde_json::to_string_pretty(all)?)?;
     Ok(())
 }
 
 /// 把所有成绩单渲染成一张可打印的清单。
 pub fn render_checklist(certs: &[Certificate]) -> String {
     let runs: Vec<ManualRun> = certs.iter().map(|c| c.to_manual_run()).collect();
-    let mut text = manual::render_with_title(&runs, "比赛成绩 · 手动录入清单");
+    let marks: Vec<String> = certs
+        .iter()
+        .map(|c| match (&c.uploaded_at, &c.activity_id) {
+            (Some(_), Some(id)) => format!("已写入 #{id}"),
+            (Some(_), None) => "已写入".to_string(),
+            (None, _) => String::new(),
+        })
+        .collect();
+    let mut text = manual::render_with_title_marks(&runs, "比赛成绩 · 手动录入清单", &marks);
+
+    let done = certs.iter().filter(|c| c.is_uploaded()).count();
+    if done > 0 {
+        text.push_str(&format!(
+            "\n> 其中 {done} 场已经写进 Connect，剩下的照着上面填一次就行。\n"
+        ));
+    }
+
     // 补上参赛号这类手填时用不到、但对账有用的信息
     text.push_str("\n## 原始识别结果（对账用）\n\n");
     for c in certs {
         let bib = c.bib.as_deref().unwrap_or("-");
+        let state = match (&c.uploaded_at, &c.activity_id) {
+            (Some(at), Some(id)) => format!("｜已写入 #{id}（{at}）"),
+            (Some(at), None) => format!("｜已写入（{at}）"),
+            (None, _) => String::new(),
+        };
         text.push_str(&format!(
-            "- {} {}｜参赛号 {}｜来源 {}\n",
+            "- {} {}｜参赛号 {}{}｜来源 {}\n",
             c.date.format("%Y-%m-%d"),
             c.race,
             bib,
+            state,
             c.source
         ));
     }
@@ -784,6 +860,8 @@ B11272 20KM 01:37:24 00:24:50
             bib: None,
             name: None,
             source: "a.png".into(),
+            uploaded_at: None,
+            activity_id: None,
         };
         upsert(home.path(), &c).unwrap();
         c.duration_secs = 13900;
@@ -791,6 +869,68 @@ B11272 20KM 01:37:24 00:24:50
         let all = load_store(home.path());
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].duration_secs, 13900);
+    }
+
+    #[test]
+    fn 重复识别不会抹掉已写入的记号() {
+        let home = tempfile::tempdir().unwrap();
+        let mut c = Certificate {
+            race: "2026度小满西安马拉松赛".into(),
+            date: NaiveDate::from_ymd_opt(2026, 10, 18).unwrap(),
+            start_time: NaiveTime::from_hms_opt(7, 30, 0),
+            distance_m: 42195.0,
+            duration_secs: 13504,
+            bib: Some("C23928".into()),
+            name: Some("乔鹏军".into()),
+            source: "ximg.jpg".into(),
+            uploaded_at: None,
+            activity_id: None,
+        };
+        upsert(home.path(), &c).unwrap();
+        mark_uploaded(home.path(), c.date, c.distance_m, Some("998877")).unwrap();
+
+        // 再识别一次同一张证书：号码和起跑时间都没认出来，但「已写入」必须留着
+        c.bib = None;
+        c.start_time = None;
+        c.duration_secs = 13509;
+        upsert(home.path(), &c).unwrap();
+
+        let all = load_store(home.path());
+        assert_eq!(all.len(), 1);
+        assert!(all[0].is_uploaded(), "已写入的记号不能被覆盖掉");
+        assert_eq!(all[0].activity_id.as_deref(), Some("998877"));
+        assert_eq!(all[0].bib.as_deref(), Some("C23928"), "旧号码要沿用");
+        assert_eq!(
+            all[0].start_time,
+            NaiveTime::from_hms_opt(7, 30, 0),
+            "上次补过的起跑时间不能被清空"
+        );
+        assert_eq!(all[0].duration_secs, 13509, "成绩要以新识别的为准");
+    }
+
+    #[test]
+    fn 清单里已写入的那场会打勾() {
+        let home = tempfile::tempdir().unwrap();
+        let c = Certificate {
+            race: "2026宝源-金澜榆林马拉松".into(),
+            date: NaiveDate::from_ymd_opt(2026, 9, 26).unwrap(),
+            start_time: None,
+            distance_m: 42195.0,
+            duration_secs: 12602,
+            bib: Some("B11272".into()),
+            name: None,
+            source: "yulin.jpg".into(),
+            uploaded_at: None,
+            activity_id: None,
+        };
+        upsert(home.path(), &c).unwrap();
+        let before = render_checklist(&load_store(home.path()));
+        assert!(before.contains("☐"), "还没上传应该是空勾：\n{before}");
+
+        mark_uploaded(home.path(), c.date, c.distance_m, Some("123456")).unwrap();
+        let after = render_checklist(&load_store(home.path()));
+        assert!(after.contains("✔ 已写入 #123456"), "上传后要打勾：\n{after}");
+        assert!(!after.contains("☐"), "不该还有空勾：\n{after}");
     }
 }
 
