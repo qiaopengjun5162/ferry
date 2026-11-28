@@ -8,8 +8,7 @@ use ferry::ledger::{Ledger, reserve_names};
 use ferry::plan::{build_plan, SkipReason};
 use ferry::tag;
 use ferry::util::{human, print_report};
-use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs, tui};
-use std::io::IsTerminal;
+use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,9 +16,9 @@ use std::sync::Arc;
 #[command(
     name = "ferry",
     about = "Ferry · 把电脑上的东西送进佳明",
-    long_about = "Ferry：把电脑上的东西送进佳明。\n\n给它一个文件或一个文件夹，它自己认：\n  歌 → 送进手表\n  跑步记录 → 送进手表\n  成绩单照片 → 认出来，写进佳明账号\n不加东西，就打开彩色界面。",
+    long_about = "Ferry：把电脑上的东西送进佳明。\n\n给它一个文件或一个文件夹，它自己认：\n  歌 → 送进手表\n  跑步记录 → 送进手表\n  成绩单照片 → 认出来，写进佳明账号\n不加东西，就把这几条用法再打印一遍。",
     version,
-    after_help = "怎么用（就这一种）:\n  ferry 歌.mp3            把歌送进手表\n  ferry ~/下载             看一眼里面是什么，该送的送进去\n  ferry 完赛证书.jpg       认出来，写进佳明账号\n  ferry                   （什么都不加）打开界面，看手表上已经有什么\n\n它只做一件事：把东西送进佳明。\n装不下、格式不对、要开会员的，它会当场直说，不让你猜。\n\n更细的开关（一般用不到）: ferry scan / send / verify / clean / run --help"
+    after_help = "怎么用（就这一种）:\n  ferry 歌.mp3            把歌送进手表\n  ferry ~/下载             看一眼里面是什么，该送的送进去\n  ferry 完赛证书.jpg       认出来，写进佳明账号\n  ferry                   把这几条再打印一遍\n\n它只做一件事：把东西送进佳明。\n装不下、格式不对、要开会员的，它会当场直说，不让你猜。\n\n更细的开关（一般用不到）: ferry run --help"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -29,21 +28,9 @@ struct Cli {
     #[arg(value_name = "东西")]
     things: Vec<PathBuf>,
 
-    /// 只扫这个目录（可多次指定；不写则扫整个家目录）
-    #[arg(long, value_name = "路径", global = true, hide = true)]
-    dir: Vec<PathBuf>,
-
-    /// 目标目录: music | podcasts | audiobooks（默认 music）
-    #[arg(long, value_name = "目录", default_value = "music", global = true, hide = true)]
-    folder: String,
-
-    /// 忽略「已传过 / 已在手表」，重传（自动换名避开冲突）
+    /// 重传已经传过的东西（默认跳过）
     #[arg(long, global = true, hide = true)]
     force: bool,
-
-    /// clean 时确认真的删除（不加只看预览）
-    #[arg(long, short = 'y', global = true, hide = true)]
-    yes: bool,
 
     /// 成绩单上没印日期时，用它补一个（2026-10-18）
     #[arg(long, value_name = "日期", global = true)]
@@ -56,28 +43,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// 只扫描本地音乐，列出清单
-    #[command(hide = true)]
-    Scan,
-    /// 读取手表容量与三个目录的内容
-    #[command(hide = true)]
-    Info,
-    /// 预览：这次会传哪些、跳过哪些（不改动手表）
-    #[command(hide = true)]
-    Plan,
-    /// 真正开始传输
-    #[command(hide = true)]
-    Send,
-    /// 把当前目录里已有的歌生成一个 .m3u8 歌单（旧清单会被替换掉）
-    #[command(hide = true)]
-    Playlist,
-    /// 主动巡检：把传过的歌从手表读回，重新校验内容是否完好
-    #[command(hide = true)]
-    Verify,
-    /// 预览某个目录里的文件（要删加 --yes）
-    #[command(hide = true)]
-    Clean,
-    /// 运动数据：把咕咚 / 数字心动 / Keep 的旧记录摆渡进佳明
+    /// 账号相关的内部命令（一般用不到）
     #[command(hide = true, subcommand)]
     Run(RunCmd),
 }
@@ -175,12 +141,8 @@ fn main() {
 fn real_main() -> Result<()> {
     let cli = Cli::parse();
 
-    let folder = TargetFolder::parse(&cli.folder)
-        .ok_or_else(|| anyhow::anyhow!(
-            "不认识的目录: {}（可选 music / podcasts / audiobooks）", cli.folder
-        ))?;
-
-    let cfg = Config::discover(cli.dir.clone());
+    let folder = TargetFolder::Music;
+    let cfg = Config::discover(Vec::new());
     let state_dir = cfg.home.join(ferry::config::APP_DIR_NAME);
     let device: Arc<dyn MusicDevice> = Arc::new(LibMtpDevice);
     let sent = SentLog::load(SentLog::default_path(&cfg.home));
@@ -188,149 +150,17 @@ fn real_main() -> Result<()> {
         eprintln!("提示：已传记录里有 {} 行损坏已忽略，可删除 ~/.ferry/sent.txt 重建", sent.bad_lines());
     }
 
-    let is_send = matches!(cli.command, Some(Command::Send));
-
-    // 丢东西进来（不带子命令）：看它是什么，送它去该去的地方
+    // 丢东西进来：看它是什么，送它去该去的地方
     if cli.command.is_none() && !cli.things.is_empty() {
         return send_things(&cli, &state_dir, device, sent, folder);
     }
 
     match cli.command {
         None => {
-            // 不在终端里（被脚本调、双击运行）就别开全屏界面，画不出来还让人懵
-            if !std::io::stdout().is_terminal() {
-                use clap::CommandFactory;
-                Cli::command().print_help()?;
-                println!();
-                return Ok(());
-            }
-            tui::run(&cfg, device.clone(), sent, folder)?
-        }
-        Some(Command::Scan) => {
-            let (songs, removed) = scan_songs(&cfg);
-            let total: u64 = songs.iter().map(|s| s.size).sum();
-            println!("找到 {} 首音乐（内容去重跳过 {} 首，共 {}）：", songs.len(), removed, human(total));
-            for s in &songs {
-                println!("  {:>8}  {}", s.size_label(), s.name);
-            }
-        }
-        Some(Command::Info) => {
-            let w = probe(device.as_ref()).map_err(ask_for_watch)?;
-            println!("手表: {}", w.name);
-            println!("总容量: {}    剩余: {}", human(w.total), human(w.free));
-            println!("可再放约 {} 首（按 8MB/首 估）", w.free / (8 * 1024 * 1024));
-            for f in &w.folders {
-                println!(
-                    "  {:<10} {:>4} 首   {}",
-                    f.folder.dir_name(),
-                    f.tracks.len(),
-                    human(f.tracks.iter().map(|t| t.size).sum())
-                );
-            }
-        }
-        Some(Command::Verify) => {
-            let w = probe(device.as_ref()).map_err(ask_for_watch)?;
-            let ledger = Ledger::open(&cfg.home, &w.serial)?;
-            let targets = ledger.confirmed_targets();
-            if targets.is_empty() {
-                println!("账本里还没有校验通过的记录。先用 send 传几首歌，再来巡检。");
-                return Ok(());
-            }
-            println!("开始巡检 {} 首（从手表读回逐字节校验，稍候）…", targets.len());
-            let mut last = 0usize;
-            let report = device.verify(&targets, &mut |cur, all, name| {
-                if cur != last {
-                    println!("[{cur}/{all}] {name}");
-                    last = cur;
-                }
-            })?;
-            ferry::util::print_verify_report(&report);
-            if !report.is_clean() {
-                return Err(anyhow::anyhow!(
-                    "巡检发现问题：丢失 {} 首，内容不符 {} 首，无法读回 {} 首",
-                    report.missing.len(),
-                    report.corrupt.len(),
-                    report.unreadable.len()
-                ));
-            }
-        }
-        Some(Command::Playlist) => {
-            let info = probe(device.as_ref()).map_err(ask_for_watch)?;
-            let tracks = info.tracks(folder);
-            let content = ferry::playlist::build(tracks);
-            let count = content.lines().count().saturating_sub(1);
-            if count == 0 {
-                println!("{} 目录里还没有歌，先把歌传上去，再来生成歌单。", folder.dir_name());
-                return Ok(());
-            }
-
-            // 旧清单一律先删：清单每次内容都会变，不删就在手表里越堆越多
-            let old = ferry::playlist::generated_names(tracks);
-            if !old.is_empty() {
-                let removed = device
-                    .remove(folder, &old)
-                    .map_err(|e| anyhow::anyhow!("删除旧歌单失败：{e}"))?;
-                println!("先清掉 {removed} 个旧歌单");
-            }
-
-            let temp = ferry::playlist::write_temp(&content)?;
-            let fingerprint = ferry::scanner::content_fingerprint(temp.path())
-                .ok_or_else(|| anyhow::anyhow!("读取临时歌单失败"))?;
-
-            // 清单也用账本烧名：佳明的幽灵条目规则对任何文件都生效，
-            // 用固定名字重传会被静默丢弃。
-            let mut ledger = Ledger::open(&cfg.home, &info.serial)?;
-            let title = format!("Ferry {}", folder.label());
-            let remote_name =
-                ledger.reserve(&title, ferry::playlist::EXT, fingerprint, folder.dir_name())?;
-
-            let item = ferry::model::RemoteSong {
-                path: temp.path().to_path_buf(),
-                local_name: format!("{title}.{}", ferry::playlist::EXT),
-                remote_name: remote_name.clone(),
-                size: content.len() as u64,
-                ext: ferry::playlist::EXT.to_string(),
-                fingerprint,
-            };
-
-            println!("生成歌单：{count} 首 -> {remote_name}");
-            let report = device.upload(&[item], folder, &mut |_, _, _| {})?;
-            print_report(&report, 1);
-            if report.verified.is_empty() {
-                return Err(anyhow::anyhow!("歌单没能确认写入手表"));
-            }
-            // 故意不 confirm 进账本：歌单会反复重生成、旧的会被删掉，
-            // 记进去会让 ferry verify 把旧清单误报成「丢失」。
-            println!("完成。手表的 {} 目录里应该能看到这个歌单了。", folder.dir_name());
-        }
-        Some(Command::Clean) => {
-            let info = probe(device.as_ref()).map_err(ask_for_watch)?;
-            let tracks = info.tracks(folder);
-            if tracks.is_empty() {
-                println!("{} 目录是空的，没什么可删。", folder.dir_name());
-                return Ok(());
-            }
-            let bytes: u64 = tracks.iter().map(|t| t.size).sum();
-            println!(
-                "{}（{}）里有 {} 个文件 / {}：",
-                folder.dir_name(),
-                folder.label(),
-                tracks.len(),
-                human(bytes)
-            );
-            for t in tracks.iter().take(20) {
-                println!("  {:>9}  {}", human(t.size), t.name);
-            }
-            if tracks.len() > 20 {
-                println!("  …… 还有 {} 个", tracks.len() - 20);
-            }
-            if !cli.yes {
-                println!("\n这是预览，**什么都没删**。确认要清空这个目录，就在命令后加 --yes");
-                return Ok(());
-            }
-            let names: Vec<String> = tracks.iter().map(|t| t.name.clone()).collect();
-            let n = device.remove(folder, &names).map_err(|e| anyhow::anyhow!("删除失败：{e}"))?;
-            println!("\n已删除 {n} 个文件，释放 {}", human(bytes));
+            use clap::CommandFactory;
+            Cli::command().print_help()?;
+            println!();
+            return Ok(());
         }
         Some(Command::Run(action)) => match action {
             RunCmd::Import { paths, out } => {
@@ -754,14 +584,11 @@ fn real_main() -> Result<()> {
                 }
             }
         },
-        Some(Command::Plan) | Some(Command::Send) => {
-            ship_music(&cfg, device, sent, folder, cli.force, !is_send)?;
-        }
     }
     Ok(())
 }
 
-/// 把本地音乐送进手表。命令行和「丢个文件夹进来」都走这一条。
+/// 把本地音乐送进手表。
 fn ship_music(
     cfg: &Config,
     device: Arc<dyn MusicDevice>,
