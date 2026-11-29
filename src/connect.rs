@@ -392,6 +392,9 @@ impl Client {
             match self.upload_bytes(&name, &bytes) {
                 Ok(UploadResult::Ok) => out.ok += 1,
                 Ok(UploadResult::Duplicate) => out.skipped += 1,
+                Ok(UploadResult::Unknown(why)) => out
+                    .failed
+                    .push((name, format!("没看懂佳明的回复（{why}）；去网页确认一下"))),
                 Err(e) => out.failed.push((name, format!("{e}"))),
             }
         }
@@ -682,12 +685,20 @@ fn id_from(text: &str) -> Option<i64> {
     }
 }
 
+#[derive(Debug)]
 enum UploadResult {
     Ok,
     Duplicate,
+    /// 佳明的回复既不说成功、也不说重复：空回复、HTML 错误页、
+    /// 结构看不懂的 JSON 都算这一类。只能当「没验上」——报喜比报错更坏。
+    Unknown(String),
 }
 
 /// 佳明上传接口的返回五花八门：成功给 successes，重复会在 failures 的文案里说。
+///
+/// 关键是**看不懂的时候算作什么**。以前这里默认算成功，于是佳明回一页 HTML
+/// 错误页也会被记成「上传成功」——用户以为进去了，其实没有，等到去网页上
+/// 找不到才发现，那时早就没法归因了。现在只有明确看到 successes 才算成功。
 fn classify(text: &str) -> UploadResult {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
         if let Some(result) = v.get("detailedImportResult") {
@@ -713,13 +724,22 @@ fn classify(text: &str) -> UploadResult {
             if msg.contains("duplicate") || msg.contains("already") || msg.contains("exist") {
                 return UploadResult::Duplicate;
             }
+            return if msg.is_empty() {
+                UploadResult::Unknown("佳明说没导进去，但没给原因".into())
+            } else {
+                UploadResult::Unknown(msg)
+            };
         }
     }
-    if text.to_lowercase().contains("duplicate") {
-        UploadResult::Duplicate
-    } else {
-        UploadResult::Ok
+
+    let snippet: String = text.trim().chars().take(80).collect();
+    if snippet.to_lowercase().contains("duplicate") {
+        return UploadResult::Duplicate;
     }
+    if snippet.is_empty() {
+        return UploadResult::Unknown("回复是空的".into());
+    }
+    UploadResult::Unknown(snippet)
 }
 
 #[derive(Default)]
@@ -1168,10 +1188,50 @@ mod tests {
 
     #[test]
     fn duplicate_upload_is_not_counted_as_success() {
-        let body = r#"{"detailedImportResult":{"failures":[{"messages":[{"content":"Duplicate Activity"}]}]}}"#;
-        assert!(matches!(classify(body), UploadResult::Duplicate));
+        // 三个关键词各测一遍：只写一个的话，把 `||` 改成 `&&` 照样能过。
+        for word in [
+            "Duplicate Activity",
+            "Activity already imported",
+            "Activity exists",
+        ] {
+            let body = format!(
+                r#"{{"detailedImportResult":{{"failures":[{{"messages":[{{"content":"{word}"}}]}}]}}}}"#
+            );
+            assert!(
+                matches!(classify(&body), UploadResult::Duplicate),
+                "重复上传该判成跳过：{word}"
+            );
+        }
         let ok = r#"{"detailedImportResult":{"successes":[{"internalId":1}]}}"#;
         assert!(matches!(classify(ok), UploadResult::Ok));
+    }
+
+    #[test]
+    fn 看不懂的回复不能算成功() {
+        // 这几种以前全被当成「上传成功」：佳明回一页 HTML 错误页、回空、
+        // 或者 JSON 结构变了。用户以为进去了，去网页却找不到，再回来归因已经晚了。
+        for body in [
+            "",
+            "   \n",
+            "<html><body>500 Internal Server Error</body></html>",
+            r#"{"detailedImportResult":{"successes":[]}}"#,
+            r#"{"errorMessage":"something went wrong"}"#,
+            "Service Unavailable",
+        ] {
+            assert!(
+                matches!(classify(body), UploadResult::Unknown(_)),
+                "这段回复不该算成功：{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn 没导进去的时候要带上佳明给的原因() {
+        let body = r#"{"detailedImportResult":{"failures":[{"messages":[{"content":"Activity is too large"}]}]}}"#;
+        match classify(body) {
+            UploadResult::Unknown(why) => assert!(why.contains("too large"), "原因要带出来：{why}"),
+            other => panic!("该判成没导进去：{other:?}"),
+        }
     }
 
     #[test]
