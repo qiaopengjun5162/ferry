@@ -96,9 +96,13 @@ impl Client {
     /// 读取已保存的登录态；没有就提示去登录。
     pub fn load(home: &Path) -> Result<Self> {
         let path = Self::token_path(home);
-        let text = std::fs::read_to_string(&path).with_context(|| {
-            "还没登录佳明账号。先跑一次：ferry run login（登录态只存在本机 ~/.ferry/connect.json）"
-        })?;
+        // 先判在不在，再读。直接 read_to_string 会让「没登录」这句人话后面
+        // 拖一条 `No such file or directory (os error 2)`，对用户全是噪音。
+        if !path.exists() {
+            anyhow::bail!("还没登录佳明账号。先跑一次：ferry run login");
+        }
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("登录态文件读不了：{}", path.display()))?;
         let tokens: Tokens =
             serde_json::from_str(&text).context("登录态文件损坏，重新 ferry run login")?;
         let region = Region::parse(&tokens.region).unwrap_or(Region::Cn);
@@ -238,13 +242,25 @@ impl Client {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 let plain = match other {
-                    "INVALID_USERNAME_PASSWORD" => "账号或密码不对",
+                    // 国区和国际版是两套 SSO。账号密码都对却报这句，十次里有几次
+                    // 是选错了区，而不是真的输错。用户不该知道这件事，所以直接把
+                    // 下一条命令写出来。
+                    "INVALID_USERNAME_PASSWORD" => format!(
+                        "账号或密码不对。如果这是国际版账号（不是 connect.garmin.cn 那个），\n\
+                         加一句再试一次：ferry run login --region {}",
+                        match region {
+                            Region::Cn => "global",
+                            Region::Global => "cn",
+                        }
+                    ),
                     "TOO_MANY_FAILED_LOGIN_ATTEMPTS" => {
-                        "密码错太多次，账号被暂时锁了，等一会儿或去网页登录解一下"
+                        "密码错太多次，账号被暂时锁了，等一会儿或去网页登录解一下".to_string()
                     }
-                    "ACCOUNT_LOCKED" => "账号被锁了，先去 connect.garmin.cn 网页解锁",
-                    "CAPTCHA_REQUIRED" => "佳明要图形验证码，这一步命令行过不去，先在网页登录一次",
-                    _ => "登录没通过",
+                    "ACCOUNT_LOCKED" => "账号被锁了，先去 connect.garmin.cn 网页解锁".to_string(),
+                    "CAPTCHA_REQUIRED" => {
+                        "佳明要图形验证码，这一步命令行过不去，先在网页登录一次".to_string()
+                    }
+                    _ => "登录没通过".to_string(),
                 };
                 anyhow::bail!("{plain}（佳明返回 {other} {msg}）");
             }

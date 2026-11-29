@@ -13,6 +13,7 @@ use ferry::plan::{SkipReason, build_plan};
 use ferry::tag;
 use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,6 +23,23 @@ use std::sync::Arc;
 /// 是为了不在「生产代码禁 unwrap」这条硬规矩上开第一个口子。
 fn default_start_time() -> chrono::NaiveTime {
     chrono::NaiveTime::from_hms_opt(8, 0, 0).unwrap_or(chrono::NaiveTime::MIN)
+}
+
+/// 要上传、但本机还没登录时，当场问一次账号密码。
+///
+/// 理由很简单：让人为了传两张成绩单，先记住第二条命令、再回来重跑一次，
+/// 这三步里任何一步都可能让人放弃。能在原地解决的，就别把人赶走。
+///
+/// 只在真终端里问——管道、脚本、CI 里问不了，那种情况直接给命令。
+fn client_or_login(state_dir: &Path) -> Result<ferry::connect::Client> {
+    if ferry::connect::Client::token_path(state_dir).exists() {
+        return ferry::connect::Client::load(state_dir);
+    }
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!("还没登录佳明账号。先跑一次：ferry run login，再回来跑这条");
+    }
+    println!("第一次用，登录一次就行。登录态只存在本机，以后不用再登。\n");
+    ferry::connect::Client::login(state_dir, None, None, None)
 }
 
 #[derive(Parser, Debug)]
@@ -261,7 +279,7 @@ fn real_main() -> Result<()> {
                 }
                 let dir = state_dir.join("runs").join("ready");
                 let written = activity::write_ready(&prep.kept, &dir)?;
-                let client = ferry::connect::Client::load(&state_dir)?;
+                let client = client_or_login(&state_dir)?;
                 let rep = client.upload_files(&written, &mut |cur, all, name| {
                     println!("[{cur}/{all}] {name}");
                 })?;
@@ -369,7 +387,7 @@ fn real_main() -> Result<()> {
 
                 // 先确认登录态：不然认完一堆图、清单都写好了才发现没登录，白等一场
                 let client = if upload && !dry_run {
-                    Some(ferry::connect::Client::load(&state_dir)?)
+                    Some(client_or_login(&state_dir)?)
                 } else {
                     None
                 };

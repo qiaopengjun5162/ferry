@@ -248,3 +248,16 @@ fn mixed_good_and_missing_paths_still_process_the_good_ones() {
     assert!(t.contains("找不到"), "拼错的要单独点名：{t}");
     assert!(t.contains("跑步记录"), "好的那个要照常认出来：{t}");
 }
+
+/// 回归：没登录时那句提示，后面不能拖 `os error 2` 这种技术噪音。
+/// 用户看到「先跑 ferry run login」就够了，再跟一条系统错误只会让人以为哪里坏了。
+#[test]
+fn not_logged_in_says_run_login_without_os_error_noise() {
+    let s = Sandbox::new("relogin");
+    let o = s.ferry_args(&["run", "cert", "--upload"]);
+    let t = text(&o);
+
+    assert!(!o.status.success(), "没登录就该失败退出：{t}");
+    assert!(t.contains("ferry run login"), "要给出下一条命令：{t}");
+    assert!(!t.contains("os error"), "不要把系统错误码甩给用户：{t}");
+}
