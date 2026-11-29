@@ -2,6 +2,15 @@
 
 **把电脑上的东西送进佳明。**
 
+装一次，之后在任何目录都能直接敲 `ferry`：
+
+```bash
+brew install libmtp     # 只有第一次要
+make install            # 在源码目录里跑，装到 ~/.cargo/bin
+```
+
+如果装完提示找不到命令，按它最后一行说的，把 `~/.cargo/bin` 加进 `PATH` 即可。
+
 ```bash
 ferry 歌.mp3            # 歌 → 手表
 ferry 完赛证书.jpg       # 成绩单 → 佳明账号

@@ -49,6 +49,13 @@ verify: fmt-check check lint test
 release:
 	@cargo build --release $(CARGO_FLAGS)
 
+## install: 编 release 并装到 ~/.cargo/bin，之后任何目录都能直接敲 ferry
+install:
+	@cargo install --path . --locked --force $(CARGO_FLAGS)
+	@echo ""
+	@command -v ferry >/dev/null && echo "装好了：$$(command -v ferry)" || \
+		echo "已安装，但 ~/.cargo/bin 不在 PATH 里。加一行到 ~/.zshrc：export PATH=\"\$$HOME/.cargo/bin:\$$PATH\""
+
 ## clean-help: 显示所有可用命令
 clean-help:
 	@grep -E '^## ' Makefile | sed 's/^## /  /'

@@ -19,6 +19,8 @@
 ## 开发流程
 
 - **所有自动化走 Makefile**，不要新建散落的 shell 脚本。新检查/构建步骤加 target。
+- 改了代码要真正让人用上：`make install` 会编 release 并装进 `~/.cargo/bin`。
+  别只在 `target/debug/ferry` 里验证——用户不会 `cd` 到项目目录敲相对路径。
 - 提交前跑 `make verify`（格式 + 编译 + `clippy -D warnings` + 全部测试）。这是硬门槛。
 - 改动要**按影响范围验证**：只改文档就别跑全套构建；改了 Rust 代码或 Cargo.toml 才跑 `make verify`。
 - 不要 `cargo clean`（构建产物有环境绑定的 libmtp 绑定，重建很慢）。
