@@ -557,21 +557,46 @@ fn find_date(row: &str) -> Option<NaiveDate> {
         })
         .collect();
     for token in cleaned.split_whitespace() {
-        let parts: Vec<&str> = token.split('-').filter(|p| !p.is_empty()).collect();
-        if parts.len() >= 3 {
-            let (y, m, d) = (parts[0], parts[1], parts[2]);
-            if y.len() == 4 {
-                if let (Ok(y), Ok(m), Ok(d)) =
-                    (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>())
-                {
-                    if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
-                        return Some(date);
-                    }
-                }
+        // 「（20269月19日」这种前面带个括号的，先把两头的非数字削掉，
+        // 否则括号会占住年份的位置，四位年份对不上。
+        let parts: Vec<&str> = token
+            .split('-')
+            .map(|p| p.trim_matches(|c: char| !c.is_ascii_digit()))
+            .filter(|p| !p.is_empty())
+            .collect();
+        if let Some(date) = parts.windows(3).find_map(|w| date_from(w[0], w[1], w[2])) {
+            return Some(date);
+        }
+        // 「年」被印得太淡、被 OCR 直接吞掉时，「2026年9月19日」会变成「20269月19日」，
+        // 清理后是「20269-19」——只有两段，四位年份和月份粘在一个数字里。
+        // 这不是猜：四位年份 + 一位或两位月份，拆开仍是合法日期才算数。
+        if parts.len() == 2
+            && (5..=6).contains(&parts[0].len())
+            && parts[0].chars().all(|c| c.is_ascii_digit())
+        {
+            if let Some(date) = date_from(&parts[0][..4], &parts[0][4..], parts[1]) {
+                return Some(date);
             }
         }
     }
     None
+}
+
+/// 三段都站得住才算日期。
+///
+/// 年份限 1990..=2100：证书不会印 2109 年，而粘在一起的数字（如「21097-5」）会冒充年份。
+/// 月日必须两位数以内且真能组成日期——13 月、40 日这种直接被日历挡回去。
+fn date_from(y: &str, m: &str, d: &str) -> Option<NaiveDate> {
+    if y.len() != 4 || m.is_empty() || m.len() > 2 || d.is_empty() || d.len() > 2 {
+        return None;
+    }
+    let y: i32 = y.parse().ok()?;
+    let m: u32 = m.parse().ok()?;
+    let d: u32 = d.parse().ok()?;
+    if !(1990..=2100).contains(&y) {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(y, m, d)
 }
 
 /// 找 h:mm:ss 形式的成绩。
@@ -896,6 +921,33 @@ mod tests {
     }
 
     #[test]
+    fn 年字被吞掉也能认出日期() {
+        // 鄂尔多斯那张证书右下角印的是「2026年9月19日」，
+        // OCR 把「年」吞了、左边还多吐一个括号，读成「（20269月19日」。
+        assert_eq!(
+            find_date("（20269月19日"),
+            NaiveDate::from_ymd_opt(2026, 9, 19)
+        );
+        assert_eq!(
+            find_date("202610月25日"),
+            NaiveDate::from_ymd_opt(2026, 10, 25),
+            "两位月份同样要认"
+        );
+        assert_eq!(
+            find_date("2026年9月19日"),
+            NaiveDate::from_ymd_opt(2026, 9, 19),
+            "完整写法不能被这条规则带坏"
+        );
+    }
+
+    #[test]
+    fn 数字凑不成日期就不硬凑() {
+        assert_eq!(find_date("202613月40日"), None, "13 月 40 日不是日期");
+        assert_eq!(find_date("21097-5"), None, "2109 年不像成绩单上的日期");
+        assert_eq!(find_date("完赛证书"), None);
+    }
+
+    #[test]
     fn 只有半马项目名也能定距离() {
         let r = rows(
             "2026西安马拉松
@@ -993,8 +1045,14 @@ MARATHON CERTIFICATE
 赛事总管： RACE DIRECTOR
 王鸿宇 （20269月19日",
         );
-        let hint = NaiveDate::from_ymd_opt(2026, 9, 19);
-        let c = extract(&r, "ordos.jpg", hint, None).unwrap();
+        // 这行是 OCR 的原样输出：少了「年」字、前面多一个括号。
+        // 以前这里必须靠 --date 人肉补，现在应当自己读出来。
+        let c = extract(&r, "ordos.jpg", None, None).unwrap();
+        assert_eq!(
+            c.date,
+            NaiveDate::from_ymd_opt(2026, 9, 19).unwrap(),
+            "「（20269月19日」要能读成 2026-09-19"
+        );
         assert!(
             (c.km() - 21.0975).abs() < 1e-6,
             "半马不是 5 公里：{} km",
