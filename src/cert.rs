@@ -684,6 +684,38 @@ fn save_store(home: &Path, all: &[Certificate]) -> Result<()> {
     Ok(())
 }
 
+/// 还没进 Connect 的那几场，按手机 App 的填写顺序排好，直接打在屏幕上。
+///
+/// 清单是个文件，用户未必会打开；这句话跑完就在眼前，照着填完就完事。
+/// 全部写进去了就返回空串，调用方不打印。
+pub fn render_fill_guide(certs: &[Certificate]) -> String {
+    let pending: Vec<&Certificate> = certs.iter().filter(|c| !c.is_uploaded()).collect();
+    if pending.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::new();
+    out.push_str("\n还没进佳明账号。最快的路是手机上填，两分钟：\n\n");
+    out.push_str("  佳明 App → 更多 → 活动 → 右上角 + → 手动添加 → 跑步\n\n");
+    for (i, c) in pending.iter().enumerate() {
+        let start = c
+            .start_time
+            .map(|t| t.format("%H:%M").to_string())
+            .unwrap_or_else(|| "07:30".to_string());
+        out.push_str(&format!("  【{}】{}\n", i + 1, c.race));
+        out.push_str(&format!(
+            "       日期 {} ｜ 开始 {} ｜ 距离 {:.2} km ｜ 时长 {}\n",
+            c.date.format("%Y-%m-%d"),
+            start,
+            c.km(),
+            manual::format_duration(c.duration_secs)
+        ));
+    }
+    // 到这儿就够了。别在最后再塞「可选高级功能」——那是给不耐烦的人添负担。
+    out.push_str("\n填完就完事了。\n");
+    out
+}
+
 /// 把所有成绩单渲染成一张可打印的清单。
 pub fn render_checklist(certs: &[Certificate]) -> String {
     let runs: Vec<ManualRun> = certs.iter().map(|c| c.to_manual_run()).collect();
@@ -965,6 +997,49 @@ B11272 20KM 01:37:24 00:24:50
             "上次补过的起跑时间不能被清空"
         );
         assert_eq!(all[0].duration_secs, 13509, "成绩要以新识别的为准");
+    }
+
+    fn cert_for(race: &str, day: u32, uploaded: bool) -> Certificate {
+        Certificate {
+            race: race.into(),
+            date: NaiveDate::from_ymd_opt(2026, 10, day).unwrap(),
+            start_time: NaiveTime::from_hms_opt(7, 30, 0),
+            distance_m: 42195.0,
+            duration_secs: 13504,
+            bib: None,
+            name: None,
+            source: "a.png".into(),
+            uploaded_at: uploaded.then(|| "2026-11-18 12:00".to_string()),
+            activity_id: uploaded.then(|| "1".to_string()),
+        }
+    }
+
+    /// 填表指引只该点名「还没进去」的那几场，已经写进去的别再让人填一遍。
+    #[test]
+    fn 填表指引只列还没进账号的比赛() {
+        let guide = render_fill_guide(&[
+            cert_for("榆林马拉松", 18, false),
+            cert_for("西安马拉松", 19, true),
+        ]);
+
+        assert!(guide.contains("榆林马拉松"), "要列出待填的那场：\n{guide}");
+        assert!(
+            !guide.contains("西安马拉松"),
+            "已经写进账号的不该再让人填：\n{guide}"
+        );
+        assert!(
+            guide.contains("手动添加"),
+            "要说清从 App 哪儿进去：\n{guide}"
+        );
+        assert!(guide.contains("3:45:04"), "要给出能照着抄的时长：\n{guide}");
+        assert!(guide.contains("07:30"), "要给出起跑时间：\n{guide}");
+    }
+
+    /// 全写进去了就别再啰嗦，调用方据此不打印。
+    #[test]
+    fn 全部写进去就不打印填表指引() {
+        let guide = render_fill_guide(&[cert_for("榆林马拉松", 18, true)]);
+        assert!(guide.is_empty(), "没有待填的就不该有提示：\n{guide}");
     }
 
     #[test]

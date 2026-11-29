@@ -865,7 +865,8 @@ fn send_things(
     } else if waiting_watch {
         println!("\n整理好了，只差插上手表再跑一次。");
     } else if waiting_login {
-        println!("\n成绩单存好了，只差登录一次就能自动写进账号。");
+        // 上面已经把「手机上怎么填」讲全了，这里只确认结果，不再推销登录这一步。
+        println!("\n成绩单存好了。");
     } else {
         println!("\n都送进去了。");
     }
@@ -988,7 +989,13 @@ fn ship_certs(
     );
 
     let Some(client) = client else {
-        println!("想让我直接写进佳明账号，先登录一次：ferry run login");
+        let guide = ferry::cert::render_fill_guide(&all);
+        if guide.is_empty() {
+            println!("这几场都已经在账号里了。");
+        } else {
+            print!("{guide}");
+        }
+        println!("\n（想让我以后直接写进账号，先登录一次：ferry run login）");
         return Ok(false);
     };
 
