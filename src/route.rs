@@ -89,6 +89,14 @@ pub fn survey(paths: &[PathBuf]) -> Contents {
     c
 }
 
+/// 这些路径里哪些根本不存在。
+///
+/// 打错路径和「文件夹是空的」必须分开说：前者是用户拼错了，后者是里面真的没东西。
+/// 之前两者都落到「这里什么都没有」，用户对着一个拼错的路径不知道怎么改。
+pub fn missing(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths.iter().filter(|p| !p.exists()).cloned().collect()
+}
+
 /// 把某一类文件挑出来（目录也会翻）。给「认成绩单」这种需要逐个文件的场景用。
 pub fn collect(paths: &[PathBuf], want: Kind) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -251,6 +259,25 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
             .collect();
         assert_eq!(names, vec!["a.jpg", "b.PNG"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 回归：路径打错（不存在）不能被当成「文件夹是空的」。
+    #[test]
+    fn missing_paths_are_told_apart_from_empty_folders() {
+        let d = tmp("missing");
+        let empty = d.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let bogus = d.join("拼错了的路径");
+
+        assert!(
+            missing(std::slice::from_ref(&empty)).is_empty(),
+            "空文件夹存在，只是里面没东西，不算「找不到」"
+        );
+        assert_eq!(missing(std::slice::from_ref(&bogus)), vec![bogus]);
+        // 混合：存在的和不存在的分开返回，不互相影响
+        assert_eq!(missing(&[empty, d.join("nope")]).len(), 1);
+
         let _ = std::fs::remove_dir_all(&d);
     }
 }

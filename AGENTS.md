@@ -30,8 +30,17 @@
 
 ## 测试
 
+分两层，缺一不可：
+
+| 层 | 在哪 | 测什么 |
+|---|---|---|
+| 单元 | 各模块 `#[cfg(test)]` | 纯函数：解析、判重、渲染 |
+| 端到端 | `tests/cli.rs` | **跑真二进制**，看用户屏幕上会出现什么 |
+
+- 改了用户能看见的行为（提示语、退出码、帮助），必须动 `tests/cli.rs`。
+  加一条就够，但要真断言「屏幕上出现什么字」——这是用户唯一能感知的部分。
 - 每个真 bug 都要留一个**回归测试**——名字说清是什么 bug，例如
-  `yulin_certificate_bib_is_not_split_row`。借鉴 tyrchen/repoctl 的 review_round 归档法。
+  `wrong_path_says_not_found_not_empty`、`yulin_certificate_bib_is_not_split_row`。
 - 修真问题时先加测试复现，再改代码。用真证书图片的行序，不要自造「看起来差不多」的输入。
   **真图和自造图的差异已经坑过两次**（西马、榆林）。
 - 改完源码必须 `cargo build`——只跑 `cargo test` 不会更新 `target/debug/ferry`，

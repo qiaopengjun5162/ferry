@@ -96,7 +96,7 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 brew install libmtp
 make build        # 编译出 target/debug/ferry
 make test         # 单测
-make verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 测试
+make verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 单测 + 端到端测试
 make clean-help   # 看全部命令
 ```
 

@@ -750,13 +750,31 @@ fn send_things(
 ) -> Result<()> {
     let things = &cli.things;
     let force = cli.force;
+
+    // 先分清楚「路径打错了」和「文件夹是空的」——这两件事用户要做的事完全不同。
+    let gone = ferry::route::missing(things);
+    if !gone.is_empty() {
+        println!("这些路径找不到：");
+        for p in &gone {
+            println!("  · {}", p.display());
+        }
+        if gone.len() == things.len() {
+            anyhow::bail!("检查一下是不是打错了（路径、空格、大小写）。");
+        }
+        println!("其余的先照常处理。");
+    }
+
     let c = ferry::route::survey(things);
-    println!("看了一眼：{}。", c.say());
+    // 空目录不必先说「什么都没有」再补一句「是空的」，一句话说完就够。
+    if c.has_work() || c.other > 0 {
+        println!("看了一眼：{}。", c.say());
+    }
     if !c.has_work() {
-        anyhow::bail!(
-            "这里没有能送进佳明的东西。\n\
-             我认三种：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）。"
-        );
+        let hint = "我认三种：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）。";
+        if c.other > 0 {
+            anyhow::bail!("这里没有能送进佳明的东西。\n{hint}");
+        }
+        anyhow::bail!("这个文件夹是空的。\n{hint}");
     }
 
     let mut trouble: Vec<&str> = Vec::new();

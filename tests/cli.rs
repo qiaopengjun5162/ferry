@@ -1,0 +1,195 @@
+//! 端到端：跑真正的 `ferry` 二进制，看它跟用户说的话对不对。
+//!
+//! 单元测试测的是函数；这里测的是「用户丢个东西进来，屏幕上会出现什么」。
+//! 之前所有测试都在源码里，没有任何一条覆盖这个层面——而这正是用户唯一看得见的部分。
+//!
+//! 每条测试都在自己的临时 HOME 里跑，不会碰真实的 `~/.ferry`。
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// 一个隔离的 HOME + 工作目录，用完自动删。
+struct Sandbox {
+    root: PathBuf,
+}
+
+impl Sandbox {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "ferry-cli-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        Self { root }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    fn dir(&self, name: &str) -> PathBuf {
+        let d = self.root.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn file(&self, name: &str, body: &[u8]) -> PathBuf {
+        let p = self.root.join(name);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    /// 跑 ferry，参数照给，HOME 指向沙盒。
+    fn ferry(&self, args: &[&Path]) -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ferry"));
+        cmd.env("HOME", self.home());
+        cmd.args(args);
+        cmd.output().expect("ferry 跑不起来")
+    }
+
+    fn ferry_args(&self, args: &[&str]) -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ferry"));
+        cmd.env("HOME", self.home());
+        cmd.args(args);
+        cmd.output().expect("ferry 跑不起来")
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn text(o: &Output) -> String {
+    let mut s = String::from_utf8_lossy(&o.stdout).to_string();
+    s.push_str(&String::from_utf8_lossy(&o.stderr));
+    s
+}
+
+const GPX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+ <trk><name>晨跑</name><type>running</type><trkseg>
+  <trkpt lat="34.20" lon="108.90"><ele>400</ele><time>2026-09-01T07:00:00Z</time></trkpt>
+  <trkpt lat="34.201" lon="108.901"><ele>401</ele><time>2026-09-01T07:05:00Z</time></trkpt>
+  <trkpt lat="34.202" lon="108.902"><ele>402</ele><time>2026-09-01T07:10:01Z</time></trkpt>
+ </trkseg></trk>
+</gpx>
+"#;
+
+#[test]
+fn bare_run_prints_the_four_usages() {
+    let s = Sandbox::new("bare");
+    let o = s.ferry_args(&[]);
+    let t = text(&o);
+    assert!(o.status.success(), "裸跑应该正常退出：{t}");
+    assert!(
+        t.contains("ferry 歌.mp3"),
+        "首屏要给人能直接照抄的用法：{t}"
+    );
+    assert!(
+        t.contains("把电脑上的东西送进佳明"),
+        "首屏先讲清它做什么：{t}"
+    );
+}
+
+/// 回归：帮助里不能再冒出已删除的命令。
+/// 这不是洁癖——用户会照着帮助敲，敲了就报错。
+#[test]
+fn help_does_not_mention_removed_commands() {
+    let s = Sandbox::new("help");
+    let t = text(&s.ferry_args(&["--help"]));
+    for gone in ["scan", "playlist", "verify", "clean", "tui"] {
+        assert!(
+            !t.to_lowercase().contains(&format!("ferry {gone}")),
+            "帮助里还留着已删除的命令 `{gone}`：{t}"
+        );
+    }
+}
+
+/// 回归：路径打错 ≠ 文件夹是空的。
+/// 这两件事用户要做的事完全不同：一个是回去检查拼写，一个是换个地方找文件。
+#[test]
+fn wrong_path_says_not_found_not_empty() {
+    let s = Sandbox::new("wrong-path");
+    let bogus = s.root.join("拼错了的路径");
+    let o = s.ferry(&[&bogus]);
+    let t = text(&o);
+
+    assert!(!o.status.success(), "找不到路径应该算失败");
+    assert!(t.contains("找不到"), "要说清是路径找不到：{t}");
+    assert!(!t.contains("是空的"), "不能把打错路径说成空文件夹：{t}");
+}
+
+#[test]
+fn empty_folder_says_it_is_empty() {
+    let s = Sandbox::new("empty");
+    let d = s.dir("empty-dir");
+    let o = s.ferry(&[&d]);
+    let t = text(&o);
+
+    assert!(!o.status.success());
+    assert!(t.contains("是空的"), "要直说是空文件夹：{t}");
+    assert_eq!(
+        t.matches("空的").count(),
+        1,
+        "同一件事只说一遍，别啰嗦：{t}"
+    );
+}
+
+#[test]
+fn unknown_format_is_named_as_unknown() {
+    let s = Sandbox::new("unknown");
+    let f = s.file("笔记.txt", b"hello");
+    let o = s.ferry(&[&f]);
+    let t = text(&o);
+
+    assert!(!o.status.success());
+    assert!(t.contains("不认识"), "要说是格式不认识：{t}");
+    assert!(t.contains("mp3"), "顺带告诉他我认哪些：{t}");
+}
+
+/// 跑步记录要认出来，并且在没有手表时说「差一步」，而不是报错吓人。
+#[test]
+fn gpx_is_recognized_and_waiting_for_watch_is_not_an_error() {
+    let s = Sandbox::new("gpx");
+    let f = s.file("run.gpx", GPX.as_bytes());
+    let o = s.ferry(&[&f]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "没插手表不该算失败：{t}");
+    assert!(t.contains("跑步记录"), "要认出这是跑步记录：{t}");
+    assert!(
+        t.contains("插上手表") || t.contains("差一步") || t.contains("只差"),
+        "要告诉用户下一步是插手表：{t}"
+    );
+    // 整理出来的文件要真落地
+    let ready = s.home().join(".ferry/runs/ready");
+    assert!(
+        ready.is_dir(),
+        "整理好的文件应该放在 {}：{t}",
+        ready.display()
+    );
+}
+
+/// 一半路径存在、一半拼错：存在的照常处理，拼错的单独点名。
+#[test]
+fn mixed_good_and_missing_paths_still_process_the_good_ones() {
+    let s = Sandbox::new("mixed");
+    let good = s.file("run.gpx", GPX.as_bytes());
+    let bad = s.root.join("没有这个文件.gpx");
+
+    let o = s.ferry(&[&bad, &good]);
+    let t = text(&o);
+
+    assert!(t.contains("找不到"), "拼错的要单独点名：{t}");
+    assert!(t.contains("跑步记录"), "好的那个要照常认出来：{t}");
+}
