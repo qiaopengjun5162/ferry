@@ -110,6 +110,20 @@ impl RunLedger {
     }
 
     pub fn record(&mut self, act: &Activity, channel: &str, name: &str) -> Result<()> {
+        // 同一次运动、同一个通道，再记一遍没有意义。
+        //
+        // `ready` 这一层故意不拦重复（方便反复导出重跑），但账本记的是
+        // 「哪些运动导过」，不是「点过几次导出」。不加这道闸，跑三次就多三行，
+        // `status` 里同一条运动显示三遍，看着像导了三次不同的运动。
+        // 2026-11-18 的账本里就真躺着这样三条一模一样的记录。
+        //
+        // 判据与 `seen_for` 一致（同一次运动 + 同一通道），文件名不参与：
+        // 重跑时输出目录里已有同名文件，新文件会带上 `-2` 后缀，若把文件名
+        // 也算进身份，同一次运动照样会被记成第二行。
+        if self.seen_for(act, channel).is_some() {
+            return Ok(());
+        }
+
         let rec = RunRecord {
             start: act.start.timestamp(),
             duration: act.duration_secs(),
@@ -176,5 +190,40 @@ mod tests {
         let led = RunLedger::load(path);
         assert_eq!(led.bad_lines(), 2);
         assert_eq!(led.len(), 0);
+    }
+
+    #[test]
+    fn 同一次运动反复导出只记一行() {
+        // `ready` 层不拦重复，重跑是常态。账本要是跟着一起长，
+        // `status` 里同一条运动会显示成三遍，看着像导了三次不同的运动。
+        let tmp = tempfile::tempdir().unwrap();
+        let mut led = RunLedger::load(tmp.path().join("runs.jsonl"));
+        let a = act("2026-11-15T22:30:00Z", 900, 2220.0);
+
+        led.record(&a, "ready", "a.tcx").unwrap();
+        led.record(&a, "ready", "a.tcx").unwrap();
+        led.record(&a, "ready", "a-2.tcx").unwrap();
+
+        assert_eq!(led.len(), 1, "同一次运动只该有一行，不管文件名换没换");
+        assert_eq!(
+            led.records().len(),
+            1,
+            "status 是照 records() 打的，别只改 len()"
+        );
+    }
+
+    #[test]
+    fn 不同通道各记一行() {
+        // 导成 TCX（给 Connect）和写进手表是两件事，各自要留痕。
+        let tmp = tempfile::tempdir().unwrap();
+        let mut led = RunLedger::load(tmp.path().join("runs.jsonl"));
+        let a = act("2026-11-15T22:30:00Z", 900, 2220.0);
+
+        led.record(&a, "ready", "a.tcx").unwrap();
+        led.record(&a, "watch", "a.fit").unwrap();
+
+        assert_eq!(led.len(), 2);
+        assert!(led.seen_for(&a, "ready").is_some());
+        assert!(led.seen_for(&a, "watch").is_some());
     }
 }
