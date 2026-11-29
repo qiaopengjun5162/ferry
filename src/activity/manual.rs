@@ -9,6 +9,15 @@
 use crate::activity::model::Sport;
 use chrono::{Datelike, NaiveDate, NaiveTime};
 
+/// 网页版「手动活动」的入口路径，全项目只写这一处。
+///
+/// 两个踩过的坑：
+/// 1. **手机 App 里没有这个入口**（2026-11-29 用户实测翻遍「更多 → 活动」也没有），
+///    所以不要再让人去 App 里找，那是把人引到死路上。
+/// 2. 只写「右上角 +」也不够——那个 + 只在「所有活动」页里才有，
+///    站在首页右上角什么都没有。官方文档也是把「活动 → 所有活动」写全的。
+pub const WEB_FILL_STEPS: &str = "电脑浏览器开 connect.garmin.cn（国际版是 connect.garmin.com）→ 左边「活动」→「所有活动」→ 右上角「+ 手动活动」";
+
 /// 一条待手动录入的活动。
 pub struct ManualRun {
     pub date: NaiveDate,
@@ -493,7 +502,9 @@ pub fn render_with_title_marks(runs: &[ManualRun], title: &str, marks: &[String]
         format_duration(total_secs)
     ));
     out.push_str("怎么填：\n\n");
-    out.push_str("1. 网页 https://connect.garmin.cn → 右上角「+」→ 手动添加活动；App 是「更多 → 活动 → 右上 +」。\n");
+    out.push_str(&format!(
+        "1. {WEB_FILL_STEPS}。手机 App 里没有这个入口，别在 App 里找。\n"
+    ));
     out.push_str("2. 按表里的顺序填：类型、日期、开始时间、距离、时长。配速不用填，佳明自己算。\n");
     out.push_str("3. 填完一条在最后一列打个勾，中途走开也不会乱。\n\n");
     out.push_str(

@@ -695,8 +695,9 @@ pub fn render_fill_guide(certs: &[Certificate]) -> String {
     }
 
     let mut out = String::new();
-    out.push_str("\n还没进佳明账号。最快的路是手机上填，两分钟：\n\n");
-    out.push_str("  佳明 App → 更多 → 活动 → 右上角 + → 手动添加 → 跑步\n\n");
+    out.push_str("\n还没进佳明账号。这一步只能在电脑网页上做——手机 App 里没有入口：\n\n");
+    out.push_str(&format!("  {}\n\n", manual::WEB_FILL_STEPS));
+    out.push_str("  类型选「跑步」，下面每组数字对应一次「保存」：\n\n");
     for (i, c) in pending.iter().enumerate() {
         let start = c
             .start_time
@@ -1028,8 +1029,12 @@ B11272 20KM 01:37:24 00:24:50
             "已经写进账号的不该再让人填：\n{guide}"
         );
         assert!(
-            guide.contains("手动添加"),
-            "要说清从 App 哪儿进去：\n{guide}"
+            guide.contains("所有活动"),
+            "要写全入口路径（只写「右上 +」会在首页找不到按钮）：\n{guide}"
+        );
+        assert!(
+            guide.contains("App 里没有入口"),
+            "用户实测 App 里找不到，必须提前说明，别让人白翻：\n{guide}"
         );
         assert!(guide.contains("3:45:04"), "要给出能照着抄的时长：\n{guide}");
         assert!(guide.contains("07:30"), "要给出起跑时间：\n{guide}");

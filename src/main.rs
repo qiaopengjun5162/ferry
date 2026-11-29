@@ -354,7 +354,8 @@ fn real_main() -> Result<()> {
                 );
                 println!("存在：{}", path.display());
                 println!(
-                    "\n打开它，按顺序往 Connect 里填就行：connect.garmin.cn → 右上「+」→ 手动添加活动。"
+                    "\n打开它，按顺序往 Connect 里填就行：{}。",
+                    activity::manual::WEB_FILL_STEPS
                 );
             }
             RunCmd::Cert {
@@ -610,8 +611,9 @@ fn real_main() -> Result<()> {
                 println!("\n{ok}/{} 场已经在 Connect 里。", rows.len());
                 if missing > 0 {
                     println!(
-                        "还差的这几场：网页版 connect.garmin.cn → 右上「+」→ 手动添加活动，\n\
+                        "还差的这几场：{}，\n\
                          照 {} 里那张表填，填完再跑一次 ferry run check 确认。",
+                        activity::manual::WEB_FILL_STEPS,
                         state_dir.join("runs/races-checklist.md").display()
                     );
                 }
