@@ -1,5 +1,8 @@
 /target
 *.bak
 *.bak-*
+# cargo-mutants 的产物
+mutants.out/
+mutants.out.old/
 # 参考用的第三方仓库，不纳入版本管理
 tools/

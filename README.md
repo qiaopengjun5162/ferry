@@ -131,8 +131,13 @@ brew install libmtp
 make build        # 编译出 target/debug/ferry
 make test         # 单测
 make verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 单测 + 端到端测试
+make mutants      # 变异测试：故意改坏源码，看测试抓不抓得住（慢，别每次跑）
 make clean-help   # 看全部命令
 ```
+
+`make mutants` 值得单独说一句：它会往代码里塞小错误（把 `+` 改成 `-`、删掉一个 `!`），
+然后看测试会不会失败。**抓不住的，说明那段代码根本没有测试在验证。**
+`make mutants FILE=src/route.rs` 只测一个文件，几十秒到两分钟。
 
 构建要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的 pkg-config 替身）
 已经收进 Makefile，不用再手敲。

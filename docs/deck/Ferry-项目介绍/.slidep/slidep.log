@@ -77,3 +77,9 @@
 === boot pid=58980 ts=2026-11-29 21:22:02.798 cwd=/Users/qiaopengjun/Code/Rust/garmin-music/docs/deck/Ferry-项目介绍 argv=/Users/qiaopengjun/.workbuddy/binaries/node/versions/22.22.2-6/lib/node_modules/@tencent/slidep/dist/index.js upsert-dsl Ferry-项目介绍.pptx --dsl-file slides/09.slide --page-index 8 ===
 [2026-11-29 21:22:02.797] [INFO ] [pid=58980] [server-url] baseUrl=http://127.0.0.1:39099 source=env
 [2026-11-29 21:22:02.817] [INFO ] [pid=58980] [slide-version] fileId=8EA5952F version=8 filePath=/Users/qiaopengjun/Code/Rust/garmin-music/docs/deck/Ferry-项目介绍/Ferry-项目介绍.pptx
+=== boot pid=72624 ts=2026-11-29 21:57:23.195 cwd=/Users/qiaopengjun/Code/Rust/garmin-music/docs/deck/Ferry-项目介绍 argv=/Users/qiaopengjun/.workbuddy/binaries/node/versions/22.22.2-6/lib/node_modules/@tencent/slidep/dist/index.js upsert-dsl Ferry-项目介绍.pptx --dsl-file slides/09.slide --page-index 8 ===
+[2026-11-29 21:57:23.189] [INFO ] [pid=72624] [server-url] baseUrl=http://127.0.0.1:39099 source=env
+[2026-11-29 21:57:24.271] [INFO ] [pid=72624] [slide-version] fileId=8EA5952F version=9 filePath=/Users/qiaopengjun/Code/Rust/garmin-music/docs/deck/Ferry-项目介绍/Ferry-项目介绍.pptx
+=== boot pid=73819 ts=2026-11-29 21:57:40.354 cwd=/Users/qiaopengjun/Code/Rust/garmin-music/docs/deck/Ferry-项目介绍 argv=/Users/qiaopengjun/.workbuddy/binaries/node/versions/22.22.2-6/lib/node_modules/@tencent/slidep/dist/index.js screenshot Ferry-项目介绍.pptx --page-index 8 --out /tmp/p09.png ===
+[2026-11-29 21:57:40.328] [INFO ] [pid=73819] [server-url] baseUrl=http://127.0.0.1:39099 source=env
+[2026-11-29 21:57:40.732] [INFO ] [pid=73819] [slide-version] fileId=8EA5952F version=10 filePath=/Users/qiaopengjun/Code/Rust/garmin-music/docs/deck/Ferry-项目介绍/Ferry-项目介绍.pptx

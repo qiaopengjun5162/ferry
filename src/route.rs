@@ -16,7 +16,6 @@ pub fn parse_dropped(line: &str) -> Vec<PathBuf> {
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
-    let mut started = false; // 引号可能包住空字符串，`''` 也算用户给了东西
 
     let mut chars = line.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -29,36 +28,25 @@ pub fn parse_dropped(line: &str) -> Vec<PathBuf> {
                 }
             }
             None => match ch {
-                '\'' | '"' => {
-                    quote = Some(ch);
-                    started = true;
-                }
-                '\\' => {
-                    // 行尾孤零零一个反斜杠：不吞掉，原样留着
-                    cur.push(chars.next().unwrap_or('\\'));
-                    started = true;
-                }
+                '\'' | '"' => quote = Some(ch),
+                // 行尾孤零零一个反斜杠：不吞掉，原样留着
+                '\\' => cur.push(chars.next().unwrap_or('\\')),
                 ' ' | '\t' | '\r' | '\n' => {
-                    if started || !cur.is_empty() {
+                    // 空的地方不产生空路径：`''` 和连续空格都被这一句吃掉，
+                    // 不用再额外记「这段是不是用户真的给了东西」。
+                    if !cur.is_empty() {
                         out.push(std::mem::take(&mut cur));
-                        started = false;
                     }
                 }
-                _ => {
-                    cur.push(ch);
-                    started = true;
-                }
+                _ => cur.push(ch),
             },
         }
     }
-    if started || !cur.is_empty() {
+    if !cur.is_empty() {
         out.push(cur);
     }
 
-    out.into_iter()
-        .filter(|s| !s.is_empty())
-        .map(expand_tilde)
-        .collect()
+    out.into_iter().map(expand_tilde).collect()
 }
 
 /// `~/下载` 这种要展开，否则当前目录下找不到一个叫 `~` 的文件夹。
@@ -182,7 +170,7 @@ const MAX_DEPTH: usize = 4;
 const MAX_FILES: usize = 20000;
 
 fn walk(p: &Path, depth: usize, c: &mut Contents, seen: &mut usize) {
-    if *seen >= MAX_FILES || depth > MAX_DEPTH {
+    if *seen >= MAX_FILES {
         return;
     }
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -195,6 +183,12 @@ fn walk(p: &Path, depth: usize, c: &mut Contents, seen: &mut usize) {
         Err(_) => return,
     };
     if meta.is_dir() {
+        // 深度只在「还要不要往下一层翻」时判断。
+        // 放在函数入口会把「第 MAX_DEPTH 层目录里的文件」也一起丢掉——
+        // 那些文件是上一层目录枚举出来的，多算了一层深度。
+        if depth > MAX_DEPTH {
+            return;
+        }
         let rd = match std::fs::read_dir(p) {
             Ok(r) => r,
             Err(_) => return,
@@ -220,7 +214,7 @@ fn walk(p: &Path, depth: usize, c: &mut Contents, seen: &mut usize) {
 }
 
 fn collect_walk(p: &Path, want: Kind, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
+    if out.len() >= MAX_FILES {
         return;
     }
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -232,6 +226,9 @@ fn collect_walk(p: &Path, want: Kind, depth: usize, out: &mut Vec<PathBuf>) {
         Err(_) => return,
     };
     if meta.is_dir() {
+        if depth > MAX_DEPTH {
+            return;
+        }
         if let Ok(rd) = std::fs::read_dir(p) {
             for e in rd.flatten() {
                 collect_walk(&e.path(), want, depth + 1, out);
@@ -368,6 +365,120 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
             .collect();
         assert_eq!(names, vec!["a.jpg", "b.PNG"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 三种东西只要有一种，就说明「有活要干」。
+    ///
+    /// 单独测每一种，是因为变异测试发现：只测混合文件夹时，
+    /// `music + runs + images` 把 `+` 改成 `-` 竟然也照样通过——
+    /// 那个测试里 music 刚好大于 0，减出来还是正数。
+    #[test]
+    fn has_work_counts_each_kind_on_its_own() {
+        assert!(
+            Contents {
+                music: 1,
+                ..Default::default()
+            }
+            .has_work()
+        );
+        assert!(
+            Contents {
+                runs: 1,
+                ..Default::default()
+            }
+            .has_work()
+        );
+        assert!(
+            Contents {
+                images: 1,
+                ..Default::default()
+            }
+            .has_work()
+        );
+        assert!(
+            !Contents {
+                other: 3,
+                ..Default::default()
+            }
+            .has_work(),
+            "认识但用不上的东西，不算有活"
+        );
+    }
+
+    /// 回归（变异测试抓出来的）：三种要跳过的目录，必须各自都能拦住。
+    ///
+    /// 原来只测了 `__MACOSX`，把 `||` 改成 `&&` 也照样过——
+    /// 因为那个测试里没有一个目录是「只满足一个条件」的。
+    /// 真实后果：用户拖一个带 `.git` 的文件夹，几万个对象会被一个个数进去。
+    #[test]
+    fn each_junk_folder_is_skipped_by_itself() {
+        for junk in [".git", "node_modules", "__MACOSX"] {
+            let d = tmp(&format!("junk-{junk}"));
+            let inside = d.join(junk);
+            std::fs::create_dir_all(&inside).unwrap();
+            std::fs::write(inside.join("藏起来的.mp3"), b"x").unwrap();
+
+            let c = survey(std::slice::from_ref(&d));
+            assert_eq!(c.music, 0, "{junk} 里的东西不该被数进去");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// 回归（变异测试抓出来的）：深度上限必须真的生效。
+    ///
+    /// 第 4 层要数得到，第 5 层要数不到。这样三种改坏的方式都会露馅：
+    /// 不递增深度、`>` 改成 `>=`、或者把 `||` 改成 `&&`。
+    #[test]
+    fn depth_limit_stops_at_the_configured_layer() {
+        let d = tmp("deep");
+        let mut cur = d.clone();
+        for i in 0..MAX_DEPTH {
+            cur = cur.join(format!("l{i}"));
+        }
+        std::fs::create_dir_all(&cur).unwrap();
+        std::fs::write(cur.join("第4层.mp3"), b"x").unwrap();
+
+        let deeper = cur.join("l5");
+        std::fs::create_dir_all(&deeper).unwrap();
+        std::fs::write(deeper.join("第5层.mp3"), b"x").unwrap();
+
+        let c = survey(std::slice::from_ref(&d));
+        assert_eq!(c.music, 1, "第 4 层要数到，第 5 层不该进去");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 回归（变异测试抓出来的）：`collect` 必须和 `survey` 守同一套边界。
+    ///
+    /// 之前只测了 `survey`，`collect_walk` 的深度和垃圾目录判断就没人管：
+    /// 后果是屏幕上说「3 首歌」、实际却收了 5 个，或者反过来漏收。
+    #[test]
+    fn collect_obeys_the_same_depth_and_junk_rules_as_survey() {
+        let d = tmp("collect-rules");
+
+        // 第 MAX_DEPTH 层目录里的文件：要收
+        let mut cur = d.clone();
+        for i in 0..MAX_DEPTH {
+            cur = cur.join(format!("l{i}"));
+        }
+        std::fs::create_dir_all(&cur).unwrap();
+        std::fs::write(cur.join("第4层.mp3"), b"x").unwrap();
+
+        // 再深一层：不收
+        let deeper = cur.join("l4");
+        std::fs::create_dir_all(&deeper).unwrap();
+        std::fs::write(deeper.join("第5层.mp3"), b"x").unwrap();
+
+        // 垃圾目录：各自都不收
+        for junk in ["node_modules", ".git"] {
+            let j = d.join(junk);
+            std::fs::create_dir_all(&j).unwrap();
+            std::fs::write(j.join("不该收.mp3"), b"x").unwrap();
+        }
+
+        let got = collect(std::slice::from_ref(&d), Kind::Music);
+        assert_eq!(got.len(), 1, "只该收到第 4 层那一个：{got:?}");
+        assert!(got[0].ends_with("第4层.mp3"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -1028,6 +1028,54 @@ B11272 20KM 01:37:24 00:24:50
         }
     }
 
+    /// 回归（变异测试抓出来的，数据安全级）：同一天 + 距离相近，两个条件必须同时成立。
+    ///
+    /// 把 `&&` 改成 `||`，判据就变成「同一天就算同一场」或者「距离一样就算同一场」。
+    /// 榆林和西马都是全马、距离只差几百米、日期不同——一旦按 `||` 判，
+    /// 两场会被并成一条，账号里少一场马拉松，而且几个月都发现不了。
+    #[test]
+    fn same_race_needs_both_same_day_and_close_distance() {
+        let a = cert_for("榆林马拉松", 26, false);
+
+        // 同一天，但一个全马一个半马
+        let same_day_far = Certificate {
+            distance_m: 21100.0,
+            ..cert_for("半程马拉松", 26, false)
+        };
+        // 距离一样，但差了一周
+        let other_day_close = cert_for("西安马拉松", 18, false);
+
+        assert!(a.is_same_race(&a.clone()), "自己当然算同一场");
+        assert!(
+            !a.is_same_race(&same_day_far),
+            "同一天但距离差一半，不能算同一场"
+        );
+        assert!(
+            !a.is_same_race(&other_day_close),
+            "距离一样但不同天，不能算同一场"
+        );
+    }
+
+    /// 回归：500 米是「同一场」的硬边界，差正好 500 米要算两场。
+    #[test]
+    fn exactly_five_hundred_meters_apart_is_a_different_race() {
+        let a = cert_for("榆林马拉松", 26, false);
+        let b = Certificate {
+            distance_m: 42195.0 + 500.0,
+            ..cert_for("榆林马拉松", 26, false)
+        };
+        assert!(!a.is_same_race(&b), "差正好 500 米，按两场算");
+    }
+
+    /// 回归：summary 是屏幕上唯一一行给用户看的摘要，不能是空串。
+    #[test]
+    fn summary_shows_date_time_race_distance_and_duration() {
+        let s = cert_for("榆林马拉松", 26, false).summary();
+        for want in ["2026-10-26", "07:30", "榆林马拉松", "42.20", "3:45:04"] {
+            assert!(s.contains(want), "摘要里少了「{want}」：{s}");
+        }
+    }
+
     /// 填表指引只该点名「还没进去」的那几场，已经写进去的别再让人填一遍。
     #[test]
     fn 填表指引只列还没进账号的比赛() {

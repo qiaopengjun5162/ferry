@@ -15,7 +15,7 @@ else
 CARGO_FLAGS :=
 endif
 
-.PHONY: build test check lint fmt fmt-check verify clean-help release shortcut
+.PHONY: build test check lint fmt fmt-check verify clean-help release shortcut mutants
 
 ## build: 编译出 target/debug/ferry
 build:
@@ -63,3 +63,7 @@ clean-help:
 ## shortcut: 在桌面放一个双击就能用的入口（macOS；DEST=/某处 可换位置）
 shortcut:
 	@sh scripts/make-shortcut.sh "$(DEST)"
+
+## mutants: 变异测试——故意改坏源码，看测试抓不抓得住（慢；FILE=src/route.rs 只测一个文件）
+mutants:
+	@cargo mutants --jobs 4 $(if $(FILE),--file $(FILE),)

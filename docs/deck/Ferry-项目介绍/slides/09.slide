@@ -31,7 +31,7 @@
                 <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 8783 行里测到 5725 行</Text>
             </Box>
 
-            <Box style={{ flexDirection: 'column', gap: 16, borderTop: '1px solid #D4D7E0', paddingTop: 20 }}>
+            <Box style={{ flexDirection: 'column', gap: 12, borderTop: '1px solid #D4D7E0', paddingTop: 16 }}>
                 <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.7 }}>
                     <span style={{ fontWeight: 'bold', color: '#081F5C' }}>纯逻辑层 88%</span>——解析、去重、定名这些不碰外界的东西，测得比较透。
                 </Text>
@@ -40,14 +40,19 @@
                 </Text>
             </Box>
 
-            <Text style={{ fontSize: 18, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65, borderTop: '1px solid #D4D7E0', paddingTop: 18 }}>
-                覆盖率不是短板。<span style={{ color: '#334EAC', fontWeight: 'bold' }}>没被覆盖的那 36 个点，正好是从没跑过的那部分。</span>
-            </Text>
+            <Box style={{ flexDirection: 'column', gap: 8, borderTop: '1px solid #D4D7E0', paddingTop: 12 }}>
+                <Text style={{ fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>
+                    覆盖率不是短板。<span style={{ color: '#334EAC', fontWeight: 'bold' }}>没被覆盖的那 36 个点，正好是从没跑过的那部分。</span>
+                </Text>
+                <Text style={{ fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.55 }}>
+                    变异测试（把源码故意改坏，看测试抓不抓得住）：route 79 个变异体全被抓，cert 的判重与摘要 11 个也全被抓。
+                </Text>
+            </Box>
         </Box>
     </Box>
 
     <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>数据：cargo llvm-cov · 2026-11-29</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>数据：cargo llvm-cov + cargo mutants · 2026-11-29</Text>
         <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>09</Text>
     </Box>
 </Slide>
