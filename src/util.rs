@@ -137,9 +137,10 @@ pub fn print_report(rep: &UploadReport, total: usize) {
         String::new()
     };
     println!(
-        "完成{}：读回校验一致 {} 首，失败 {} 首，未出现 {} 首，内容不符 {} 首{suffix}",
+        "完成{}：读回校验一致 {} 首，没验上 {} 首，失败 {} 首，未出现 {} 首，内容不符 {} 首{suffix}",
         if total > 0 { "" } else { "本次传输" },
         rep.hash_verified(),
+        rep.unverified.len(),
         rep.fail,
         rep.missing.len(),
         rep.mismatch.len()
@@ -152,6 +153,12 @@ pub fn print_report(rep: &UploadReport, total: usize) {
     }
     for (name, err) in &rep.mismatch {
         println!("  内容不符 {name} —— {err}（下次会用新名字重传）");
+    }
+    for (name, err) in rep.unverified.iter().take(5) {
+        println!("  没验上  {name} —— {err}（不能当成送进去了，拔线重插再看一眼）");
+    }
+    if rep.unverified.len() > 5 {
+        println!("  没验上  还有 {} 首同类情况", rep.unverified.len() - 5);
     }
     for note in &rep.notes {
         println!("  提示    {note}");

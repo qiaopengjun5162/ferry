@@ -729,6 +729,29 @@ fn real_main() -> Result<()> {
 }
 
 /// 把本地音乐送进手表。
+/// 一次「送」的真实结果。
+///
+/// 不用 `bool`：`false` 的对立面混着两种完全不同的处境——「还差插表 / 登录」
+/// 和「送过了但没验上」。混成一个布尔值，最后那句总结就只能说假话。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shipped {
+    /// 办完了：确认送进去 `confirmed` 件，另有 `unverified` 件没能读回核对
+    Done { confirmed: usize, unverified: usize },
+    /// 手表还没连上
+    WaitingWatch,
+    /// 还没登录佳明账号
+    WaitingLogin,
+}
+
+impl Shipped {
+    fn nothing() -> Self {
+        Self::Done {
+            confirmed: 0,
+            unverified: 0,
+        }
+    }
+}
+
 fn ship_music(
     cfg: &Config,
     device: Arc<dyn MusicDevice>,
@@ -738,7 +761,11 @@ fn ship_music(
     dry_run: bool,
     // 「看一眼」数到的音频文件数。用来解释「明明有 mp3、为什么说 0 首」。
     seen_audio: usize,
-) -> Result<()> {
+) -> Result<Shipped> {
+    // 这一趟到底确认送进去几件、有几件没验上。总结那句要照着它说，不能凭感觉说「都送进去了」。
+    let delivered_confirmed: usize;
+    let delivered_unverified: usize;
+
     {
         let (songs, removed) = scan_songs(cfg);
         if songs.is_empty() {
@@ -752,7 +779,7 @@ fn ship_music(
             } else {
                 println!("这里没有歌。");
             }
-            return Ok(());
+            return Ok(Shipped::nothing());
         }
         println!("本地 {} 首（内容去重跳过 {removed} 首）", songs.len());
 
@@ -819,12 +846,12 @@ fn ship_music(
                     human(item.size)
                 );
             }
-            return Ok(());
+            return Ok(Shipped::nothing());
         }
 
         if plan.send.is_empty() {
             println!("没有需要传的歌。");
-            return Ok(());
+            return Ok(Shipped::nothing());
         }
 
         // 无损 / 冷门格式先归一成 MP3：文件名和 MTP 文件类型都得按 mp3 算。
@@ -859,8 +886,13 @@ fn ship_music(
             }
             sent.add_all(report.verified.iter().map(|v| v.fingerprint))?;
         }
+        delivered_confirmed = report.hash_verified();
+        delivered_unverified = report.unverified.len();
     }
-    Ok(())
+    Ok(Shipped::Done {
+        confirmed: delivered_confirmed,
+        unverified: delivered_unverified,
+    })
 }
 
 /// 「丢东西进来」的唯一入口：看清是什么，送它去该去的地方。
@@ -905,12 +937,16 @@ fn send_things(
     let mut trouble: Vec<&str> = Vec::new();
     let mut waiting_watch = false;
     let mut waiting_login = false;
+    // 真正确认送进去的件数，和「接口说成功、但没能读回核对」的件数。
+    // 收尾那一句必须照着这两个数说，不能凭感觉报喜。
+    let mut confirmed = 0usize;
+    let mut unverified = 0usize;
 
     if c.music > 0 {
         println!("\n— 歌 —");
         // 只扫给的那几个地方，不顺手把整个家目录翻一遍
         let music_cfg = Config::discover(things.to_vec());
-        if let Err(e) = ship_music(
+        match ship_music(
             &music_cfg,
             device.clone(),
             sent,
@@ -919,16 +955,32 @@ fn send_things(
             false,
             c.music,
         ) {
-            println!("没送成：{e:#}");
-            trouble.push("歌");
+            Ok(Shipped::Done {
+                confirmed: ok,
+                unverified: bad,
+            }) => {
+                confirmed += ok;
+                unverified += bad;
+            }
+            Ok(_) => waiting_watch = true,
+            Err(e) => {
+                println!("没送成：{e:#}");
+                trouble.push("歌");
+            }
         }
     }
 
     if c.runs > 0 {
         println!("\n— 跑步记录 —");
         match ship_runs(things, state_dir, device.clone(), force) {
-            Ok(true) => {}
-            Ok(false) => waiting_watch = true,
+            Ok(Shipped::Done {
+                confirmed: ok,
+                unverified: bad,
+            }) => {
+                confirmed += ok;
+                unverified += bad;
+            }
+            Ok(_) => waiting_watch = true,
             Err(e) => {
                 println!("没弄成：{e:#}");
                 trouble.push("跑步记录");
@@ -939,8 +991,14 @@ fn send_things(
     if c.images > 0 {
         println!("\n— 成绩单 —");
         match ship_certs(things, state_dir, force, opts.date, opts.start) {
-            Ok(true) => {}
-            Ok(false) => waiting_login = true,
+            Ok(Shipped::Done {
+                confirmed: ok,
+                unverified: bad,
+            }) => {
+                confirmed += ok;
+                unverified += bad;
+            }
+            Ok(_) => waiting_login = true,
             Err(e) => {
                 println!("没认出来：{e:#}");
                 trouble.push("成绩单");
@@ -948,22 +1006,56 @@ fn send_things(
         }
     }
 
+    println!(
+        "\n{}",
+        closing_line(
+            &trouble,
+            waiting_watch,
+            waiting_login,
+            confirmed,
+            unverified
+        )
+    );
+    Ok(())
+}
+
+/// 收尾那一句。
+///
+/// 这是用户唯一会记住的一句话，必须照着事实说。之前这里是写死的
+/// 「都送进去了」——哪怕一件都没验上、表里根本没有，屏幕上也照样报喜。
+/// 报喜比报错更坏：报错人会再试一次，报喜人就以为办完了。
+fn closing_line(
+    trouble: &[&str],
+    waiting_watch: bool,
+    waiting_login: bool,
+    confirmed: usize,
+    unverified: usize,
+) -> String {
     if !trouble.is_empty() {
-        println!(
-            "\n没成的是：{}。上面每一条都写了原因，照着做一次就好。",
+        return format!(
+            "没成的是：{}。上面每一条都写了原因，照着做一次就好。",
             trouble.join("、")
         );
-    } else if waiting_watch && waiting_login {
-        println!("\n整理好了。就差两步：插上手表再跑一次；想自动写进账号，先 ferry run login。");
-    } else if waiting_watch {
-        println!("\n整理好了，只差插上手表再跑一次。");
-    } else if waiting_login {
-        // 上面已经把「手机上怎么填」讲全了，这里只确认结果，不再推销登录这一步。
-        println!("\n成绩单存好了。");
-    } else {
-        println!("\n都送进去了。");
     }
-    Ok(())
+    if waiting_watch && waiting_login {
+        return "整理好了。就差两步：插上手表再跑一次；想自动写进账号，先 ferry run login。"
+            .to_string();
+    }
+    if waiting_watch {
+        return "整理好了，只差插上手表再跑一次。".to_string();
+    }
+    if waiting_login {
+        // 上面已经把「手机上怎么填」讲全了，这里只确认结果，不再推销登录这一步。
+        return "成绩单存好了。".to_string();
+    }
+    match (confirmed, unverified) {
+        (0, 0) => "没有要送的：东西早就在表上了。".to_string(),
+        (0, n) => format!("{n} 件都没能确认写进去。拔线重插再看一眼，表里没有就是没传成。"),
+        (c, 0) => format!("{c} 件都送进去了，读回核对过。"),
+        (c, n) => format!(
+            "{c} 件确认送进去了；还有 {n} 件接口说成功、但没能读回核对 ——              拔线重插后看一眼表里到底有没有。"
+        ),
+    }
 }
 
 /// 旧跑步记录：能写进手表就写，手表不在就把整理好的文件留在那儿。
@@ -973,7 +1065,7 @@ fn ship_runs(
     state_dir: &Path,
     device: Arc<dyn MusicDevice>,
     force: bool,
-) -> Result<bool> {
+) -> Result<Shipped> {
     let out_dir = state_dir.join("runs").join("ready");
     let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
     if ledger.bad_lines() > 0 {
@@ -989,7 +1081,7 @@ fn ship_runs(
         Ok(i) => i,
         Err(_) => {
             // 上面那段报告已经说了「插手表 / 拖网页」两条路，这里不重复。
-            return Ok(false);
+            return Ok(Shipped::WaitingWatch);
         }
     };
 
@@ -997,7 +1089,7 @@ fn ship_runs(
     let prep = activity::prepare(paths, &ledger, "watch", force)?;
     if prep.kept.is_empty() {
         println!("这些之前已经写进手表了，没有新的。要重来加 --force。");
-        return Ok(true);
+        return Ok(Shipped::nothing());
     }
     let dir = state_dir.join("runs").join("fit");
     let serial = serial_hash(&info.serial);
@@ -1017,7 +1109,12 @@ fn ship_runs(
         }
     }
     println!("拔掉数据线，重启一次手表，在「历史 / 活动」里就能看到。");
-    Ok(true)
+    // 运动记录没有读回哈希那道关，接口说写进去就算写进去了；
+    // 失败的那几个已经在上面的报告里逐个点名，这里只报数。
+    Ok(Shipped::Done {
+        confirmed: rep.ok,
+        unverified: 0,
+    })
 }
 
 /// 成绩单照片：认出来存好；已经登录过就顺手写进佳明账号。
@@ -1028,7 +1125,7 @@ fn ship_certs(
     force: bool,
     date: Option<chrono::NaiveDate>,
     start: Option<chrono::NaiveTime>,
-) -> Result<bool> {
+) -> Result<Shipped> {
     let images = ferry::route::collect(paths, ferry::route::Kind::Image);
     if images.is_empty() {
         anyhow::bail!("这些路径里没有图片");
@@ -1101,9 +1198,10 @@ fn ship_certs(
         if !std::io::stdin().is_terminal() {
             println!("\n（想让它自己写进账号，先登录一次：ferry run login）");
         }
-        return Ok(false);
+        return Ok(Shipped::WaitingLogin);
     };
 
+    let mut uploaded = 0usize;
     for c in &certs {
         if let Some(b) = all.iter().find(|x| x.is_same_race(c)) {
             if b.is_uploaded() && !force {
@@ -1134,11 +1232,15 @@ fn ship_certs(
                 println!("{}", r.note);
                 let id = r.id.map(|v| v.to_string());
                 ferry::cert::mark_uploaded(state_dir, c.date, c.distance_m, id.as_deref())?;
+                uploaded += 1;
             }
             Err(e) => println!("没成（{e:#}），照着清单在网页填一次就行"),
         }
     }
-    Ok(true)
+    Ok(Shipped::Done {
+        confirmed: uploaded,
+        unverified: 0,
+    })
 }
 
 /// 手表没连上时，先说该做什么，再说技术原因（留给要改代码的人）。
@@ -1155,13 +1257,18 @@ fn ask_yes(question: &str) -> bool {
     matches!(line.trim().to_lowercase().as_str(), "y" | "yes" | "是")
 }
 
+/// 手表没连上时，先说清卡在哪一步，再说技术原因。
+///
+/// 「没找到手表」这一句话下面藏着三种完全不同的处境：线只供电、
+/// 表没进传输模式、被桌面程序占着。不分开，用户只会反复插同一根充电线。
 fn ask_for_watch(e: impl std::fmt::Display) -> anyhow::Error {
-    anyhow::anyhow!(
-        "没找到手表。\n\
-         把数据线插上，手表屏幕上会问「是否允许访问」，选允许；\n\
-         没有弹窗的话，下拉通知栏点一下「文件传输」那一条，再跑一次。\n\
-         （技术原因：{e}）"
-    )
+    let head = match ferry::usb::advice(ferry::usb::scan()) {
+        Some(a) => a.to_string(),
+        None => "把数据线插上，手表屏幕上会问「是否允许访问」，选允许；\n\
+                 没有弹窗的话，下拉通知栏点一下「文件传输」那一条，再跑一次。"
+            .to_string(),
+    };
+    anyhow::anyhow!("没找到手表。\n{head}\n（技术原因：{e}）")
 }
 
 /// 手表序列号 → FIT 里的 32 位设备号。只用来区分「这台表」，不需要可逆。
@@ -1189,4 +1296,56 @@ fn report_prepare(p: &ferry::activity::Prepared) -> String {
         p.already.len(),
         p.skipped.len()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 回归：一件都没验上时，屏幕上不能出现「都送进去了」。
+    ///
+    /// 实测过：假 MP3 写进 Forerunner 265，MTP 说成功、目录里也查得到名字，
+    /// 读回却是 0 字节；拔线重插再看，文件根本不在，而旧代码照样报喜。
+    #[test]
+    fn 没验上的时候不许说都送进去了() {
+        let line = closing_line(&[], false, false, 0, 1);
+        assert!(!line.contains("都送进去了"), "一件都没验上还报喜：{line}");
+        assert!(
+            line.contains("没能确认"),
+            "要说清是没确认，不是成功：{line}"
+        );
+    }
+
+    #[test]
+    fn 全部验上才说都送进去了() {
+        let line = closing_line(&[], false, false, 3, 0);
+        assert!(line.contains("3 件都送进去了"), "{line}");
+    }
+
+    #[test]
+    fn 有确认也有没验上时两个数都要说() {
+        let line = closing_line(&[], false, false, 2, 1);
+        assert!(
+            line.contains('2') && line.contains('1'),
+            "两个数都得露出来，不能只报好的那个：{line}"
+        );
+        assert!(line.contains("没能读回核对"), "{line}");
+    }
+
+    #[test]
+    fn 什么都没送时不能说送进去了() {
+        let line = closing_line(&[], false, false, 0, 0);
+        assert!(
+            line.contains("没有要送的"),
+            "全是早就有的，就该说没有要送：{line}"
+        );
+        assert!(!line.contains("送进去了"), "一件没送还说送进去了：{line}");
+    }
+
+    #[test]
+    fn 有失败时先说失败() {
+        // 有 trouble 时别的分支都得让路，不然两句话互相打脸
+        let line = closing_line(&["歌"], false, false, 3, 0);
+        assert!(line.contains("没成的是：歌"), "{line}");
+    }
 }

@@ -27,6 +27,7 @@ pub mod route;
 pub mod scanner;
 pub mod sent;
 pub mod tag;
+pub mod usb;
 pub mod util;
 
 pub use config::Config;

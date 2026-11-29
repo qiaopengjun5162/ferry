@@ -112,7 +112,13 @@ pub struct UploadReport {
     pub mismatch: Vec<(String, String)>,
     /// 读回逐字节校验通过的文件。只有这里面的才写进账本 confirm / 已传记录。
     pub verified: Vec<VerifiedUpload>,
-    /// 非致命提示（例如 ffmpeg 不可用、genre 标签没写成、读回被跳过）
+    /// 接口说成功、目录里也能看到名字，但读回是空的——**不能当成送进去了**。
+    ///
+    /// 实测过：塞一个 700KB 的假 MP3 进 Forerunner 265，MTP 返回成功、
+    /// 目录列表里也查得到这个名字，读回却是 0 字节；拔线重插再看，文件根本不在。
+    /// 只凭「名字在列表里」就宣布成功，就是拿用户的信任赌固件的行为。
+    pub unverified: Vec<(String, String)>,
+    /// 非致命提示（例如 ffmpeg 不可用、genre 标签没写成）
     pub notes: Vec<String>,
 }
 
@@ -127,9 +133,17 @@ impl UploadReport {
         self.verified.len()
     }
 
-    /// 全部成功且一个没丢
+    /// 全部成功且一个没丢、也没留下「没验上」的
     pub fn is_clean(&self) -> bool {
-        self.fail == 0 && self.missing.is_empty() && self.mismatch.is_empty()
+        self.fail == 0
+            && self.missing.is_empty()
+            && self.mismatch.is_empty()
+            && self.unverified.is_empty()
+    }
+
+    /// 这一趟到底确认送进去了几件。只有哈希对上的才算。
+    pub fn confirmed_count(&self) -> usize {
+        self.hash_verified()
     }
 }
 
@@ -158,6 +172,35 @@ impl VerifyReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 回归：「读回 0 字节」不能被当成干净的一次传输。
+    ///
+    /// 那一档以前的处理是往 notes 里塞一句提示，于是 is_clean() 仍然是 true，
+    /// 上游就敢在屏幕上写「都送进去了」——可文件根本不在表上。
+    #[test]
+    fn 有没验上的就不算干净() {
+        let r = UploadReport {
+            ok: 1,
+            unverified: vec![("晴天.mp3".into(), "读回 0 字节".into())],
+            ..Default::default()
+        };
+        assert!(!r.is_clean(), "没验上还报干净：{r:?}");
+        assert_eq!(r.confirmed_count(), 0, "没验上就不该算进确认件数");
+    }
+
+    #[test]
+    fn 一件没验上也不是零件事() {
+        let r = UploadReport {
+            verified: vec![VerifiedUpload {
+                name: "a.mp3".into(),
+                fingerprint: [0u8; 32],
+                content_hash: [0u8; 32],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(r.confirmed_count(), 1);
+        assert!(r.is_clean());
+    }
 
     #[test]
     fn verify_report_clean_only_when_nothing_wrong() {
