@@ -282,6 +282,14 @@ fn real_main() -> Result<()> {
                     anyhow::bail!("告诉我要导哪些文件，例如：ferry run watch ~/Downloads/咕咚");
                 }
                 let info = probe(device.as_ref()).map_err(ask_for_watch)?;
+                // 先用人话说清认出了哪块表。紧接着 libmtp 会把同一件事用英文
+                // 再打一遍（`Device 0 (VID=...) is a ...`，那是它自己 print 的，
+                // 拦不住），有了这行在前，用户看到那行英文不会以为出了错。
+                println!(
+                    "认出手表：{} · 剩余 {} 可用",
+                    info.name,
+                    ferry::util::human(info.free)
+                );
                 let mut ledger = RunLedger::load(RunLedger::default_path(&state_dir));
                 let prep = activity::prepare(&paths, &ledger, "watch", cli.force)?;
                 let outcome_like = report_prepare(&prep);
