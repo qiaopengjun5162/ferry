@@ -53,9 +53,9 @@ fn guide(
 ) -> Result<()> {
     println!("Ferry · 把电脑上的东西送进佳明。\n");
     println!("把要送的东西拖进这个窗口，再按回车：");
-    println!("   歌            → 手表");
-    println!("   跑步记录      → 手表");
-    println!("   成绩单照片    → 佳明账号");
+    println!("   歌            → 手表（要插数据线）");
+    println!("   跑步记录      → 手表（要插数据线）");
+    println!("   成绩单照片    → 佳明账号（不用插表）");
     println!("\n什么都不拖、直接回车，就退出。\n");
 
     loop {
@@ -83,7 +83,8 @@ fn guide(
         if let Err(e) = send_things(&things, opts, state_dir, device.clone(), sent, folder) {
             println!("\n{e:#}");
         }
-        println!();
+        // 送完不吭声会让人以为程序结束了。明说还能继续，也别让人以为必须继续。
+        println!("\n还可以接着拖；直接回车退出。\n");
     }
 }
 
