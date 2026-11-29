@@ -429,9 +429,9 @@ fn real_main() -> Result<()> {
                 let total_km: f64 = parsed.runs.iter().map(|r| r.km()).sum();
                 let total_secs: u32 = parsed.runs.iter().map(|r| r.duration_secs).sum();
                 println!(
-                    "清单生成好了：{} 条，合计 {:.2} km，{}。",
+                    "清单生成好了：{} 条，合计 {} km，{}。",
                     parsed.runs.len(),
-                    total_km,
+                    ferry::activity::model::km_number(total_km),
                     ferry::activity::manual::format_duration(total_secs)
                 );
                 println!("存在：{}", path.display());
@@ -695,9 +695,9 @@ fn real_main() -> Result<()> {
                     let head = format!("{} {}", r.cert.date.format("%Y-%m-%d"), r.cert.race);
                     match &r.found {
                         Some(a) => println!(
-                            "  ✓ {head}\n      Connect 里已有：{} · {:.2} km · {} · 编号 {}",
+                            "  ✓ {head}\n      Connect 里已有：{} · {} km · {} · 编号 {}",
                             a.clock(),
-                            a.km(),
+                            ferry::activity::model::km_number(a.km()),
                             ferry::activity::manual::format_duration(a.duration_secs as u32),
                             a.id
                         ),
@@ -743,8 +743,8 @@ fn real_main() -> Result<()> {
                         })
                         .unwrap_or_else(|| r.start.to_string());
                     println!(
-                        "  {t}  {:.2} km  {}  {}",
-                        f64::from(r.distance) / 1000.0,
+                        "  {t}  {} km  {}  {}",
+                        ferry::activity::model::km_number(f64::from(r.distance) / 1000.0),
                         r.name,
                         r.channel
                     );

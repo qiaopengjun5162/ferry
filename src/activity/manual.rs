@@ -6,7 +6,7 @@
 //! 这一层不碰网络、不碰设备，输入是纯文本（粘贴的、CSV、Excel 导出的都行），
 //! 输出是一张按时间排好、带配速和勾选框的表 —— 手填的时候不用再算、不用再找。
 
-use crate::activity::model::Sport;
+use crate::activity::model::{Sport, km_number};
 use chrono::{Datelike, NaiveDate, NaiveTime};
 
 /// 网页版「手动活动」的入口路径，全项目只写这一处。
@@ -496,9 +496,9 @@ pub fn render_with_title_marks(runs: &[ManualRun], title: &str, marks: &[String]
 
     out.push_str(&format!("# {title}\n\n"));
     out.push_str(&format!(
-        "共 {} 条，合计 {:.2} km，累计 {}。\n\n",
+        "共 {} 条，合计 {} km，累计 {}。\n\n",
         runs.len(),
-        total_km,
+        km_number(total_km),
         format_duration(total_secs)
     ));
     out.push_str("怎么填：\n\n");
@@ -519,12 +519,12 @@ pub fn render_with_title_marks(runs: &[ManualRun], title: &str, marks: &[String]
             .map(|t| t.format("%H:%M").to_string())
             .unwrap_or_else(|| "-".into());
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {:.2} km | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} km | {} | {} | {} |\n",
             i + 1,
             r.date.format("%Y-%m-%d"),
             t,
             r.sport.label(),
-            r.km(),
+            km_number(r.km()),
             format_duration(r.duration_secs),
             format_pace_or_speed(r.sport, r.km(), r.duration_secs),
             match marks.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -534,9 +534,9 @@ pub fn render_with_title_marks(runs: &[ManualRun], title: &str, marks: &[String]
         ));
     }
     out.push_str(&format!(
-        "\n合计：{} 条，{:.2} km，{}。\n",
+        "\n合计：{} 条，{} km，{}。\n",
         runs.len(),
-        total_km,
+        km_number(total_km),
         format_duration(total_secs)
     ));
     out

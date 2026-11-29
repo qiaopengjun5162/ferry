@@ -8,7 +8,7 @@
 //! 第一次用会现场编译一个几十行的小程序（几秒钟），之后复用。
 
 use crate::activity::manual::{self, ManualRun};
-use crate::activity::model::Sport;
+use crate::activity::model::{Sport, km_number};
 use anyhow::{Context, Result, bail};
 use chrono::{NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize};
@@ -71,11 +71,11 @@ impl Certificate {
             .map(|t| t.format("%H:%M").to_string())
             .unwrap_or_else(|| "--:--".into());
         format!(
-            "{}  {} {}  {:.2} km  {}",
+            "{}  {} {}  {} km  {}",
             self.date.format("%Y-%m-%d"),
             t,
             self.race,
-            self.km(),
+            km_number(self.km()),
             manual::format_duration(self.duration_secs)
         )
     }
@@ -717,11 +717,11 @@ pub fn render_fill_guide(certs: &[Certificate]) -> String {
             ""
         };
         out.push_str(&format!(
-            "       日期 {} ｜ 开始 {}{} ｜ 距离 {:.2} km ｜ 时长 {}\n",
+            "       日期 {} ｜ 开始 {}{} ｜ 距离 {} km ｜ 时长 {}\n",
             c.date.format("%Y-%m-%d"),
             start,
             mark,
-            c.km(),
+            km_number(c.km()),
             manual::format_duration(c.duration_secs)
         ));
     }
@@ -1068,12 +1068,16 @@ B11272 20KM 01:37:24 00:24:50
     }
 
     /// 回归：summary 是屏幕上唯一一行给用户看的摘要，不能是空串。
+    ///
+    /// 距离要写出 42.195，不是 42.20——马拉松就是 42.195 公里，舍成两位
+    /// 看着像多记了 5 米，用户会以为工具把距离算错了。
     #[test]
     fn summary_shows_date_time_race_distance_and_duration() {
         let s = cert_for("榆林马拉松", 26, false).summary();
-        for want in ["2026-10-26", "07:30", "榆林马拉松", "42.20", "3:45:04"] {
+        for want in ["2026-10-26", "07:30", "榆林马拉松", "42.195 km", "3:45:04"] {
             assert!(s.contains(want), "摘要里少了「{want}」：{s}");
         }
+        assert!(!s.contains("42.20 km"), "别再舍成 42.20：{s}");
     }
 
     /// 填表指引只该点名「还没进去」的那几场，已经写进去的别再让人填一遍。

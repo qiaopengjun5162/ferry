@@ -321,12 +321,11 @@ impl Activity {
     /// 输出用的文件名：日期 + 时间 + 类型 + 距离，全用本地时间，方便人看。
     pub fn file_stem(&self) -> String {
         let local = self.start.with_timezone(&Local);
-        let km = self.distance_m() / 1000.0;
         format!(
-            "{}-{}-{:.2}km",
+            "{}-{}-{}km",
             local.format("%Y-%m-%d-%H%M"),
             self.sport.label(),
-            km
+            km_number(self.distance_m() / 1000.0)
         )
     }
 
@@ -393,7 +392,24 @@ pub fn format_duration(secs: u32) -> String {
 }
 
 pub fn format_km(m: f64) -> String {
-    format!("{:.2} km", m / 1000.0)
+    format!("{} km", km_number(m / 1000.0))
+}
+
+/// 公里数的数字部分：最多三位小数、至少两位。
+///
+/// 马拉松是 42195 米，正好 42.195 km。固定两位小数会把它舍成 42.20，
+/// 看着像多记了 5 米——用户第一反应就是「马拉松不是 42.195 吗」。
+/// 三位只在真需要时出现，5 公里仍旧是 5.00，表格不会因此变花。
+pub fn km_number(km: f64) -> String {
+    let s = format!("{km:.3}");
+    let Some(dot) = s.find('.') else {
+        return s;
+    };
+    let (int_part, frac) = s.split_at(dot);
+    // 用 `0<2`（左对齐、补零到两位）而不是 `while len < 2 { push }`：
+    // 后者被变异成 `>` 会变成死循环，测试只能靠超时才抓住，看着像卡死。
+    let frac = frac.trim_start_matches('.').trim_end_matches('0');
+    format!("{int_part}.{frac:0<2}")
 }
 
 pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
@@ -516,5 +532,27 @@ mod tests {
         });
         let without = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
         assert!(with_hr.quality() > without.quality());
+    }
+
+    /// 马拉松是 42195 米，正好 42.195 km。原来固定两位小数会舍成 42.20，
+    /// 用户第一反应就是「马拉松不是 42.195 吗」——数据显示得比实际多，是硬伤。
+    #[test]
+    fn 马拉松要写成42点195() {
+        assert_eq!(km_number(42.195), "42.195");
+        assert_eq!(format_km(42195.0), "42.195 km");
+        assert_eq!(
+            km_number(21.0975),
+            "21.098",
+            "半马四舍五入到三位，不装作精确"
+        );
+    }
+
+    /// 三位只在真需要时出现，日常距离还是两位，表格不会变花。
+    #[test]
+    fn 日常距离仍是两位小数() {
+        assert_eq!(km_number(5.0), "5.00");
+        assert_eq!(km_number(2.22), "2.22");
+        assert_eq!(km_number(1.1), "1.10");
+        assert_eq!(format_km(1110.0), "1.11 km");
     }
 }
