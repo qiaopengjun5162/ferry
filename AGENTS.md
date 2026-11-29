@@ -97,6 +97,20 @@
 - 登录过的人不该被「先去网页生成密钥」拦住。2026-11-29 实测撞到过：
   刚用 `--upload` 写进两场，想核对却卡在密钥上。
 
+## 登录态会自己续（2026-11-29 实测）
+
+佳明给的 access token 只有 18 小时左右。`Client::load` 在快过期时会用
+refresh token 换一个新的，所以「登录一次，以后不用再登」是真话——**前提是
+续期后把新令牌写回 `connect.json`**。
+
+- **佳明的 refresh_token 是轮换的**：续一次，旧的立刻作废。实证方式：把
+  `expires_at` 改成 `1` 跑一次 `run check`，再对比文件——`access_token` 和
+  `refresh_token` 都变了，`display_name`/`region` 不变。
+- 所以续期结果必须 `persist()` 落盘，不能只留在内存里。只换不存，下一次续期
+  必失败，用户就得重新登录，而且失败现场看起来像「佳明把我踢了」。
+- `expires_at == 0` 表示佳明没给期限，这时候**不续**（`needs_refresh` 的
+  `> 0` 就是干这个的）：硬续可能把本来能用的令牌换坏。
+
 ## 构建环境（macOS）
 
 libmtp 是 C 库，需要这三个环境变量，Makefile 已收好，直接 `make build`：

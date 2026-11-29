@@ -88,12 +88,36 @@ pub struct Client {
     path: PathBuf,
 }
 
+/// 该不该用 refresh token 续期。
+///
+/// `expires_at == 0` 表示佳明没给期限——这时候不折腾，硬续反而可能把
+/// 本来能用的令牌弄坏。剩余时间不足 60 秒就续，别在请求途中过期。
+fn needs_refresh(expires_at: i64, now: i64) -> bool {
+    expires_at > 0 && expires_at - 60 <= now
+}
+
+/// 把令牌写到本地，顺手把权限收到 0600——里面是能读写账号的凭据。
+fn persist(path: &Path, tokens: &Tokens) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, serde_json::to_string_pretty(tokens)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
 impl Client {
     pub fn token_path(home: &Path) -> PathBuf {
         home.join("connect.json")
     }
-
     /// 读取已保存的登录态；没有就提示去登录。
+    ///
+    /// 快过期了就先用 refresh token 续一次——access token 只有一天，
+    /// 「登录一次以后不用再登」要成立，全靠这里。
     pub fn load(home: &Path) -> Result<Self> {
         let path = Self::token_path(home);
         // 先判在不在，再读。直接 read_to_string 会让「没登录」这句人话后面
@@ -103,16 +127,39 @@ impl Client {
         }
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("登录态文件读不了：{}", path.display()))?;
-        let tokens: Tokens =
+        let mut tokens: Tokens =
             serde_json::from_str(&text).context("登录态文件损坏，重新 ferry run login")?;
         let region = Region::parse(&tokens.region).unwrap_or(Region::Cn);
-        if tokens.expires_at > 0 && tokens.expires_at < chrono::Utc::now().timestamp() {
-            anyhow::bail!("佳明登录已过期，重新跑一次 ferry run login");
+        let agent = ureq::AgentBuilder::new().build();
+
+        let now = chrono::Utc::now().timestamp();
+        // 留 60 秒余量：别在请求途中过期
+        if needs_refresh(tokens.expires_at, now) {
+            let refresh = tokens
+                .refresh_token
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .context(
+                    "佳明登录已过期（这次登录没拿到可续期的令牌），重跑一次 ferry run login",
+                )?;
+            let (access, new_refresh, expires_in) =
+                refresh_access(&agent, region.domain(), refresh.trim()).map_err(|e| {
+                    anyhow::anyhow!(
+                        "佳明登录已过期，自动续期也没成（{e}）。重跑一次 ferry run login 就好"
+                    )
+                })?;
+            tokens.access_token = access;
+            if let Some(r) = new_refresh {
+                tokens.refresh_token = Some(r);
+            }
+            tokens.expires_at = if expires_in > 0 { now + expires_in } else { 0 };
+            persist(&path, &tokens)?;
         }
+
         Ok(Self {
             tokens,
             region,
-            agent: ureq::AgentBuilder::new().build(),
+            agent,
             path,
         })
     }
@@ -299,16 +346,7 @@ impl Client {
             consumer_secret: consumer.1,
         };
         let path = Self::token_path(home);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&path, serde_json::to_string_pretty(&tokens)?)?;
-        // 里面是 access token，文件权限收窄到只有本人可读
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
+        persist(&path, &tokens)?;
 
         Ok(Self {
             tokens,
@@ -740,6 +778,60 @@ fn exchange_ticket(
     }
 }
 
+/// DI 端点要的那一串「我是安卓 App」的头。换令牌和续期都用它，别各写一份。
+fn with_di_headers(req: ureq::Request) -> ureq::Request {
+    req.set("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
+        .set("Cache-Control", "no-cache")
+        .set("User-Agent", DI_UA)
+        .set("X-Garmin-User-Agent", DI_UA_FULL)
+        .set("X-Garmin-Paired-App-Version", "10861")
+        .set("X-Garmin-Client-Platform", "Android")
+        .set("X-App-Ver", "10861")
+        .set("X-Lang", "en")
+        .set("X-GCExperience", "GC5")
+        .set("Accept-Language", "en-US,en;q=0.9")
+}
+
+/// 用 refresh token 换一个新的 access token。
+///
+/// 佳明给的 access token 只有一天。登录一次的承诺要真，就得靠这一步续下去——
+/// 否则「以后不用再登」第二天就成了假话。佳明可能随续期换发新的
+/// refresh token（轮换），所以调用方必须把返回的刷新令牌存回去。
+fn refresh_access(
+    agent: &ureq::Agent,
+    domain: &str,
+    refresh_token: &str,
+) -> Result<(String, Option<String>, i64)> {
+    let url = format!("https://diauth.{domain}/di-oauth2-service/oauth/token");
+    let form = vec![
+        ("grant_type".to_string(), "refresh_token".to_string()),
+        ("client_id".to_string(), DI_CLIENT_ID.to_string()),
+        ("refresh_token".to_string(), refresh_token.to_string()),
+    ];
+    let basic = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("{DI_CLIENT_ID}:"),
+    );
+    let r = with_di_headers(agent.post(&url))
+        .set("Authorization", &format!("Basic {basic}"))
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string(&form_encode(&form));
+
+    let v = read_json(r).context("续期失败")?;
+    let access = v
+        .get("access_token")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .context("续期没返回 access_token")?
+        .to_string();
+    let refresh = v
+        .get("refresh_token")
+        .and_then(|x| x.as_str())
+        .map(str::to_string);
+    let expires_in = v.get("expires_in").and_then(|x| x.as_i64()).unwrap_or(0);
+    Ok((access, refresh, expires_in))
+}
+
 /// DI 直换：POST diauth.<区>/di-oauth2-service/oauth/token。
 ///
 /// 结构照 gccli 的 `exchangeServiceTicket`：四个表单字段 + Basic(client_id:) +
@@ -766,20 +858,9 @@ fn di_exchange(
         &base64::engine::general_purpose::STANDARD,
         format!("{DI_CLIENT_ID}:"),
     );
-    let r = agent
-        .post(&url)
+    let r = with_di_headers(agent.post(&url))
         .set("Authorization", &format!("Basic {basic}"))
         .set("Content-Type", "application/x-www-form-urlencoded")
-        .set("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
-        .set("Cache-Control", "no-cache")
-        .set("User-Agent", DI_UA)
-        .set("X-Garmin-User-Agent", DI_UA_FULL)
-        .set("X-Garmin-Paired-App-Version", "10861")
-        .set("X-Garmin-Client-Platform", "Android")
-        .set("X-App-Ver", "10861")
-        .set("X-Lang", "en")
-        .set("X-GCExperience", "GC5")
-        .set("Accept-Language", "en-US,en;q=0.9")
         .send_string(&form_encode(&form));
 
     let v = read_json(r).context("DI 换令牌失败")?;
@@ -1139,5 +1220,40 @@ mod tests {
             "要 Asia/Shanghai 这种带斜杠的 IANA 名，拿到 {tz}"
         );
         assert!(!tz.starts_with(':'), "别把 TZ 的冒号前缀带进去：{tz}");
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::needs_refresh;
+
+    #[test]
+    fn 没有期限的时候不去折腾() {
+        // 佳明没给 expires_in 时存的是 0。当成「马上过期」会每次都去续，
+        // 当成「永不过期」又会在真过期后一直报错。什么都不做最稳。
+        assert!(!needs_refresh(0, 1_800_000_000));
+    }
+
+    #[test]
+    fn 还早就不续() {
+        let now = 1_800_000_000;
+        assert!(!needs_refresh(now + 3600, now), "还有一小时，别换");
+    }
+
+    #[test]
+    fn 已经过期就续() {
+        let now = 1_800_000_000;
+        assert!(needs_refresh(now - 1, now), "过期一秒也是过期");
+    }
+
+    #[test]
+    fn 快过期就提前续() {
+        let now = 1_800_000_000;
+        assert!(needs_refresh(now + 30, now), "30 秒后过期，现在就换掉");
+        assert!(
+            needs_refresh(now + 60, now),
+            "正好卡在 60 秒余量上，按「要续」算——宁可早一点"
+        );
+        assert!(!needs_refresh(now + 120, now), "还有两分钟，不必急");
     }
 }
