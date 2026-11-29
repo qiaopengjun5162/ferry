@@ -419,6 +419,36 @@ impl Client {
     pub fn token_file(&self) -> &Path {
         &self.path
     }
+
+    /// 用登录态读活动列表。
+    ///
+    /// 目的是让「刚写完就能自己核对」这件事不用再配一把钥匙：写入和读回
+    /// 走同一个令牌。这条读的路同样是非官方的（网页版自己用的那个接口），
+    /// 佳明改版可能失效——所以 `ferry run check` 里它只是备选，官方
+    /// Personal API 有密钥时优先走那条。
+    pub fn activities(
+        &self,
+        from: chrono::NaiveDate,
+        to: chrono::NaiveDate,
+    ) -> Result<Vec<crate::personal::Activity>> {
+        let base = match std::env::var("FERRY_CONNECT_BASE") {
+            Ok(b) if !b.trim().is_empty() => b.trim().to_string(),
+            _ => format!("https://connectapi.{}", self.region.domain()),
+        };
+        match crate::personal::fetch_activities(
+            &self.agent,
+            &base,
+            &self.tokens.access_token,
+            from,
+            to,
+        ) {
+            Ok(v) => Ok(v),
+            Err(crate::personal::ReadError::Rejected(code)) => anyhow::bail!(
+                "登录态失效了（HTTP {code}）。重跑 ferry run login，再跑一次 ferry run check"
+            ),
+            Err(crate::personal::ReadError::Other(e)) => Err(e),
+        }
+    }
 }
 
 /// 手动添加活动用的数据。佳明的「手动添加」就是这几样：类型、开始时间、距离、时长。

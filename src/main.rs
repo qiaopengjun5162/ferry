@@ -600,7 +600,7 @@ fn real_main() -> Result<()> {
                             ferry::util::pretty_path(&path)
                         );
                     } else if skipped > 0 || done > 0 {
-                        println!("想核对一下：ferry run check（用官方只读接口看这几场在不在）");
+                        println!("想核对一下：ferry run check（看这几场到底在不在）");
                     }
                 } else {
                     println!("想直接写进 Connect：加 --upload（需先 ferry run login）");
@@ -657,12 +657,27 @@ fn real_main() -> Result<()> {
                     return Err(anyhow::anyhow!("--from 比 --to 还晚"));
                 }
 
-                let mut client = ferry::personal::Client::open(&state_dir)?;
-                let acts = client.activities(from_d, to_d)?;
+                // 两条通道：有官方只读密钥就走官方的（最稳）；没有就退回登录态
+                // ——刚写完活动的人一定有登录态，不该为了核对再去配一把钥匙。
+                let (channel, acts) = if ferry::personal::has_key(&state_dir) {
+                    let mut client = ferry::personal::Client::open(&state_dir)?;
+                    let acts = client.activities(from_d, to_d)?;
+                    ("佳明官方 Personal 接口（只读）", acts)
+                } else if ferry::connect::Client::token_path(&state_dir).exists() {
+                    let client = ferry::connect::Client::load(&state_dir)?;
+                    let acts = client.activities(from_d, to_d)?;
+                    ("网页登录态（非官方，和写入同一条通道）", acts)
+                } else {
+                    return Err(anyhow::anyhow!(
+                        "还没有一条能读 Connect 的通道。两条任选其一：\n  \
+                         · 跑 ferry run login 登录一次（写入和核对都用它）\n  \
+                         · 或者去 connect.garmin.cn → 设置 → Personal API Key 生成一个，\n    \
+                         再跑 ferry run key <密钥>（官方只读接口，最稳）"
+                    ));
+                };
                 let rows = ferry::personal::reconcile(&certs, &acts);
-
                 println!(
-                    "\n官方接口核对（只读）· {} ~ {} · 这段时间共有 {} 条活动\n",
+                    "\n核对通道：{channel} · {} ~ {} · 这段时间共有 {} 条活动\n",
                     from_d.format("%Y-%m-%d"),
                     to_d.format("%Y-%m-%d"),
                     acts.len()

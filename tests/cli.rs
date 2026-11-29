@@ -261,3 +261,83 @@ fn not_logged_in_says_run_login_without_os_error_noise() {
     assert!(t.contains("ferry run login"), "要给出下一条命令：{t}");
     assert!(!t.contains("os error"), "不要把系统错误码甩给用户：{t}");
 }
+
+/// 假佳明：回一页活动列表就收工。只够核对这一条链路用。
+fn fake_activity_server(body: String) -> String {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("起不来假服务器");
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        let mut buf = [0_u8; 4096];
+        let _ = sock.read(&mut buf);
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = sock.write_all(resp.as_bytes());
+    });
+    format!("http://{addr}")
+}
+
+/// 没有 Personal API 密钥、只登录过：核对要能直接用登录态，不能再拿密钥拦人。
+///
+/// 这条路径是实测撞出来的——刚用 `--upload` 写进去两场，想核对，结果
+/// `check` 让人先去网页生成密钥。写入和读回本来就是同一个令牌，没道理
+/// 让用户为了看一眼结果再跑一趟网页。
+#[test]
+fn check_uses_login_session_when_no_api_key() {
+    let s = Sandbox::new("check-session");
+    let home = s.home();
+
+    std::fs::create_dir_all(home.join(".ferry/runs")).unwrap();
+    std::fs::write(
+        home.join(".ferry/runs/races.json"),
+        r#"[
+          {"race":"2026宝源-金澜榆林马拉松","date":"2026-09-26","distance_m":42195.0,"duration_secs":12602},
+          {"race":"2026度小满西安马拉松赛","date":"2026-10-18","distance_m":42195.0,"duration_secs":13504}
+        ]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".ferry/connect.json"),
+        r#"{"region":"cn","access_token":"fake","expires_at":9999999999,
+            "display_name":"t","consumer_key":"k","consumer_secret":"s"}"#,
+    )
+    .unwrap();
+
+    let base = fake_activity_server(
+        r#"[
+          {"activityId":667517444,"activityName":"2026宝源-金澜榆林马拉松","distance":42195.0,
+           "duration":12602.0,"startTimeLocal":"2026-09-26 07:30:00","activityType":{"typeKey":"running"}},
+          {"activityId":667517447,"activityName":"2026度小满西安马拉松赛","distance":42195.0,
+           "duration":13504.0,"startTimeLocal":"2026-10-18 07:30:00","activityType":{"typeKey":"running"}}
+        ]"#
+        .to_string(),
+    );
+
+    let o = Command::new(env!("CARGO_BIN_EXE_ferry"))
+        .env("HOME", &home)
+        .env("FERRY_CONNECT_BASE", &base)
+        .args(["run", "check"])
+        .output()
+        .expect("ferry 跑不起来");
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(
+        t.contains("网页登录态"),
+        "没密钥时要说明走的是哪条通道：{t}"
+    );
+    assert!(
+        !t.contains("Personal API 密钥"),
+        "登录过的人不该被密钥的事挡住：{t}"
+    );
+    assert!(t.contains("2/2 场已经在 Connect 里"), "{t}");
+    assert!(
+        t.contains("667517444"),
+        "编号要打出来，方便人去网页上对：{t}"
+    );
+}
