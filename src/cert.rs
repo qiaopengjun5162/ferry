@@ -134,9 +134,7 @@ pub fn extract(
         .iter()
         .find_map(|r| find_date(r))
         .or(date_hint)
-        .context(
-            "没认出比赛日期——这张成绩单上没印日期。再跑一次，把日期补在后面：ferry 这张图 --date 2026-10-25",
-        )?;
+        .context("没认出比赛日期——这张成绩单上没印日期")?;
 
     let duration_secs = pick_duration(rows)
         .context("没认出成绩。成绩单上要有「净计时成绩 3:52:10」或「枪声成绩 3:55:41」")?;
@@ -823,9 +821,11 @@ MARATHON CERTIFICATE
 终点 FINISH 03:45:04",
         );
         let err = extract(&r, "ximg.jpg", None, None).unwrap_err();
+        // 这里只负责说清「缺什么」；「怎么补」那句可复制的命令由命令行层生成，
+        // 因为它才知道真实的文件路径（tests/cli.rs 里断言那一句）。
         assert!(
-            format!("{err:#}").contains("--date"),
-            "要说清怎么补日期：{err:#}"
+            format!("{err:#}").contains("没认出比赛日期"),
+            "要说清是缺日期：{err:#}"
         );
 
         let hint = NaiveDate::from_ymd_opt(2026, 10, 25);

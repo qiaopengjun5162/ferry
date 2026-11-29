@@ -180,6 +180,61 @@ fn gpx_is_recognized_and_waiting_for_watch_is_not_an_error() {
     );
 }
 
+/// 回归：音频太小被过滤时，要说清是「太小」，而不是甩一句「没找到手表」让人去查数据线。
+#[test]
+fn tiny_audio_is_explained_not_blamed_on_the_watch() {
+    let s = Sandbox::new("tiny-audio");
+    let f = s.file("铃声.mp3", &vec![0u8; 30_000]);
+    let o = s.ferry(&[&f]);
+    let t = text(&o);
+
+    assert!(t.contains("500KB"), "要说清是文件太小：{t}");
+    assert!(
+        !t.contains("数据线"),
+        "没歌可传时不要让人去插手表，问题不在这儿：{t}"
+    );
+}
+
+/// 回归：缺日期失败时，屏幕上要给一条能直接复制、且带真实路径的命令。
+/// 以前写的是「ferry 这张图 --date ...」，三个字是占位符，复制了跑不动。
+#[test]
+fn cert_without_date_gives_a_copyable_command() {
+    let s = Sandbox::new("cert-no-date");
+    let f = s.file(
+        "证书.txt",
+        r#"2026XIAN MARATHON
+西安马拉松赛
+2026
+度小满西安马拉松赛
+马拉松项目成绩证书
+姓名：乔鹏军
+参赛号码： C23928
+枪时成绩： 03:51:54
+净计时成绩：03:45:04
+平均配速： 00:05:21/km
+平均时速： 11.24km/h
+分段成绩（净计时）NET SPLIT TIME
+05km 00:24:38 00:24:38
+21.0975km 01:48:55
+40km 03:33:13
+终点 FINISH 03:45:04"#
+            .as_bytes(),
+    );
+    let path = f.to_str().unwrap();
+    let o = s.ferry_args(&["run", "cert", "--text", path]);
+    let t = text(&o);
+
+    assert!(!o.status.success(), "缺日期算认不出来");
+    assert!(
+        t.contains("--date 2026-10-25"),
+        "要给出补日期的下一条命令：{t}"
+    );
+    assert!(
+        t.contains(path),
+        "命令里得是真实路径，不能留「这张图」这种占位符：{t}"
+    );
+}
+
 /// 一半路径存在、一半拼错：存在的照常处理，拼错的单独点名。
 #[test]
 fn mixed_good_and_missing_paths_still_process_the_good_ones() {

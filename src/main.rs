@@ -160,9 +160,14 @@ fn real_main() -> Result<()> {
 
     match cli.command {
         None => {
-            use clap::CommandFactory;
-            Cli::command().print_help()?;
-            println!();
+            // 先给人能照着敲的四条，别一上来就是 Usage/Arguments/Options。
+            println!("Ferry · 把电脑上的东西送进佳明。\n");
+            println!("  ferry 歌.mp3            把歌送进手表");
+            println!("  ferry ~/下载             看一眼里面是什么，该送的送进去");
+            println!("  ferry 完赛证书.jpg       认出来，写进佳明账号");
+            println!("  ferry                   把这几条再打印一遍");
+            println!("\n它只做一件事：把东西送进佳明。格式不对、要开会员的，它会当场直说。");
+            println!("看全部开关：ferry --help");
             return Ok(());
         }
         Some(Command::Run(action)) => match action {
@@ -365,7 +370,19 @@ fn real_main() -> Result<()> {
                         .map(|l| l.trim().to_string())
                         .filter(|l| !l.is_empty())
                         .collect();
-                    let one = ferry::cert::extract(&rows, &short_name(t), date, start)?;
+                    let one = match ferry::cert::extract(&rows, &short_name(t), date, start) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            let msg = format!("{e:#}");
+                            if msg.contains("没认出比赛日期") && date.is_none() {
+                                anyhow::bail!(
+                                    "{msg}\n\n补个日期再跑一次（把 2026-10-25 换成比赛那天）：\n  ferry run cert --text \"{}\" --date 2026-10-25",
+                                    t.display()
+                                );
+                            }
+                            return Err(e);
+                        }
+                    };
                     println!("认出：{}", one.summary());
                     certs.push(one);
                 }
@@ -626,9 +643,24 @@ fn ship_music(
     folder: TargetFolder,
     force: bool,
     dry_run: bool,
+    // 「看一眼」数到的音频文件数。用来解释「明明有 mp3、为什么说 0 首」。
+    seen_audio: usize,
 ) -> Result<()> {
     {
         let (songs, removed) = scan_songs(cfg);
+        if songs.is_empty() {
+            // 没歌就别去碰手表：报一句「没找到手表」会让人以为问题在硬件。
+            if seen_audio == 1 {
+                println!("这个音频文件小于 500KB——像铃声或片段，我没当成完整的歌。");
+            } else if seen_audio > 1 {
+                println!(
+                    "这里 {seen_audio} 个音频文件都小于 500KB——像铃声或片段，我没当成完整的歌。"
+                );
+            } else {
+                println!("这里没有歌。");
+            }
+            return Ok(());
+        }
         println!("本地 {} 首（内容去重跳过 {removed} 首）", songs.len());
 
         let info = probe(device.as_ref()).map_err(ask_for_watch)?;
@@ -785,7 +817,15 @@ fn send_things(
         println!("\n— 歌 —");
         // 只扫给的那几个地方，不顺手把整个家目录翻一遍
         let music_cfg = Config::discover(things.to_vec());
-        if let Err(e) = ship_music(&music_cfg, device.clone(), sent, folder, force, false) {
+        if let Err(e) = ship_music(
+            &music_cfg,
+            device.clone(),
+            sent,
+            folder,
+            force,
+            false,
+            c.music,
+        ) {
             println!("没送成：{e:#}");
             trouble.push("歌");
         }
@@ -913,14 +953,23 @@ fn ship_certs(
                         println!("{}", one.summary());
                         certs.push(one);
                     }
-                    Err(e) => println!("没认出来（{e:#}）"),
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        println!("没认出来（{msg}）");
+                        // 缺日期是唯一「补一个参数就能成」的情况，给一条能直接复制的命令。
+                        if msg.contains("没认出比赛日期") && date.is_none() {
+                            println!("  补个日期再跑一次（把 2026-10-25 换成比赛那天）：");
+                            println!("    ferry \"{}\" --date 2026-10-25", img.display());
+                        }
+                    }
                 }
             }
             Err(e) => println!("打不开（{e:#}）"),
         }
     }
     if certs.is_empty() {
-        anyhow::bail!("一张都没认出来。图片里要能看清「日期、项目、净成绩」这三样");
+        // 每张图的原因都已经逐条打在上面了，这里不再补一句泛泛的、跟上面打架的话。
+        anyhow::bail!("没有一张认出来。");
     }
 
     for c in &certs {
