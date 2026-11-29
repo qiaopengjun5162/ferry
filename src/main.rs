@@ -441,6 +441,15 @@ fn real_main() -> Result<()> {
                 let (date, start) = (cli.date, cli.start);
                 let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
 
+                // 只上传、不给图时先把清单刷一遍：清单是本地的，用不着登录。
+                // 把「先登录」挡在前面，会让人打开清单看到的还是上一次的填表路径。
+                if upload && !dry_run && images.is_empty() && text.is_none() {
+                    let stored = ferry::cert::load_store(&state_dir);
+                    if !stored.is_empty() {
+                        write_checklist(&state_dir, &stored)?;
+                    }
+                }
+
                 // 先确认登录态：不然认完一堆图、清单都写好了才发现没登录，白等一场
                 let client = if upload && !dry_run {
                     Some(client_or_login(&state_dir)?)
@@ -522,12 +531,7 @@ fn real_main() -> Result<()> {
                     ferry::cert::upsert(&state_dir, c)?;
                 }
                 let all = ferry::cert::load_store(&state_dir);
-                let md = ferry::cert::render_checklist(&all);
-                let path = state_dir.join("runs").join("races-checklist.md");
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                std::fs::write(&path, &md)?;
+                let path = write_checklist(&state_dir, &all)?;
                 println!("\n清单已更新：{}（累计 {} 场）", path.display(), all.len());
 
                 if let Some(client) = client {
@@ -1017,6 +1021,18 @@ fn send_things(
         )
     );
     Ok(())
+}
+
+/// 把填表清单写到 ~/.ferry/runs/races-checklist.md，返回它的路径。
+///
+/// 抽出来是因为有两处要写：识别完一批之后，以及「只上传不给图」时刷新一次。
+fn write_checklist(state_dir: &Path, certs: &[ferry::cert::Certificate]) -> Result<PathBuf> {
+    let path = state_dir.join("runs").join("races-checklist.md");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, ferry::cert::render_checklist(certs))?;
+    Ok(path)
 }
 
 /// 收尾那一句。
