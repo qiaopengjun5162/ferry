@@ -1,0 +1,54 @@
+# Ferry · 项目纪律（给接手的 AI / 人）
+
+## 一句话
+
+**把电脑上的东西送进佳明。** 塞不进这句话的功能，就是另一个产品，不要往这里加。
+
+## 最高优先级：不早停
+
+用户反复说「继续」时，不要重复解释「做不了」，也不要再抛一个要用户执行的脚本。
+先把「还缺什么、谁来做、我交付什么」讲清楚，能自己做完的就做完。
+声明完成前自问：真的做完了，还是只是第一版？有疑虑就再来一轮。
+
+## 交互硬规矩
+
+- 用户是不耐烦的小白。报错先说「下一步该做什么」，技术细节（MTP、OAuth、FIT）放括号。
+- 认不出输入时，当场给一条能直接复制的下一条命令，不要让用户翻文档。
+- 「没插手表」「没登录」不算失败，算「还差一步」，最后统一说清楚。
+
+## 开发流程
+
+- **所有自动化走 Makefile**，不要新建散落的 shell 脚本。新检查/构建步骤加 target。
+- 提交前跑 `make verify`（格式 + 编译 + `clippy -D warnings` + 全部测试）。这是硬门槛。
+- 改动要**按影响范围验证**：只改文档就别跑全套构建；改了 Rust 代码或 Cargo.toml 才跑 `make verify`。
+- 不要 `cargo clean`（构建产物有环境绑定的 libmtp 绑定，重建很慢）。
+- 生产代码里不写 `unwrap()` / `expect()`；错误用 `?` 和 `.context(...)` 带原因往上传。
+  ```
+  注意：现有代码里还有历史遗留的 unwrap，不要为了它做大规模重构。
+  新增代码遵守即可；碰到哪个改哪个。
+  ```
+
+## 测试
+
+- 每个真 bug 都要留一个**回归测试**——名字说清是什么 bug，例如
+  `yulin_certificate_bib_is_not_split_row`。借鉴 tyrchen/repoctl 的 review_round 归档法。
+- 修真问题时先加测试复现，再改代码。用真证书图片的行序，不要自造「看起来差不多」的输入。
+  **真图和自造图的差异已经坑过两次**（西马、榆林）。
+- 改完源码必须 `cargo build`——只跑 `cargo test` 不会更新 `target/debug/ferry`，
+  验 CLI 行为时用的还是旧二进制。
+
+## 构建环境（macOS）
+
+libmtp 是 C 库，需要这三个环境变量，Makefile 已收好，直接 `make build`：
+```
+LIBCLANG_PATH=/Library/Developer/CommandLineTools/usr/lib
+BINDGEN_EXTRA_CLANG_ARGS="-I/opt/homebrew/include -F/opt/homebrew/Frameworks"
+PATH="$(pwd)/scripts:$PATH"      # scripts/pkg-config 是给 libmtp 写的替身
+```
+OCR 用 `swiftc -O` 编译后缓存在 `~/.ferry/cache/`，不要直接 `swift ocr.swift`（会被 SIGKILL）。
+
+## 边界（不做）
+
+- 不伪造 FIT 文件冒充真实跑步——会污染 PR 和训练负荷。成绩单走「手动添加活动」。
+- 不上云、不建账号、不碰未开放接口、不做订阅。
+- 佳明官方没有写活动的接口；写账号必须用户登录态，这一环按设计只能本人操作。

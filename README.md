@@ -94,10 +94,20 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 
 ```bash
 brew install libmtp
-./build.sh --release          # 生成 ./target/release/ferry
-cargo test                    # 单测
+make build        # 编译出 target/debug/ferry
+make test         # 单测
+make verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 测试
+make clean-help   # 看全部命令
 ```
+
+构建要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的 pkg-config 替身）
+已经收进 Makefile，不用再手敲。
 
 命令行只有一个入口：参数丢给 `src/route.rs` 认类型，再分给 `ship_music` / `ship_runs` / `ship_certs`。
 `run login / key / check / cert / import / watch / connect / manual` 是内部命令，从帮助里藏起来了，
 但如果需要（比如导不出文件、手动粘文字）仍然可以用 `ferry run --help` 看到。
+
+给接手的人和 AI 的项目纪律写在 [AGENTS.md](AGENTS.md)——包括交互硬规矩、测试要求、
+哪些坑已经踩过（真证书识别、改源码要重新 build）。工程做法参考了
+[tyrchen/repoctl](https://github.com/tyrchen/repoctl)：统一 Makefile 入口、`-D warnings` 硬门槛、
+每个真 bug 留一个具名回归测试。
