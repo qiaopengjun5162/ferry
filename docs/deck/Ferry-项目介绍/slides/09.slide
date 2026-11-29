@@ -1,0 +1,52 @@
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>还差三件事，都不是写代码</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+    </Box>
+
+    <Box style={{ flexDirection: 'row', gap: 44, marginTop: 32, height: 424 }}>
+        <Box style={{ width: 336, background: '#334EAC', borderRadius: 8, padding: 32, flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 14, color: '#C7D0EE', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>还差什么</Text>
+            <Box style={{ flexDirection: 'column', gap: 12 }}>
+                <Text style={{ fontSize: 44, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#FFFFFF', lineHeight: 1.15 }}>三件事</Text>
+                <Text style={{ fontSize: 17, color: '#DCE2F5', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>都在等一个真人，<br />坐到电脑前。</Text>
+            </Box>
+            <Text style={{ fontSize: 15, color: '#B7C2E5', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>v0.2.0 · 2026-11</Text>
+        </Box>
+
+        <Box style={{ flex: 1, flexDirection: 'column' }}>
+            <Box style={{ flexDirection: 'row', gap: 20, paddingBottom: 20, borderBottom: '1px solid #D4D7E0' }}>
+                <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.1 }}>01</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>在真手表上跑一次</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>系统现在枚举不到这块表——先换一根能传数据的线，再看它有没有进「连接电脑」模式。</Text>
+                </Box>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', gap: 20, paddingTop: 20, paddingBottom: 20, borderBottom: '1px solid #D4D7E0' }}>
+                <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.1 }}>02</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>在真账号上跑一次</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>登录链路已经验到「佳明回了一句密码不对」这一步，剩下的只差一次正确的密码。</Text>
+                </Box>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', gap: 20, paddingTop: 20 }}>
+                <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.1 }}>03</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>一版能给人看的介绍</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>就是这份。还缺一张真机截图——等第 01 条做完，它就有了。</Text>
+                </Box>
+            </Box>
+        </Box>
+    </Box>
+
+    <Text style={{ fontSize: 20, color: '#203988', marginTop: 30, fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>
+        三件都不难。难的是它们都需要<span style={{ color: '#334EAC', fontWeight: 'bold' }}>一次真的插线和一次真的登录</span>，替代不了。
+    </Text>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>09</Text>
+    </Box>
+</Slide>

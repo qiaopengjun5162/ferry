@@ -1,0 +1,56 @@
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>四步，其中三步它自己做完</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+    </Box>
+
+    <Box style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: 34, height: 224 }}>
+        <Box style={{ flex: 1, flexDirection: 'column', gap: 10, paddingRight: 8 }}>
+            <Text style={{ fontSize: 30, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1 }}>01</Text>
+            <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', marginTop: 6 }}>决定送什么</Text>
+            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>一个文件，或者一个混装文件夹。不用先分类。</Text>
+        </Box>
+
+        <Text style={{ fontSize: 20, color: '#A3AFDA', paddingLeft: 12, paddingRight: 20 }}>→</Text>
+
+        <Box style={{ flex: 1, flexDirection: 'column', gap: 10, paddingRight: 8 }}>
+            <Text style={{ fontSize: 30, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1 }}>02</Text>
+            <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', marginTop: 6 }}>给它路径</Text>
+            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>把文件拖进终端窗口，或者手打一个路径都行。</Text>
+        </Box>
+
+        <Text style={{ fontSize: 20, color: '#A3AFDA', paddingLeft: 12, paddingRight: 20 }}>→</Text>
+
+        <Box style={{ flex: 1, flexDirection: 'column', gap: 10, paddingRight: 8 }}>
+            <Text style={{ fontSize: 30, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1 }}>03</Text>
+            <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', marginTop: 6 }}>它自己认路</Text>
+            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>歌走手表、记录转 FIT、照片认成绩。已传过的跳过。</Text>
+        </Box>
+
+        <Text style={{ fontSize: 20, color: '#A3AFDA', paddingLeft: 12, paddingRight: 20 }}>→</Text>
+
+        <Box style={{ flex: 1, flexDirection: 'column', gap: 10 }}>
+            <Text style={{ fontSize: 30, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#334EAC', lineHeight: 1 }}>04</Text>
+            <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', marginTop: 6 }}>送不了就说清</Text>
+            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>「没插手表」不算失败，只算还差一步——并告诉你差哪一步。</Text>
+        </Box>
+    </Box>
+
+    <Box style={{ marginTop: 30 }}>
+        <CodeBlock
+            code={`ferry 歌.mp3              # 送进手表 Music
+ferry ~/下载              # 先看里面是什么，再分三路送
+ferry 完赛证书.jpg        # 认出日期 / 距离 / 成绩，写进 Connect
+ferry                     # 什么都不给，就把这几种用法再打一遍`}
+            language='bash'
+            width={1160}
+            fontSize={15}
+            theme='github-dark'
+        />
+    </Box>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>05</Text>
+    </Box>
+</Slide>

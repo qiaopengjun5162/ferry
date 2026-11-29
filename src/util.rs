@@ -2,6 +2,18 @@
 
 use crate::model::{UploadReport, VerifyReport};
 
+/// 成绩单上没印起跑时刻时，按早上 8 点算。
+///
+/// 全项目只写这一处。之前填表指引写的是 07:30、真正上传用的是 08:00，
+/// 同一个人同一场比赛，屏幕上和账号里能对不上——这种不一致用户查不出来，
+/// 只会觉得「怎么跟我填的不一样」。
+///
+/// `from_hms_opt(8, 0, 0)` 永远返回 Some；用 `unwrap_or` 而不是 `unwrap`，
+/// 是为了不在「生产代码禁 unwrap」这条硬规矩上开第一个口子。
+pub fn default_start_time() -> chrono::NaiveTime {
+    chrono::NaiveTime::from_hms_opt(8, 0, 0).unwrap_or(chrono::NaiveTime::MIN)
+}
+
 /// 把路径显示得短一点：压缩包里解出来的文件，显示成「包名 › 文件名」，
 /// 而不是一串 /var/folders/... 的临时目录。
 pub fn pretty_path(p: &std::path::Path) -> String {

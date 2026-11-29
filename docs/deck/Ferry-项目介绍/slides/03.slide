@@ -1,0 +1,53 @@
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>少的不是功能，是「你得先知道有这三个地方」</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+    </Box>
+
+    <Box style={{ flexDirection: 'row', gap: 40, marginTop: 34, height: 384 }}>
+        <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Box style={{ flexDirection: 'column', gap: 22 }}>
+                <Text style={{ fontSize: 14, color: '#737FA1', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>现在的做法</Text>
+                <Box style={{ flexDirection: 'column', gap: 22 }}>
+                    <Box style={{ flexDirection: 'column', gap: 4 }}>
+                        <Text style={{ fontSize: 21, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>Garmin Express</Text>
+                        <Text style={{ fontSize: 17, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.55 }}>先让它把表切进另一种模式，能不能用还看运气</Text>
+                    </Box>
+                    <Box style={{ flexDirection: 'column', gap: 4 }}>
+                        <Text style={{ fontSize: 21, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>访达 / 资源管理器</Text>
+                        <Text style={{ fontSize: 17, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.55 }}>自己找 Music 文件夹，自己判断哪些已经传过</Text>
+                    </Box>
+                    <Box style={{ flexDirection: 'column', gap: 4 }}>
+                        <Text style={{ fontSize: 21, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>网页版 Connect</Text>
+                        <Text style={{ fontSize: 17, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.55 }}>成绩单要一项一项手填，手机 App 里连入口都没有</Text>
+                    </Box>
+                </Box>
+            </Box>
+            <Text style={{ fontSize: 18, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>三处都卡一次，多数人会以为「这表不支持」。</Text>
+        </Box>
+
+        <Box style={{ width: 1, background: '#D4D7E0' }} />
+
+        <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Box style={{ flexDirection: 'column', gap: 22 }}>
+                <Text style={{ fontSize: 14, color: '#2A5E96', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>用 FERRY</Text>
+                <Box style={{ flexDirection: 'column', gap: 16 }}>
+                    <Text style={{ fontSize: 30, fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', lineHeight: 1.35 }}>ferry ~/下载</Text>
+                    <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.75 }}>它先看里面是什么，再决定往哪儿送；<br />已经传过的不重复传；<br />送不了就当场说清还差哪一步。</Text>
+                </Box>
+            </Box>
+            <Text style={{ fontSize: 18, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>你不需要先知道佳明把这件事拆成了几套界面。</Text>
+        </Box>
+    </Box>
+
+    <Box style={{ background: '#334EAC', borderRadius: 8, paddingTop: 18, paddingBottom: 18, paddingLeft: 28, paddingRight: 28, marginTop: 32 }}>
+        <Text style={{ fontSize: 20, color: '#FFFFFF', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>
+            <span style={{ fontWeight: 'bold' }}>结论：</span>它省掉的不是步骤，是「你得先知道有这几个地方」。
+        </Text>
+    </Box>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>03</Text>
+    </Box>
+</Slide>

@@ -1,0 +1,43 @@
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>谁在用它</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+    </Box>
+
+    <Box style={{ flexDirection: 'row', gap: 24, marginTop: 32, height: 372, alignItems: 'flex-end' }}>
+        <Box style={{ flex: 1, height: 372, border: '1px solid #D4D7E0', borderRadius: 8, padding: 26, flexDirection: 'column', justifyContent: 'space-between', background: '#FBFBFB' }}>
+            <Text style={{ fontSize: 14, color: '#737FA1', letterSpacing: '0.14em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>处境 一</Text>
+            <Box style={{ flexDirection: 'column', gap: 12 }}>
+                <Text style={{ fontSize: 22, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', lineHeight: 1.4 }}>表是 Music 版，<br />歌却一直没进去</Text>
+                <Text style={{ fontSize: 17, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65 }}>买的时候冲着能听歌，用的时候发现要装 Express、要切模式、要自己拖文件。三次里有一次失败，就不想再弄。</Text>
+            </Box>
+        </Box>
+
+        <Box style={{ flex: 1, height: 330, border: '1px solid #D4D7E0', borderRadius: 8, padding: 26, flexDirection: 'column', justifyContent: 'space-between', background: '#FBFBFB' }}>
+            <Text style={{ fontSize: 14, color: '#737FA1', letterSpacing: '0.14em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>处境 二</Text>
+            <Box style={{ flexDirection: 'column', gap: 12 }}>
+                <Text style={{ fontSize: 22, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', lineHeight: 1.4 }}>跑完只留下一个 GPX</Text>
+                <Text style={{ fontSize: 17, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65 }}>用手机 App 记的步，想在表上复盘那段配速，导出的文件却不知道往哪儿放。</Text>
+            </Box>
+        </Box>
+
+        <Box style={{ flex: 1, height: 350, border: '1px solid #D4D7E0', borderRadius: 8, padding: 26, flexDirection: 'column', justifyContent: 'space-between', background: '#FBFBFB' }}>
+            <Text style={{ fontSize: 14, color: '#737FA1', letterSpacing: '0.14em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>处境 三</Text>
+            <Box style={{ flexDirection: 'column', gap: 12 }}>
+                <Text style={{ fontSize: 22, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', lineHeight: 1.4 }}>成绩单躺在相册里</Text>
+                <Text style={{ fontSize: 17, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65 }}>比赛跑完了、证书在手，Connect 里却没有这一场。手机 App 里翻遍也找不到手动添加的入口。</Text>
+            </Box>
+        </Box>
+    </Box>
+
+    <Box style={{ background: '#334EAC', borderRadius: 8, paddingTop: 18, paddingBottom: 18, paddingLeft: 28, paddingRight: 28, marginTop: 32 }}>
+        <Text style={{ fontSize: 20, color: '#FFFFFF', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>
+            <span style={{ fontWeight: 'bold' }}>共同点：</span>都不是不会用，是佳明把同一件事拆到了三个地方。
+        </Text>
+    </Box>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>04</Text>
+    </Box>
+</Slide>

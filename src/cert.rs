@@ -699,15 +699,28 @@ pub fn render_fill_guide(certs: &[Certificate]) -> String {
     out.push_str(&format!("  {}\n\n", manual::WEB_FILL_STEPS));
     out.push_str("  类型选「跑步」，下面每组数字对应一次「保存」：\n\n");
     for (i, c) in pending.iter().enumerate() {
-        let start = c
-            .start_time
-            .map(|t| t.format("%H:%M").to_string())
-            .unwrap_or_else(|| "07:30".to_string());
+        // 没印起跑时刻就按项目的统一默认值，别在这儿另写一个字面量
+        let (start, guessed) = match c.start_time {
+            Some(t) => (t.format("%H:%M").to_string(), false),
+            None => (
+                crate::util::default_start_time()
+                    .format("%H:%M")
+                    .to_string(),
+                true,
+            ),
+        };
         out.push_str(&format!("  【{}】{}\n", i + 1, c.race));
+        // 「（按默认）」四个字很重要：不然用户会以为这是从成绩单上认出来的
+        let mark = if guessed {
+            "（没印，按默认）"
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "       日期 {} ｜ 开始 {} ｜ 距离 {:.2} km ｜ 时长 {}\n",
+            "       日期 {} ｜ 开始 {}{} ｜ 距离 {:.2} km ｜ 时长 {}\n",
             c.date.format("%Y-%m-%d"),
             start,
+            mark,
             c.km(),
             manual::format_duration(c.duration_secs)
         ));
@@ -1073,5 +1086,27 @@ B11272 20KM 01:37:24 00:24:50
             "上传后要打勾：\n{after}"
         );
         assert!(!after.contains("☐"), "不该还有空勾：\n{after}");
+    }
+    /// 回归：填表指引里的「开始」，必须和真正上传时用的默认值一致。
+    ///
+    /// 之前指引写死 07:30、上传按 08:00，同一场比赛屏幕上和账号里能对不上。
+    /// 这种不一致用户查不出来，只会觉得「怎么跟我填的不一样」。
+    #[test]
+    fn 没印起跑时刻时用统一默认值并标出来() {
+        let mut c = cert_for("榆林马拉松", 18, false);
+        c.start_time = None;
+        let guide = render_fill_guide(&[c]);
+
+        let expect = crate::util::default_start_time()
+            .format("%H:%M")
+            .to_string();
+        assert!(
+            guide.contains(&expect),
+            "要用项目统一的默认值 {expect}：\n{guide}"
+        );
+        assert!(
+            guide.contains("按默认"),
+            "要说明这个时间不是从成绩单认出来的：\n{guide}"
+        );
     }
 }

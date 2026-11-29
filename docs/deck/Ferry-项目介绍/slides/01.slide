@@ -1,0 +1,16 @@
+<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'space-between' }}>
+    <Box style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>GARMIN · 本地命令 · v0.2.0</Text>
+        <Text style={{ fontSize: 14, color: '#60709B', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>FER</Text>
+    </Box>
+
+    <Box style={{ flexDirection: 'column', gap: 20 }}>
+        <Text style={{ fontSize: 96, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.08 }}>Ferry · 渡</Text>
+        <Text style={{ fontSize: 40, fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#A3AFDA', lineHeight: 1.3 }}>把电脑上的东西送进佳明</Text>
+    </Box>
+
+    <Box style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', borderTop: '1px solid #1B2A5C', paddingTop: 20 }}>
+        <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>2026-11-29</Text>
+        <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>一个命令 · 没有账号 · 没有云端</Text>
+    </Box>
+</Slide>

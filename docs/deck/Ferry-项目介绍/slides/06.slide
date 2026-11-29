@@ -1,0 +1,19 @@
+<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif", marginBottom: 34 }}>现在的真实状态</Text>
+
+    <Box style={{ flexDirection: 'column', gap: 6 }}>
+        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.28 }}>113 条测试，全过。</Text>
+        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.28, paddingLeft: 72 }}>真设备，0 次。</Text>
+    </Box>
+
+    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 44, marginBottom: 30 }} />
+
+    <Text style={{ fontSize: 19, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.75, maxWidth: 760 }}>
+        两条马拉松到现在还没进 Connect。不是因为写不出来——是这条路上每一段都写好了，但没有一段在真的账号、真的手表上跑过。
+    </Text>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>06</Text>
+    </Box>
+</Slide>

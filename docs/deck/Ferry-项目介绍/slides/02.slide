@@ -1,0 +1,60 @@
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>一条命令，四种东西</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+    </Box>
+
+    <Box style={{ flexDirection: 'row', gap: 48, marginTop: 32 }}>
+        <Box style={{ width: 372, background: '#041133', borderRadius: 8, padding: 36, flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>它是什么</Text>
+            <Box style={{ flexDirection: 'column', gap: 14 }}>
+                <Text style={{ fontSize: 46, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.15 }}>一个命令</Text>
+                <Text style={{ fontSize: 19, color: '#A3AFDA', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>ferry &lt;东西&gt;</Text>
+            </Box>
+            <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>不用开 App，不用登网页，<br />不用先想「这个该放哪儿」。</Text>
+        </Box>
+
+        <Box style={{ flex: 1, flexDirection: 'column' }}>
+            <Box style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', paddingBottom: 14, borderBottom: '1px solid #D4D7E0' }}>
+                <Box style={{ flexDirection: 'column', gap: 4 }}>
+                    <Text style={{ fontSize: 21, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>歌</Text>
+                    <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>mp3 · flac · m4a</Text>
+                </Box>
+                <Text style={{ fontSize: 18, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", textAlign: 'right' }}>去重后写进手表 Music</Text>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', paddingBottom: 14, paddingTop: 18, borderBottom: '1px solid #D4D7E0' }}>
+                <Box style={{ flexDirection: 'column', gap: 4 }}>
+                    <Text style={{ fontSize: 21, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>跑步记录</Text>
+                    <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>gpx · tcx · zip</Text>
+                </Box>
+                <Text style={{ fontSize: 18, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", textAlign: 'right' }}>转成 FIT，写进手表历史</Text>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', paddingBottom: 14, paddingTop: 18, borderBottom: '1px solid #D4D7E0' }}>
+                <Box style={{ flexDirection: 'column', gap: 4 }}>
+                    <Text style={{ fontSize: 21, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>成绩单照片</Text>
+                    <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>jpg · png</Text>
+                </Box>
+                <Text style={{ fontSize: 18, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", textAlign: 'right' }}>本机认日期 / 距离 / 成绩<br />写进 Connect</Text>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', paddingTop: 18 }}>
+                <Box style={{ flexDirection: 'column', gap: 4 }}>
+                    <Text style={{ fontSize: 21, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>一个文件夹</Text>
+                    <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>混装也行</Text>
+                </Box>
+                <Text style={{ fontSize: 18, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", textAlign: 'right' }}>先看里面是什么，再分三路送</Text>
+            </Box>
+        </Box>
+    </Box>
+
+    <Text style={{ fontSize: 21, color: '#203988', marginTop: 30, fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65 }}>
+        除了这四样，它一概不接——<span style={{ color: '#334EAC', fontWeight: 'bold' }}>塞不进「送进佳明」的功能，就是另一个产品。</span>
+    </Text>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>02</Text>
+    </Box>
+</Slide>

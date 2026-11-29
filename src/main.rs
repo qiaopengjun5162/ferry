@@ -17,14 +17,6 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// 成绩单上没印起跑时刻时，按早上 8 点算。
-///
-/// `from_hms_opt(8, 0, 0)` 永远返回 Some；这里用 `unwrap_or` 而不是 `unwrap`，
-/// 是为了不在「生产代码禁 unwrap」这条硬规矩上开第一个口子。
-fn default_start_time() -> chrono::NaiveTime {
-    chrono::NaiveTime::from_hms_opt(8, 0, 0).unwrap_or(chrono::NaiveTime::MIN)
-}
-
 /// 要上传、但本机还没登录时，当场问一次账号密码。
 ///
 /// 理由很简单：让人为了传两张成绩单，先记住第二条命令、再回来重跑一次，
@@ -494,7 +486,7 @@ fn real_main() -> Result<()> {
                             }
                         }
 
-                        let t = c.start_time.unwrap_or_else(default_start_time);
+                        let t = c.start_time.unwrap_or_else(ferry::util::default_start_time);
                         let act = ferry::connect::ManualActivity {
                             name: c.race.clone(),
                             start_local: c.date.and_time(t),
@@ -1047,7 +1039,7 @@ fn ship_certs(
                 continue;
             }
         }
-        let t = c.start_time.unwrap_or_else(default_start_time);
+        let t = c.start_time.unwrap_or_else(ferry::util::default_start_time);
         let act = ferry::connect::ManualActivity {
             name: c.race.clone(),
             start_local: c.date.and_time(t),
