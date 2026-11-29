@@ -274,6 +274,22 @@ fn pick_distance(rows: &[String]) -> Option<f64> {
     // 所以先判断有没有分段表，再决定要不要相信带时间的距离行。
     let split_table = has_split_table(rows);
 
+    // 0. 「项目：半程组」这一行最可靠：距离就是赛项本身，不会被分段表带偏。
+    //    鄂尔多斯那证书的分段表里「5公里」和它的计时被分到了两行，光看那行
+    //    就是个没有时间的 5 公里，整场比赛于是被读成 5 公里。
+    for row in rows {
+        let l = row.to_lowercase();
+        if !(l.contains("项目") || l.contains("event")) {
+            continue;
+        }
+        if is_full(&l) {
+            return Some(42_195.0);
+        }
+        if is_half(&l) {
+            return Some(21_097.5);
+        }
+    }
+
     // 1. 明确写了「42.195 公里」
     for row in rows {
         // 「平均时速 11.24km/h」「平均配速 00:05:21/km」里也有 km，
@@ -281,7 +297,9 @@ fn pick_distance(rows: &[String]) -> Option<f64> {
         if is_speed_or_pace(row) || is_split_row(row) {
             continue;
         }
-        if split_table && count_clocks(row) > 0 {
+        if split_table && (count_clocks(row) > 0 || is_bare_round_distance(row)) {
+            // 分段表的途中点：有的带时间、有的只剩一个「5公里」。
+            // 后者不算比赛距离——宁可报「没认出距离」，也别把全马记成 5 公里。
             continue;
         }
         if contains_any(row, &["公里", "km", "千米"]) {
@@ -294,14 +312,12 @@ fn pick_distance(rows: &[String]) -> Option<f64> {
     }
     // 2. 写了项目名（全程 / 半程优先，免得「全程」里也含「程」）
     for row in rows {
-        let l = row.to_lowercase();
-        if l.contains("全程") || l.contains("全马") || l.contains("full marathon") {
+        if is_full(&row.to_lowercase()) {
             return Some(42_195.0);
         }
     }
     for row in rows {
-        let l = row.to_lowercase();
-        if l.contains("半程") || l.contains("半马") || l.contains("half marathon") {
+        if is_half(&row.to_lowercase()) {
             return Some(21_097.5);
         }
     }
@@ -352,6 +368,36 @@ fn is_speed_or_pace(row: &str) -> bool {
 fn is_split_row(row: &str) -> bool {
     let l = row.to_lowercase();
     l.contains("分段") || l.contains("split") || l.contains("终点") || l.contains("finish")
+}
+
+fn is_full(l: &str) -> bool {
+    l.contains("全程") || l.contains("全马") || l.contains("full marathon")
+}
+
+fn is_half(l: &str) -> bool {
+    l.contains("半程") || l.contains("半马") || l.contains("half marathon")
+}
+
+/// 单独一行的「5公里 / 10km / 20 千米」——分段表的途中点常长这样。
+///
+/// 只在已经确认有分段表时才用：真正的 5 公里、10 公里比赛证书也长这样，
+/// 没有分段表就照常认。两者的区别不在于字面，而在于旁边有没有那张表。
+fn is_bare_round_distance(row: &str) -> bool {
+    let l = row.trim().to_lowercase();
+    let rest = ["公里", "千米", "km"]
+        .iter()
+        .find_map(|unit| l.strip_suffix(unit))
+        .map(str::trim);
+    let Some(num) = rest else {
+        return false;
+    };
+    if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return false;
+    }
+    matches!(
+        num.parse::<f64>().unwrap_or(0.0),
+        5.0 | 10.0 | 15.0 | 20.0 | 25.0 | 30.0 | 35.0 | 40.0
+    )
 }
 
 fn pick_race(rows: &[String]) -> Option<String> {
@@ -925,6 +971,66 @@ MARATHON CERTIFICATE
         );
         let c = extract(&r, "x.png", None, None).unwrap();
         assert!((c.km() - 42.195).abs() < 0.01, "{} km", c.km());
+    }
+
+    /// 鄂尔多斯半马的真实证书：分段表里「5公里」和它的计时被分到了两行，
+    /// 那行就只剩一个光秃秃的「5公里」——原来的代码把它当成了整场比赛的距离。
+    #[test]
+    fn 真证书_鄂尔多斯_光秃秃的五公里是分段不是赛程() {
+        let r = rows(
+            "蒙泰・2026
+鄂尔多斯半程马拉松
+姓名： 乔
+项目： 半程组
+枪声成绩： 01:41:09
+净计时成绩： 01:40:49
+分段成绩（Net Split Time）（净计时）
+5公里
+10公里 00:46:58 00:23:42 Gun Time 名
+15公里 01:11:38 00:24:40 性别排名Gender Place
+20公里 01:35:43 00:24:05 Net Time 名
+01:40:49 00:05:06 枪声成绩 305
+赛事总管： RACE DIRECTOR
+王鸿宇 （20269月19日",
+        );
+        let hint = NaiveDate::from_ymd_opt(2026, 9, 19);
+        let c = extract(&r, "ordos.jpg", hint, None).unwrap();
+        assert!(
+            (c.km() - 21.0975).abs() < 1e-6,
+            "半马不是 5 公里：{} km",
+            c.km()
+        );
+        assert_eq!(c.duration_secs, 3600 + 40 * 60 + 49, "要净计时 1:40:49");
+    }
+
+    /// 没有「项目」行时，靠标题里的 half marathon 兜底；
+    /// 途中点「5公里」照样要被排除。
+    #[test]
+    fn 没有项目行也能靠标题认出半马() {
+        let r = rows(
+            "MENGTAI HALF MARATHON 鄂尔多斯半程马拉松
+净计时成绩： 01:40:49
+5公里
+10公里 00:46:58 00:23:42
+15公里 01:11:38 00:24:40
+20公里 01:35:43 00:24:05
+2026年9月19日",
+        );
+        let c = extract(&r, "x.png", None, None).unwrap();
+        assert!((c.km() - 21.0975).abs() < 1e-6, "{} km", c.km());
+    }
+
+    /// 真正的 5 公里比赛证书：没有分段表，那个「5公里」就是赛程本身。
+    #[test]
+    fn 五公里比赛不会被误伤() {
+        let r = rows(
+            "2026城市欢乐跑
+项目：5公里
+净计时成绩 00:25:10
+2026年9月1日",
+        );
+        let c = extract(&r, "x.png", None, None).unwrap();
+        assert!((c.km() - 5.0).abs() < 1e-6, "{} km", c.km());
     }
 
     #[test]
