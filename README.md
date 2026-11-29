@@ -95,6 +95,17 @@ ferry run login
 登录只需一次：佳明的令牌约 18 小时就过期，Ferry 会在到期前自己用 refresh token 续，
 续完写回本机——所以「登录一次就够」不是客套话。长期不用（约一年）才会要求重登。
 
+**传错了怎么办。** 先看清楚要删的是哪一条，再动手：
+
+```bash
+ferry run rm 667520585          # 只列出来，什么都不删
+ferry run rm 667520585 --yes    # 备份详情后删掉
+```
+
+删之前会把那条活动的原始详情存到 `~/.ferry/deleted/<编号>.json`，备份写不下来就不删。
+3 公里以上、15 分钟以上的记录会单独标一句「像真实跑步」——那多半是你真想留的，
+别看走眼。编号从哪来？`ferry run check` 每场都会打印。
+
 ## 为什么要给文件改名
 
 佳明手表有个坑：**某个文件名一旦在手表上出现过**，哪怕你后来删了，
@@ -162,7 +173,7 @@ make clean-help   # 看全部命令
 已经收进 Makefile，不用再手敲。
 
 命令行只有一个入口：参数丢给 `src/route.rs` 认类型，再分给 `ship_music` / `ship_runs` / `ship_certs`。
-`run login / key / check / cert / import / watch / connect / manual` 是内部命令，从帮助里藏起来了，
+`run login / key / check / cert / import / watch / connect / rm / manual` 是内部命令，从帮助里藏起来了，
 但如果需要（比如导不出文件、手动粘文字）仍然可以用 `ferry run --help` 看到。
 
 给接手的人和 AI 的项目纪律写在 [AGENTS.md](AGENTS.md)——包括交互硬规矩、测试要求、

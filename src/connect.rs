@@ -490,6 +490,149 @@ impl Client {
             Err(crate::personal::ReadError::Other(e)) => Err(e),
         }
     }
+
+    /// 读一条活动的详情。删之前必须先读——它是「我要删的到底是不是你以为的那条」
+    /// 唯一的答案来源。
+    pub fn activity(&self, id: i64) -> Result<ActivityCard> {
+        fetch_activity(&self.agent, &self.api_base(), &self.tokens.access_token, id)
+    }
+
+    /// 从 Connect 删掉一条活动。删不掉就报错，不要报成功。
+    pub fn delete_activity(&self, id: i64) -> Result<()> {
+        erase_activity(&self.agent, &self.api_base(), &self.tokens.access_token, id)
+    }
+
+    /// 活动接口的基址。测试用 `FERRY_CONNECT_BASE` 指到假服务器。
+    fn api_base(&self) -> String {
+        match std::env::var("FERRY_CONNECT_BASE") {
+            Ok(b) if !b.trim().is_empty() => b.trim().to_string(),
+            _ => format!("https://connectapi.{}", self.region.domain()),
+        }
+    }
+}
+
+/// 一条活动的身份卡。
+///
+/// 删除是不可逆的，所以动手前先把这几样念给人听：哪天、叫什么、多远、多久、编号几号。
+/// 只留这几项是有意的——佳明的 `isManualActivity` 之类字段区分不出「用户录的」和
+/// 「第三方写进去的」（ferry 自己传的马拉松也是 true），拿它当依据只会误导人。
+#[derive(Clone, Debug)]
+pub struct ActivityCard {
+    pub id: i64,
+    pub name: String,
+    /// 佳明给的本地开始时间原文，形如 `2026-09-01T15:00:00.0`
+    pub start_local: String,
+    pub distance_m: f64,
+    pub duration_secs: f64,
+    /// 原始 JSON，删之前原样备份一份，后悔了还能查
+    pub raw: serde_json::Value,
+}
+
+impl ActivityCard {
+    /// 给人看的一行：`2026-09-01 15:00 · 西安市 跑步 · 0.2886 km · 10:01 · 编号 667520489`
+    pub fn line(&self) -> String {
+        let when: String = self
+            .start_local
+            .chars()
+            .take(16)
+            .collect::<String>()
+            .replace('T', " ");
+        let when = if when.trim().is_empty() {
+            "时间未知".to_string()
+        } else {
+            when
+        };
+        format!(
+            "{} · {} · {} · {} · 编号 {}",
+            when,
+            self.name,
+            crate::activity::model::format_km(self.distance_m),
+            crate::activity::model::format_duration(self.duration_secs.round().max(0.0) as u32),
+            self.id
+        )
+    }
+
+    /// 像不像真跑出来的：3 公里以上、15 分钟以上。
+    /// 只用来在删除前多提醒一句——不是判据，决定权还是人。
+    pub fn looks_like_real_run(&self) -> bool {
+        self.distance_m >= 3000.0 && self.duration_secs >= 900.0
+    }
+}
+
+fn card_from_json(v: &serde_json::Value) -> ActivityCard {
+    let summary = v.get("summaryDTO");
+    let text = |key: &str| -> String {
+        summary
+            .and_then(|s| s.get(key))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let num = |key: &str| -> f64 {
+        summary
+            .and_then(|s| s.get(key))
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0)
+    };
+    let name = v
+        .get("activityName")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("（没有名字）")
+        .to_string();
+    ActivityCard {
+        id: v.get("activityId").and_then(|x| x.as_i64()).unwrap_or(0),
+        name,
+        start_local: text("startTimeLocal"),
+        distance_m: num("distance"),
+        duration_secs: num("duration"),
+        raw: v.clone(),
+    }
+}
+
+fn fetch_activity(agent: &ureq::Agent, base: &str, token: &str, id: i64) -> Result<ActivityCard> {
+    let url = format!(
+        "{}/activity-service/activity/{id}",
+        base.trim_end_matches('/')
+    );
+    let r = with_di_headers(agent.get(&url))
+        .set("Authorization", &format!("Bearer {token}"))
+        .call();
+    match r {
+        Ok(resp) => {
+            let text = resp.into_string().unwrap_or_default();
+            let v = serde_json::from_str(&text)
+                .with_context(|| format!("返回的不是 JSON：{}", truncate(&text, 200)))?;
+            Ok(card_from_json(&v))
+        }
+        Err(ureq::Error::Status(404, _)) => {
+            anyhow::bail!("编号 {id} 在 Connect 里找不到（编号抄错了？）")
+        }
+        Err(ureq::Error::Status(code, _)) if code == 401 || code == 403 => {
+            anyhow::bail!("读不到这条活动（HTTP {code}）：登录态失效了，重跑 ferry run login")
+        }
+        Err(e) => anyhow::bail!("{}", describe(e)),
+    }
+}
+
+fn erase_activity(agent: &ureq::Agent, base: &str, token: &str, id: i64) -> Result<()> {
+    let url = format!(
+        "{}/activity-service/activity/{id}",
+        base.trim_end_matches('/')
+    );
+    match with_di_headers(agent.delete(&url))
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+    {
+        Ok(_) => Ok(()),
+        Err(ureq::Error::Status(404, _)) => {
+            anyhow::bail!("编号 {id} 本来就不在（可能已经被删过了）")
+        }
+        Err(ureq::Error::Status(code, _)) if code == 401 || code == 403 => {
+            anyhow::bail!("删除被拒（HTTP {code}）：登录态失效了，重跑 ferry run login")
+        }
+        Err(e) => anyhow::bail!("删除失败：{}", describe(e)),
+    }
 }
 
 /// 手动添加活动用的数据。佳明的「手动添加」就是这几样：类型、开始时间、距离、时长。
@@ -1315,5 +1458,113 @@ mod refresh_tests {
             "正好卡在 60 秒余量上，按「要续」算——宁可早一点"
         );
         assert!(!needs_refresh(now + 120, now), "还有两分钟，不必急");
+    }
+}
+
+#[cfg(test)]
+mod rm_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// 极简假服务器：按顺序回几个固定响应，顺手把收到的请求行记下来。
+    /// 够用来验证「删的是不是那一条」——这是这个功能唯一真正要紧的事。
+    fn fake_server(
+        responses: Vec<(u16, String)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (status, body) in responses {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0_u8; 8192];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                seen.push(head.lines().next().unwrap_or("").to_string());
+                let resp = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+            seen
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    fn detail_json() -> String {
+        r#"{"activityId":667520489,"activityName":"西安市 跑步",
+            "summaryDTO":{"startTimeLocal":"2026-09-01T15:00:00.0",
+                          "distance":288.6000061035156,"duration":601.0}}"#
+            .to_string()
+    }
+
+    #[test]
+    fn 删的是点名的那个编号() {
+        let (base, handle) = fake_server(vec![(200, detail_json()), (204, String::new())]);
+        let agent = ureq::AgentBuilder::new().build();
+        let card = fetch_activity(&agent, &base, "tok", 667520489).unwrap();
+        assert_eq!(card.id, 667520489);
+        assert_eq!(card.name, "西安市 跑步");
+        assert!((card.distance_m - 288.6).abs() < 0.01);
+        assert!((card.duration_secs - 601.0).abs() < 0.01);
+        assert!(!card.looks_like_real_run(), "288 米不该被当成真实跑步");
+
+        erase_activity(&agent, &base, "tok", 667520489).unwrap();
+
+        let seen = handle.join().unwrap();
+        assert_eq!(
+            seen[0], "GET /activity-service/activity/667520489 HTTP/1.1",
+            "先读详情再删，顺序不能反"
+        );
+        assert_eq!(
+            seen[1],
+            "DELETE /activity-service/activity/667520489 HTTP/1.1"
+        );
+    }
+
+    #[test]
+    fn 编号写错时说找不到而不是删失败() {
+        let (base, _h) = fake_server(vec![(404, "{}".to_string())]);
+        let agent = ureq::AgentBuilder::new().build();
+        let err = fetch_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("找不到"), "实际：{err}");
+    }
+
+    #[test]
+    fn 删一条已经不在的要说人话() {
+        let (base, _h) = fake_server(vec![(404, "{}".to_string())]);
+        let agent = ureq::AgentBuilder::new().build();
+        let err = erase_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("本来就不在"), "实际：{err}");
+    }
+
+    #[test]
+    fn 登录过期时指向登录命令() {
+        let (base, _h) = fake_server(vec![(401, "{}".to_string())]);
+        let agent = ureq::AgentBuilder::new().build();
+        let err = erase_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("ferry run login"), "实际：{err}");
+    }
+
+    #[test]
+    fn 真实跑步会被标出来() {
+        let json = r#"{"activityId":1,"activityName":"兰州新区马拉松",
+            "summaryDTO":{"startTimeLocal":"2026-08-30T07:30:00.0",
+                          "distance":42195.0,"duration":13381.0}}"#;
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        let card = card_from_json(&v);
+        assert!(card.looks_like_real_run());
+        assert_eq!(
+            card.line(),
+            "2026-08-30 07:30 · 兰州新区马拉松 · 42.195 km · 3:43:01 · 编号 1"
+        );
     }
 }

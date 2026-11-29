@@ -152,6 +152,18 @@ enum RunCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// 删掉传错的记录：先列出要删的是哪几条、自动备份详情，加 --yes 才真删
+    Rm {
+        /// 活动编号（`ferry run check` 里打印的那个）
+        #[arg(value_name = "编号", required = true)]
+        ids: Vec<i64>,
+        /// 确认删除。不加这个只预览，什么都不动
+        #[arg(long)]
+        yes: bool,
+        /// 详情备份到哪儿（默认 ~/.ferry/deleted）
+        #[arg(long, value_name = "目录")]
+        backup: Option<PathBuf>,
+    },
     /// 登录 Garmin Connect，把登录态存在本地
     Login {
         /// 账号邮箱；不写就交互式问
@@ -745,6 +757,81 @@ fn real_main() -> Result<()> {
                         activity::manual::WEB_FILL_STEPS,
                         state_dir.join("runs/races-checklist.md").display()
                     );
+                }
+            }
+            RunCmd::Rm { ids, yes, backup } => {
+                let client = ferry::connect::Client::load(&state_dir)?;
+                let dir = backup.unwrap_or_else(|| state_dir.join("deleted"));
+
+                // 先一条条读清楚：读不到的不进删除名单，宁可少删也不要删错
+                let mut cards = Vec::new();
+                for id in &ids {
+                    match client.activity(*id) {
+                        Ok(c) => cards.push(c),
+                        Err(e) => println!("  跳过编号 {id}：{e}"),
+                    }
+                }
+                if cards.is_empty() {
+                    println!("没有可删的记录，什么都没动。");
+                    return Ok(());
+                }
+
+                println!("\n要删的是这几条：");
+                for c in &cards {
+                    let tag = if c.looks_like_real_run() {
+                        "   ⚠ 像真实跑步"
+                    } else {
+                        ""
+                    };
+                    println!("  {}{tag}", c.line());
+                }
+                if cards.iter().any(|c| c.looks_like_real_run()) {
+                    println!(
+                        "\n⚠ 标了「像真实跑步」的那几条（3 公里以上、15 分钟以上），\n  \
+                         删了在 Connect 里就找不回来，也可能是你真正想留的记录。"
+                    );
+                }
+
+                if !yes {
+                    println!("\n现在什么都没删。确认无误就加 --yes 再跑一次：");
+                    let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" ");
+                    println!("  ferry run rm {list} --yes");
+                    return Ok(());
+                }
+
+                let mut ok = 0usize;
+                for c in &cards {
+                    // 先备份，再删。备份写不下来就不删——删是不可逆的，宁可留个原件。
+                    let path = dir.join(format!("{}.json", c.id));
+                    let saved = std::fs::create_dir_all(&dir)
+                        .map_err(|e| format!("建不了备份目录 {}：{e}", dir.display()))
+                        .and_then(|_| {
+                            serde_json::to_string_pretty(&c.raw)
+                                .map_err(|e| format!("备份转不成 JSON：{e}"))
+                        })
+                        .and_then(|text| {
+                            std::fs::write(&path, text)
+                                .map_err(|e| format!("备份写不进去 {}：{e}", path.display()))
+                        });
+                    if let Err(why) = saved {
+                        println!("  ✗ 编号 {}：{why}；没有删", c.id);
+                        continue;
+                    }
+                    match client.delete_activity(c.id) {
+                        Ok(()) => {
+                            ok += 1;
+                            println!("  ✓ 已删 {}", c.line());
+                        }
+                        Err(e) => println!("  ✗ 编号 {}：{e}", c.id),
+                    }
+                }
+                println!(
+                    "\n删掉 {ok}/{} 条。详情备份在：{}",
+                    cards.len(),
+                    dir.display()
+                );
+                if ok < cards.len() {
+                    println!("没删掉的那几条还在 Connect 里，可以再跑一次。");
                 }
             }
             RunCmd::Status => {
