@@ -115,7 +115,9 @@ pub fn dedup_by_content(songs: Vec<Song>) -> (Vec<Song>, usize) {
     let mut removed = 0usize;
     for (_, mut members) in groups {
         if members.len() == 1 {
-            kept.push(members.pop().unwrap());
+            // 只有一首，直接收下。（原来 pop().unwrap()，虽然前面判过长度不会炸，
+            // 但这类「靠上面判过」的 unwrap 正是让全库禁 unwrap 变成一句空话的原因。）
+            kept.append(&mut members);
             continue;
         }
         // 保留规则：优先不带数字前缀 -> 名字短 -> 路径短

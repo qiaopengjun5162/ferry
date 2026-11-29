@@ -24,10 +24,12 @@
 - 提交前跑 `make verify`（格式 + 编译 + `clippy -D warnings` + 全部测试）。这是硬门槛。
 - 改动要**按影响范围验证**：只改文档就别跑全套构建；改了 Rust 代码或 Cargo.toml 才跑 `make verify`。
 - 不要 `cargo clean`（构建产物有环境绑定的 libmtp 绑定，重建很慢）。
-- 生产代码里不写 `unwrap()` / `expect()`；错误用 `?` 和 `.context(...)` 带原因往上传。
+- 生产代码里不写 `unwrap()` / `expect()` / `panic!`；错误用 `?` 和 `.context(...)` 带原因往上传。
+  这条**不是靠自觉**：`src/lib.rs` 和 `src/main.rs` 顶上写了
+  `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]`，
+  `make lint` / `make verify` 会当场报错。测试代码自动放行，随便断言。
   ```
-  注意：现有代码里还有历史遗留的 unwrap，不要为了它做大规模重构。
-  新增代码遵守即可；碰到哪个改哪个。
+  写文档里的规矩模型会忘，写成编译期的 deny 它忘不掉。
   ```
 
 ## 测试

@@ -766,7 +766,7 @@ fn legacy_exchange(
         ("login-url".to_string(), login_url.to_string()),
         ("accepts-mfa-tokens".to_string(), "true".to_string()),
     ];
-    let auth = oauth_header("GET", &preauth, &query, &[], consumer, "", "");
+    let auth = oauth_header("GET", &preauth, &query, &[], consumer, "", "")?;
     let text = agent
         .get(&format!("{preauth}?{}", form_encode(&query)))
         .set("User-Agent", APP_UA)
@@ -799,7 +799,7 @@ fn legacy_exchange(
         consumer,
         &token,
         &secret,
-    );
+    )?;
     let v = read_json(
         agent
             .post(&exchange)
@@ -918,6 +918,10 @@ fn dec(s: &str) -> String {
 /// 生成 OAuth1 的 Authorization 头。
 ///
 /// GET 时把 query 参数算进签名；POST 表单时把 body 参数也算进去（OAuth1 规范要求）。
+///
+/// 返回 Result 只是因为 HMAC 的 `new_from_slice` 签名上写着会失败（长度非法）。
+/// HMAC 实际上接受任意长度密钥，所以这里永远成功；但「永远成功」不该由
+/// `expect` 来断言——那是 panic，用户看到的是程序崩了，不是报错。
 fn oauth_header(
     method: &str,
     url: &str,
@@ -926,7 +930,7 @@ fn oauth_header(
     consumer: &(String, String),
     token: &str,
     token_secret: &str,
-) -> String {
+) -> Result<String> {
     let nonce = format!(
         "{:x}{:x}",
         chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
@@ -968,7 +972,8 @@ fn oauth_header(
     let key = format!("{}&{}", enc(&consumer.1), enc(token_secret));
 
     type HmacSha1 = Hmac<Sha1>;
-    let mut mac = HmacSha1::new_from_slice(key.as_bytes()).expect("HMAC 支持任意长度密钥");
+    let mut mac = HmacSha1::new_from_slice(key.as_bytes())
+        .context("拼 OAuth1 签名时密钥长度不对（正常不会发生）")?;
     mac.update(base.as_bytes());
     let sig = base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
@@ -985,7 +990,7 @@ fn oauth_header(
     if !token.is_empty() {
         header.push_str(&format!(", oauth_token=\"{}\"", enc(token)));
     }
-    header
+    Ok(header)
 }
 
 #[cfg(test)]
@@ -1020,7 +1025,8 @@ mod tests {
             &consumer,
             "",
             "",
-        );
+        )
+        .unwrap();
         for k in [
             "oauth_consumer_key",
             "oauth_nonce",

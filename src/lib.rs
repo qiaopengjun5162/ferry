@@ -8,6 +8,11 @@
 //! 设备层是 `MusicDevice` trait + libmtp 实现，将来换底层库不用动上面三层。
 //! 产品边界与交互硬规矩见仓库根目录的 AGENTS.md、docs/positioning.md。
 
+// 生产代码里禁止 unwrap / expect / panic：写进 AGENTS.md 只是一句软话，
+// 写在 crate 顶上才是每次编译都会当场报错的硬规矩。测试代码要 assert 方便，放行。
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 pub mod activity;
 pub mod cert;
 pub mod config;

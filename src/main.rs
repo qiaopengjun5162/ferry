@@ -1,5 +1,9 @@
 //! 命令行入口。核心逻辑都在 lib 里，这里只负责解析参数、组装、调度。
 
+// 和 lib.rs 同一套硬规矩：生产代码不许 unwrap / expect / panic。
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use ferry::activity::{self, RunLedger};
@@ -11,6 +15,14 @@ use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// 成绩单上没印起跑时刻时，按早上 8 点算。
+///
+/// `from_hms_opt(8, 0, 0)` 永远返回 Some；这里用 `unwrap_or` 而不是 `unwrap`，
+/// 是为了不在「生产代码禁 unwrap」这条硬规矩上开第一个口子。
+fn default_start_time() -> chrono::NaiveTime {
+    chrono::NaiveTime::from_hms_opt(8, 0, 0).unwrap_or(chrono::NaiveTime::MIN)
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -463,10 +475,7 @@ fn real_main() -> Result<()> {
                             }
                         }
 
-                        let t = c
-                            .start_time
-                            .or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0))
-                            .unwrap();
+                        let t = c.start_time.unwrap_or_else(default_start_time);
                         let act = ferry::connect::ManualActivity {
                             name: c.race.clone(),
                             start_local: c.date.and_time(t),
@@ -547,8 +556,16 @@ fn real_main() -> Result<()> {
                     ));
                 }
                 let parse = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d");
-                let earliest = certs.iter().map(|c| c.date).min().unwrap();
-                let latest = certs.iter().map(|c| c.date).max().unwrap();
+                let earliest = certs
+                    .iter()
+                    .map(|c| c.date)
+                    .min()
+                    .context("成绩单里没有可用日期")?;
+                let latest = certs
+                    .iter()
+                    .map(|c| c.date)
+                    .max()
+                    .context("成绩单里没有可用日期")?;
                 let from_d = match from.as_deref() {
                     Some(s) => parse(s).map_err(|_| anyhow::anyhow!("--from 要写成 2026-09-01"))?,
                     None => earliest - chrono::Duration::days(1),
@@ -1010,10 +1027,7 @@ fn ship_certs(
                 continue;
             }
         }
-        let t = c
-            .start_time
-            .or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0))
-            .unwrap();
+        let t = c.start_time.unwrap_or_else(default_start_time);
         let act = ferry::connect::ManualActivity {
             name: c.race.clone(),
             start_local: c.date.and_time(t),
