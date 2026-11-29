@@ -381,7 +381,11 @@ fn pick_race(rows: &[String]) -> Option<String> {
         // 04:03:13」粘成一行。它含「马拉松」又够长，原本分最高，直接被当成赛事名
         // 写进 Connect——名字错了比没认出来更难发现，所以这里直接排除而不是扣分：
         // 扣了分它仍可能是唯一候选，照样被选中。
-        let colons = row.matches('：').count() + row.matches(':').count();
+        //
+        // 只数全角冒号。半角的都在时间里（03:46:39），数进去会误伤
+        // 「枪声成绩：03:46:39 2026兰州新区马拉松」——那一行的后半截才是真名字
+        // （赛会名和成绩栏挨得近，被并成了一行）。
+        let colons = row.matches('：').count();
         if colons >= 2 {
             continue;
         }
@@ -392,7 +396,10 @@ fn pick_race(rows: &[String]) -> Option<String> {
         }
     }
     best.map(|(r, _)| {
-        let name = clean_tokens(r);
+        // 赛会名和成绩栏挨得近时会被并成一行：「枪声成绩：03:46:39 2026兰州新区马拉松」。
+        // 名字总在最后一个标签后面，取冒号之后那截再清理。
+        let name_part = r.rsplit('：').next().unwrap_or(r);
+        let name = clean_tokens(name_part);
         // 不少证书把年份单独排成一行（「2026」在赛事名左边），
         // 拼起来才是「2026度小满西安马拉松赛」，不然光看名字不知道哪一届
         match find_year(rows) {
@@ -458,6 +465,9 @@ fn clean_tokens(row: &str) -> String {
         if t.is_empty()
             || looks_garbled(t)
             || t.chars().all(|c| c.is_ascii_digit())
+            // 时间戳（03:46:39）也别混进名字里。它全是数字和冒号，但比纯数字多两个冒号，
+            // 上一条拦不住。
+            || t.chars().all(|c| c.is_ascii_digit() || c == ':')
             || t.chars().all(|c| c.is_ascii_punctuation())
         {
             continue;
@@ -1227,5 +1237,65 @@ B11272 20KM 01:37:24 00:24:50
         ];
         let c = extract(&rows, "xian.jpg", None, None).unwrap();
         assert_eq!(c.race, "2026度小满西安马拉松赛", "该选更完整的：{}", c.race);
+    }
+
+    /// 赛会名和成绩栏挨得近时会被并成一行：「枪声成绩：03:46:39 2026兰州新区马拉松」。
+    /// 上一版把时间里的两个半角冒号也数进「标签行」判据，这一行被判成几列粘连、
+    /// 直接排除，名字只好落到印章的「组委会…海亮」上。名字错比认不出更危险。
+    #[test]
+    fn 成绩栏和赛会名并成一行时取后半截() {
+        let rows = vec![
+            "枪声成绩：03:46:39 2026兰州新区马拉松".to_string(),
+            "兰州新区马拉松组發会 界G9｜回界M②賀阳学校HAILIANG海亮".to_string(),
+            "2026.08.30".to_string(),
+            "42.195公里".to_string(),
+            "净成绩：03:43:01".to_string(),
+        ];
+        let c = extract(&rows, "lzxq.jpg", None, None).unwrap();
+        assert_eq!(c.race, "2026兰州新区马拉松", "名字里混进了标签：{}", c.race);
+        assert!(!c.race.contains(':'), "时间不该进名字：{}", c.race);
+    }
+
+    /// 时间戳不能混进赛事名（clean_tokens 的过滤）。
+    #[test]
+    fn 时间戳不会被当成赛事名的一部分() {
+        let rows = vec![
+            "2026兰州新区马拉松".to_string(),
+            "枪声成绩：03:46:39".to_string(),
+            "2026.08.30".to_string(),
+            "42.195公里".to_string(),
+            "净成绩：03:43:01".to_string(),
+        ];
+        let c = extract(&rows, "lzxq.jpg", None, None).unwrap();
+        assert_eq!(c.race, "2026兰州新区马拉松");
+    }
+
+    /// 年份单独占一行时才该拼；名字里已经有了就别再拼一次。
+    /// 这条用独立的「2026」行——只写在「2026年10月18日」里，find_year 认不出来。
+    #[test]
+    fn 独立的年份行只拼一次() {
+        let rows = vec![
+            "2026".to_string(),
+            "2026西安马拉松赛".to_string(),
+            "2026年10月18日".to_string(),
+            "42.195公里".to_string(),
+            "净计时成绩 03:45:04".to_string(),
+        ];
+        let c = extract(&rows, "xian.jpg", None, None).unwrap();
+        assert_eq!(c.race, "2026西安马拉松赛", "年份拼了两遍：{}", c.race);
+    }
+
+    /// 时间戳混在名字前面（没带全角冒号，所以不会被 rsplit 截掉）时，
+    /// clean_tokens 必须把它丢掉，不能并进赛事名。
+    #[test]
+    fn 时间戳即使不带标签也要丢掉() {
+        let rows = vec![
+            "03:46:39 2026兰州新区马拉松".to_string(),
+            "2026.08.30".to_string(),
+            "42.195公里".to_string(),
+            "净计时成绩 03:43:01".to_string(),
+        ];
+        let c = extract(&rows, "lzxq.jpg", None, None).unwrap();
+        assert_eq!(c.race, "2026兰州新区马拉松", "时间混进名字：{}", c.race);
     }
 }
