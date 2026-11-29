@@ -134,7 +134,9 @@ pub fn extract(
         .iter()
         .find_map(|r| find_date(r))
         .or(date_hint)
-        .context("没认出比赛日期——这张成绩单上没印日期")?;
+        // 只说现象，别乱猜原因：日期可能是没印，也可能是压在红章底下。
+        // 具体怎么补，由调用方（main.rs）给出下一步命令。
+        .context("没认出比赛日期")?;
 
     let duration_secs = pick_duration(rows)
         .context("没认出成绩。成绩单上要有「净计时成绩 3:52:10」或「枪声成绩 3:55:41」")?;

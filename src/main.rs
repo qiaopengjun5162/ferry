@@ -108,7 +108,7 @@ struct Cli {
     #[arg(long, global = true, hide = true)]
     force: bool,
 
-    /// 成绩单上没印日期时，用它补一个（2026-10-18）
+    /// 日期认不出来时补一个（多为日期盖在红章里）（2026-04-19）
     #[arg(long, value_name = "日期", global = true)]
     date: Option<chrono::NaiveDate>,
 
@@ -504,7 +504,20 @@ fn real_main() -> Result<()> {
                             println!("  ✓ {}", one.summary());
                             certs.push(one);
                         }
-                        Err(e) => println!("  ✗ {} —— {e:#}", img.display()),
+                        Err(e) => {
+                            let msg = format!("{e:#}");
+                            println!("  ✗ {} —— {msg}", img.display());
+                            // 证书爱把日期盖在红章底下，红字 OCR 读不出来。认不出日期
+                            // 时得当场告诉人怎么办，不然只知道「没日期」，不知道下一步。
+                            if msg.contains("没认出比赛日期") && date.is_none() {
+                                println!(
+                                    "      很多证书把日期盖在红章里，机器读不出来。\
+                                     查一下官方赛期，补上再跑一次：\n  \
+                                     ferry run cert --date 2026-04-19 --start 07:30 \"{}\"",
+                                    img.display()
+                                );
+                            }
+                        }
                     }
                 }
 
