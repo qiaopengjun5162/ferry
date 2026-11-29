@@ -115,6 +115,10 @@ struct Cli {
     /// 成绩单上没印起跑时间时，用它补一个（07:30）
     #[arg(long, value_name = "时刻", global = true)]
     start: Option<chrono::NaiveTime>,
+
+    /// 赛事名认错了时用它覆盖（标题竖排的证书常见）（2026嘉峪关长城马拉松）
+    #[arg(long, value_name = "名称", global = true)]
+    race: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -449,6 +453,15 @@ fn real_main() -> Result<()> {
                 let (date, start) = (cli.date, cli.start);
                 let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
 
+                // 竖排标题的证书，识别器只能捡到「嘉峪关」「长城马拉松」这样的碎片，
+                // 拼不出完整名字。给了 --race 就以人给的为准，别让机器猜的名字
+                // 写进 Connect——名字错了比没认出来更难发现。
+                let fix_race = |c: &mut ferry::cert::Certificate| {
+                    if let Some(name) = &cli.race {
+                        c.race = name.clone();
+                    }
+                };
+
                 // 只上传、不给图时先把清单刷一遍：清单是本地的，用不着登录。
                 // 把「先登录」挡在前面，会让人打开清单看到的还是上一次的填表路径。
                 if upload && !dry_run && images.is_empty() && text.is_none() {
@@ -474,7 +487,7 @@ fn real_main() -> Result<()> {
                         .map(|l| l.trim().to_string())
                         .filter(|l| !l.is_empty())
                         .collect();
-                    let one = match ferry::cert::extract(&rows, &short_name(t), date, start) {
+                    let mut one = match ferry::cert::extract(&rows, &short_name(t), date, start) {
                         Ok(v) => v,
                         Err(e) => {
                             let msg = format!("{e:#}");
@@ -487,6 +500,7 @@ fn real_main() -> Result<()> {
                             return Err(e);
                         }
                     };
+                    fix_race(&mut one);
                     println!("认出：{}", one.summary());
                     certs.push(one);
                 }
@@ -500,7 +514,8 @@ fn real_main() -> Result<()> {
                     }
                     let rows = ferry::cert::group_rows(&lines);
                     match ferry::cert::extract(&rows, &short_name(img), date, start) {
-                        Ok(one) => {
+                        Ok(mut one) => {
+                            fix_race(&mut one);
                             println!("  ✓ {}", one.summary());
                             certs.push(one);
                         }

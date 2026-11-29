@@ -376,3 +376,38 @@ fn check_without_any_channel_names_both_ways() {
     assert!(t.contains("ferry run login"), "第一条路是登录：{t}");
     assert!(t.contains("Personal API Key"), "第二条路是官方密钥：{t}");
 }
+
+/// 竖排标题的证书，识别器只拣得到碎片（「长城马拉松嘉峪关」这种顺序都乱的）。
+/// `--race` 给了就以人给的为准——名字错了比没认出来更难发现，因为
+/// Connect 里看着像真的，没人会再去核。
+#[test]
+fn race_flag_overrides_what_the_reader_guessed() {
+    let s = Sandbox::new("cert-race");
+    let f = s.dir("cert").join("jyg.txt");
+    std::fs::write(
+        &f,
+        "参赛号码：比赛项目：马拉松枪声成绩：04:03:13\n\
+         2026年6月21日\n\
+         42.195公里\n\
+         净计时成绩 04:00:44\n",
+    )
+    .unwrap();
+
+    let o = s.ferry_args(&[
+        "run",
+        "cert",
+        "--dry-run",
+        "--text",
+        f.to_str().unwrap(),
+        "--race",
+        "2026嘉峪关长城马拉松",
+    ]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("2026嘉峪关长城马拉松"), "该用给的名称：{t}");
+    assert!(
+        !t.contains("参赛号码：比赛项目"),
+        "机器猜的标签串不该出现：{t}"
+    );
+}

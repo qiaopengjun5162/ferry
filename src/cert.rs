@@ -377,6 +377,14 @@ fn pick_race(rows: &[String]) -> Option<String> {
         if is_project_only {
             continue;
         }
+        // 横排三列的证书，OCR 会把「参赛号码：」「比赛项目：马拉松」「枪声成绩：
+        // 04:03:13」粘成一行。它含「马拉松」又够长，原本分最高，直接被当成赛事名
+        // 写进 Connect——名字错了比没认出来更难发现，所以这里直接排除而不是扣分：
+        // 扣了分它仍可能是唯一候选，照样被选中。
+        let colons = row.matches('：').count() + row.matches(':').count();
+        if colons >= 2 {
+            continue;
+        }
         let score = race_score(row);
         match best {
             Some((_, b)) if b >= score => {}
@@ -1162,5 +1170,62 @@ B11272 20KM 01:37:24 00:24:50
             guide.contains("按默认"),
             "要说明这个时间不是从成绩单认出来的：\n{guide}"
         );
+    }
+
+    /// 横排三列的证书，OCR 会把「参赛号码：」「比赛项目：马拉松」「枪声成绩：
+    /// 04:03:13」粘成一行。那行含「马拉松」又够长，原本得分最高，会被当成赛事名
+    /// 写进 Connect。名字错了比没认出来更难发现——宁可用占位名让人来补。
+    #[test]
+    fn 三列标签粘成一行时不算赛事名() {
+        let rows = vec![
+            "参赛号码：比赛项目：马拉松枪声成绩：04:03:13".to_string(),
+            "2026年6月21日".to_string(),
+            "42.195公里".to_string(),
+            "净计时成绩 04:00:44".to_string(),
+        ];
+        let c = extract(&rows, "jyg.jpg", None, None).unwrap();
+        assert_eq!(c.race, "马拉松", "标签串不能当名字，宁可给占位：{}", c.race);
+        assert!(!c.race.contains('：'), "名字里不该有冒号：{}", c.race);
+    }
+
+    /// 正常的赛事名只有一个冒号都没有，不能被上面的规则误伤。
+    #[test]
+    fn 正常赛事名不会被冒号规则排除() {
+        let rows = vec![
+            "2026度小满西安马拉松赛".to_string(),
+            "2026年10月18日".to_string(),
+            "42.195公里".to_string(),
+            "净计时成绩 03:45:04".to_string(),
+        ];
+        let c = extract(&rows, "xian.jpg", None, None).unwrap();
+        assert_eq!(c.race, "2026度小满西安马拉松赛");
+    }
+
+    /// 名字里已经带了年份，就别再拼一遍——不然会变成「20262026西安马拉松」。
+    #[test]
+    fn 名字里已有年份时不再重复拼() {
+        let rows = vec![
+            "2026西安马拉松赛".to_string(),
+            "2026年10月18日".to_string(),
+            "42.195公里".to_string(),
+            "净计时成绩 03:45:04".to_string(),
+        ];
+        let c = extract(&rows, "xian.jpg", None, None).unwrap();
+        assert_eq!(c.race, "2026西安马拉松赛", "年份被拼了两遍：{}", c.race);
+        assert_eq!(c.race.matches("2026").count(), 1, "{}", c.race);
+    }
+
+    /// 一长一短两个候选时选长的（「度小满西安马拉松赛」比「西安马拉松赛」完整）。
+    #[test]
+    fn 赛事名选更完整的那条() {
+        let rows = vec![
+            "西安马拉松赛".to_string(),
+            "2026度小满西安马拉松赛".to_string(),
+            "2026年10月18日".to_string(),
+            "42.195公里".to_string(),
+            "净计时成绩 03:45:04".to_string(),
+        ];
+        let c = extract(&rows, "xian.jpg", None, None).unwrap();
+        assert_eq!(c.race, "2026度小满西安马拉松赛", "该选更完整的：{}", c.race);
     }
 }
