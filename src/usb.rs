@@ -56,16 +56,28 @@ pub fn diagnose(listing: &str) -> Verdict {
 }
 
 /// 问一句系统：现在插着什么 USB 设备。
+///
+/// 命令失败时 stdout 是空的，`diagnose("")` 自然落到 Unknown，
+/// 所以这里不必再单独判一次退出码——少一个分支，就少一处测不到的地方。
 pub fn scan() -> Verdict {
+    scan_with(|| {
+        let out = Command::new("ioreg")
+            .args(["-p", "IOUSB", "-l", "-w", "0"])
+            .output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    })
+}
+
+/// 把「真的去跑命令」这一步抽出来，好让判断本身能被测试咬住。
+/// `read` 返回 None 表示读不到（命令没装、没权限、不是 macOS）。
+fn scan_with(read: impl FnOnce() -> Option<String>) -> Verdict {
     if !cfg!(target_os = "macos") {
         return Verdict::Unknown;
     }
-    match Command::new("ioreg")
-        .args(["-p", "IOUSB", "-l", "-w", "0"])
-        .output()
-    {
-        Ok(o) if o.status.success() => diagnose(&String::from_utf8_lossy(&o.stdout)),
-        _ => Verdict::Unknown,
+    match read() {
+        Some(text) => diagnose(&text),
+        None => Verdict::Unknown,
     }
 }
 
@@ -141,6 +153,28 @@ mod tests {
           \"idVendor\" = 2334
 ";
         assert_eq!(diagnose(listing), Verdict::GarminPresent);
+    }
+
+    #[test]
+    fn 读不到系统信息时说不知道而不是猜() {
+        // ioreg 没装、没权限、超时——都走这一条
+        assert_eq!(scan_with(|| None), Verdict::Unknown);
+    }
+
+    #[test]
+    fn 读到什么就按什么判断() {
+        // 这一步同时咬住两件事：非 macOS 的早退分支，和「读到文本就交给 diagnose」
+        assert_eq!(
+            scan_with(|| Some(
+                "+-o IOUSBHostDevice@1  <class IOUSBHostDevice, id 0x1>\n \"idVendor\" = 2334"
+                    .into()
+            )),
+            Verdict::GarminPresent
+        );
+        assert_eq!(
+            scan_with(|| Some(ONLY_CONTROLLERS.into())),
+            Verdict::NoDevice
+        );
     }
 
     #[test]
