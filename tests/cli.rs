@@ -341,3 +341,38 @@ fn check_uses_login_session_when_no_api_key() {
         "编号要打出来，方便人去网页上对：{t}"
     );
 }
+
+/// 还没有成绩单就想核对：先说清下一步是去识别，别让人对着空结果发呆。
+#[test]
+fn check_without_certs_points_to_cert_first() {
+    let s = Sandbox::new("check-nocerts");
+    let o = s.ferry_args(&["run", "check"]);
+    let t = text(&o);
+
+    assert!(!o.status.success(), "没东西可核对就该失败退出：{t}");
+    assert!(t.contains("还没有成绩单记录"), "{t}");
+    assert!(t.contains("ferry run cert"), "要给出下一条命令：{t}");
+}
+
+/// 既没登录、也没配密钥：两条路都要摆出来。
+///
+/// 只甩一句「还没配置密钥」等于把另一条（登录一次）藏了——而登录本来
+/// 就是写入时必经的那一步，多数人手上已经有了。
+#[test]
+fn check_without_any_channel_names_both_ways() {
+    let s = Sandbox::new("check-nochannel");
+    let home = s.home();
+    std::fs::create_dir_all(home.join(".ferry/runs")).unwrap();
+    std::fs::write(
+        home.join(".ferry/runs/races.json"),
+        r#"[{"race":"某马拉松","date":"2026-09-26","distance_m":42195.0,"duration_secs":12602}]"#,
+    )
+    .unwrap();
+
+    let o = s.ferry_args(&["run", "check"]);
+    let t = text(&o);
+
+    assert!(!o.status.success(), "{t}");
+    assert!(t.contains("ferry run login"), "第一条路是登录：{t}");
+    assert!(t.contains("Personal API Key"), "第二条路是官方密钥：{t}");
+}

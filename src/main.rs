@@ -1387,4 +1387,57 @@ mod tests {
         let line = closing_line(&["歌"], false, false, 3, 0);
         assert!(line.contains("没成的是：歌"), "{line}");
     }
+
+    fn 一张成绩单() -> ferry::cert::Certificate {
+        ferry::cert::Certificate {
+            race: "某马拉松".into(),
+            date: chrono::NaiveDate::from_ymd_opt(2026, 9, 26).unwrap(),
+            start_time: None,
+            distance_m: 42195.0,
+            duration_secs: 12_602,
+            bib: Some("A1234".into()),
+            name: Some("张三".into()),
+            source: "测试".into(),
+            uploaded_at: None,
+            activity_id: None,
+        }
+    }
+
+    #[test]
+    fn 清单目录不存在时会自己建出来() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_checklist(dir.path(), &[一张成绩单()]).unwrap();
+
+        assert!(path.exists(), "{} 该被建出来", path.display());
+        assert!(
+            path.ends_with("runs/races-checklist.md"),
+            "路径变了，文档里写的地址就对不上了：{}",
+            path.display()
+        );
+    }
+
+    /// 清单文件出过事：`run cert --upload` 没登录就提前退出，清单一直停在
+    /// 旧文案（还写着「手机 App 里能加」），用户照着找入口却找不到。
+    /// 修法是「先刷清单再要登录」，所以「重跑会不会整份覆盖」值得钉住。
+    #[test]
+    fn 清单重跑会覆盖掉旧内容() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        std::fs::create_dir_all(state.join("runs")).unwrap();
+        std::fs::write(
+            state.join("runs/races-checklist.md"),
+            "旧文案：在手机 App 的活动页右下角点 +",
+        )
+        .unwrap();
+
+        let path = write_checklist(state, &[一张成绩单()]).unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+
+        assert!(
+            !text.contains("旧文案"),
+            "重跑要整份覆盖，不能新旧混着：{text}"
+        );
+        assert!(text.contains("某马拉松"), "新的那场得写进去：{text}");
+        assert!(text.contains("A1234"), "对账用的参赛号也要在：{text}");
+    }
 }
