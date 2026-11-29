@@ -9,7 +9,7 @@
 
 use crate::activity::manual::{self, ManualRun};
 use crate::activity::model::Sport;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::{NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -327,7 +327,10 @@ fn count_clocks(row: &str) -> usize {
         .filter(|t| {
             let t = t.trim_matches(|c: char| !c.is_ascii_digit() && c != ':');
             let parts: Vec<&str> = t.split(':').collect();
-            parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
         })
         .count()
 }
@@ -404,7 +407,16 @@ fn race_score(row: &str) -> i32 {
         score += 5;
     }
     // 印章上的「××马拉松赛组委会」也含「马拉松赛」，但那是公章不是标题
-    const ORG: [&str; 8] = ["组委会", "委员会", "协会", "公司", "集团", "银行", "主办", "承办"];
+    const ORG: [&str; 8] = [
+        "组委会",
+        "委员会",
+        "协会",
+        "公司",
+        "集团",
+        "银行",
+        "主办",
+        "承办",
+    ];
     if ORG.iter().any(|w| row.contains(w)) || tail.ends_with('会') {
         score -= 30;
     }
@@ -442,7 +454,10 @@ fn clean_tokens(row: &str) -> String {
         {
             continue;
         }
-        let needs_space = out.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())
+        let needs_space = out
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
             && t.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
         if needs_space {
             out.push(' ');
@@ -500,7 +515,11 @@ fn find_hms(row: &str) -> Option<u32> {
     for token in row.split_whitespace() {
         let t = token.trim_matches(|c: char| !c.is_ascii_digit() && c != ':');
         let parts: Vec<&str> = t.split(':').collect();
-        if parts.len() == 3 && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty()) {
+        if parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())
+        {
             let h: u32 = parts[0].parse().ok()?;
             let m: u32 = parts[1].parse().ok()?;
             let s: u32 = parts[2].parse().ok()?;
@@ -517,7 +536,11 @@ fn find_clock(row: &str) -> Option<NaiveTime> {
     for token in row.split_whitespace() {
         let t = token.trim_matches(|c: char| !c.is_ascii_digit() && c != ':');
         let parts: Vec<&str> = t.split(':').collect();
-        if parts.len() == 2 && parts.iter().all(|p| p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit())) {
+        if parts.len() == 2
+            && parts
+                .iter()
+                .all(|p| p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+        {
             let h: u32 = parts[0].parse().ok()?;
             let m: u32 = parts[1].parse().ok()?;
             if h < 24 && m < 60 {
@@ -575,7 +598,12 @@ fn ensure_ocr_bin(home: &Path) -> Result<PathBuf> {
     let src = dir.join("ocr.swift");
     std::fs::write(&src, OCR_SOURCE).context("写识别程序源码失败")?;
 
-    let output = match Command::new("swiftc").args(["-O", "-o"]).arg(&bin).arg(&src).output() {
+    let output = match Command::new("swiftc")
+        .args(["-O", "-o"])
+        .arg(&bin)
+        .arg(&src)
+        .output()
+    {
         Ok(o) => o,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
             "没装 Swift 命令行工具，识别图片这一步用不了。\
@@ -710,9 +738,21 @@ mod tests {
     #[test]
     fn 同一行的标签和数值会拼起来() {
         let lines = vec![
-            Line { y: 0.258, x: 0.302, text: "3:52:10".into() },
-            Line { y: 0.255, x: 0.102, text: "净计时成绩".into() },
-            Line { y: 0.822, x: 0.417, text: "完赛证书".into() },
+            Line {
+                y: 0.258,
+                x: 0.302,
+                text: "3:52:10".into(),
+            },
+            Line {
+                y: 0.255,
+                x: 0.102,
+                text: "净计时成绩".into(),
+            },
+            Line {
+                y: 0.822,
+                x: 0.417,
+                text: "完赛证书".into(),
+            },
         ];
         let rows = group_rows(&lines);
         assert_eq!(rows[0], "完赛证书");
@@ -734,7 +774,11 @@ mod tests {
         );
         let c = extract(&r, "cert.png", None, None).unwrap();
         assert_eq!(c.date, NaiveDate::from_ymd_opt(2026, 9, 20).unwrap());
-        assert_eq!(c.duration_secs, 3 * 3600 + 52 * 60 + 10, "要取净成绩，不是枪声成绩");
+        assert_eq!(
+            c.duration_secs,
+            3 * 3600 + 52 * 60 + 10,
+            "要取净成绩，不是枪声成绩"
+        );
         assert!((c.km() - 42.195).abs() < 0.01);
         assert_eq!(c.start_time, NaiveTime::from_hms_opt(7, 30, 0));
         assert_eq!(c.bib.as_deref(), Some("A10382"));
@@ -779,12 +823,23 @@ MARATHON CERTIFICATE
 终点 FINISH 03:45:04",
         );
         let err = extract(&r, "ximg.jpg", None, None).unwrap_err();
-        assert!(format!("{err:#}").contains("--date"), "要说清怎么补日期：{err:#}");
+        assert!(
+            format!("{err:#}").contains("--date"),
+            "要说清怎么补日期：{err:#}"
+        );
 
         let hint = NaiveDate::from_ymd_opt(2026, 10, 25);
         let c = extract(&r, "ximg.jpg", hint, None).unwrap();
-        assert!((c.km() - 42.195).abs() < 0.01, "不能把时速或分段当距离：{} km", c.km());
-        assert_eq!(c.duration_secs, 3 * 3600 + 45 * 60 + 4, "要取净计时，不是枪时");
+        assert!(
+            (c.km() - 42.195).abs() < 0.01,
+            "不能把时速或分段当距离：{} km",
+            c.km()
+        );
+        assert_eq!(
+            c.duration_secs,
+            3 * 3600 + 45 * 60 + 4,
+            "要取净计时，不是枪时"
+        );
         assert_eq!(c.bib.as_deref(), Some("C23928"), "参赛号别切出个「码：」");
         assert_eq!(c.name.as_deref(), Some("乔鹏军"));
         assert!(c.race.contains("度小满西安马拉松赛"), "赛事名：{}", c.race);
@@ -844,7 +899,11 @@ B11272 20KM 01:37:24 00:24:50
         assert_eq!(c.duration_secs, 3 * 3600 + 30 * 60 + 2);
         assert!((c.km() - 42.195).abs() < 0.01);
         assert_eq!(c.bib.as_deref(), Some("B11272"), "别把分段表的 15KM 当号码");
-        assert_eq!(c.name.as_deref(), Some("乔鹏军"), "别把表头「分段点」当姓名");
+        assert_eq!(
+            c.name.as_deref(),
+            Some("乔鹏军"),
+            "别把表头「分段点」当姓名"
+        );
         assert_eq!(c.race, "2026宝源-金澜榆林马拉松", "印章上的组委会不是标题");
     }
 
@@ -929,8 +988,10 @@ B11272 20KM 01:37:24 00:24:50
 
         mark_uploaded(home.path(), c.date, c.distance_m, Some("123456")).unwrap();
         let after = render_checklist(&load_store(home.path()));
-        assert!(after.contains("✔ 已写入 #123456"), "上传后要打勾：\n{after}");
+        assert!(
+            after.contains("✔ 已写入 #123456"),
+            "上传后要打勾：\n{after}"
+        );
         assert!(!after.contains("☐"), "不该还有空勾：\n{after}");
     }
 }
-

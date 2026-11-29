@@ -73,7 +73,11 @@ pub struct UploadOutcome {
 
 impl UploadOutcome {
     fn new() -> Self {
-        Self { ok: 0, skipped: 0, failed: Vec::new() }
+        Self {
+            ok: 0,
+            skipped: 0,
+            failed: Vec::new(),
+        }
     }
 }
 
@@ -95,12 +99,18 @@ impl Client {
         let text = std::fs::read_to_string(&path).with_context(|| {
             "还没登录佳明账号。先跑一次：ferry run login（登录态只存在本机 ~/.ferry/connect.json）"
         })?;
-        let tokens: Tokens = serde_json::from_str(&text).context("登录态文件损坏，重新 ferry run login")?;
+        let tokens: Tokens =
+            serde_json::from_str(&text).context("登录态文件损坏，重新 ferry run login")?;
         let region = Region::parse(&tokens.region).unwrap_or(Region::Cn);
         if tokens.expires_at > 0 && tokens.expires_at < chrono::Utc::now().timestamp() {
             anyhow::bail!("佳明登录已过期，重新跑一次 ferry run login");
         }
-        Ok(Self { tokens, region, agent: ureq::AgentBuilder::new().build(), path })
+        Ok(Self {
+            tokens,
+            region,
+            agent: ureq::AgentBuilder::new().build(),
+            path,
+        })
     }
 
     /// 走佳明 App 的登录流程，成功后把 token 存在本地。
@@ -127,8 +137,9 @@ impl Client {
         }
         let password = match password {
             Some(p) => p,
-            None => rpassword::prompt_password("佳明密码（输入时不显示）: ")
-                .context("读取密码失败")?,
+            None => {
+                rpassword::prompt_password("佳明密码（输入时不显示）: ").context("读取密码失败")?
+            }
         };
         if password.is_empty() {
             anyhow::bail!("密码不能为空");
@@ -246,8 +257,14 @@ impl Client {
         // 注意票据是一次性的，先试的那条一旦用掉，后试的失败是正常的。
         let consumer = (CONSUMER_KEY.to_string(), CONSUMER_SECRET.to_string());
         let login_url = service;
-        let (access, refresh, expires_in) =
-            exchange_ticket(&agent, domain, &ticket, &login_url, &consumer, &jar.header())?;
+        let (access, refresh, expires_in) = exchange_ticket(
+            &agent,
+            domain,
+            &ticket,
+            &login_url,
+            &consumer,
+            &jar.header(),
+        )?;
 
         let tokens = Tokens {
             region: match region {
@@ -256,7 +273,11 @@ impl Client {
             },
             access_token: access,
             refresh_token: refresh,
-            expires_at: if expires_in > 0 { chrono::Utc::now().timestamp() + expires_in } else { 0 },
+            expires_at: if expires_in > 0 {
+                chrono::Utc::now().timestamp() + expires_in
+            } else {
+                0
+            },
             display_name: email.trim().to_string(),
             consumer_key: consumer.0,
             consumer_secret: consumer.1,
@@ -273,7 +294,12 @@ impl Client {
             let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         }
 
-        Ok(Self { tokens, region, agent, path })
+        Ok(Self {
+            tokens,
+            region,
+            agent,
+            path,
+        })
     }
 
     pub fn region_label(&self) -> &'static str {
@@ -319,11 +345,15 @@ impl Client {
     }
 
     fn upload_bytes(&self, name: &str, bytes: &[u8]) -> Result<UploadResult> {
-        let boundary = format!("----ferry{:x}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0));
+        let boundary = format!(
+            "----ferry{:x}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        );
         let mut body = Vec::with_capacity(bytes.len() + 512);
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         body.extend_from_slice(
-            format!("Content-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n").as_bytes(),
+            format!("Content-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n")
+                .as_bytes(),
         );
         body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
         body.extend_from_slice(bytes);
@@ -341,8 +371,14 @@ impl Client {
                 .agent
                 .post(&url)
                 .set("User-Agent", APP_UA)
-                .set("Authorization", &format!("Bearer {}", self.tokens.access_token))
-                .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
+                .set(
+                    "Authorization",
+                    &format!("Bearer {}", self.tokens.access_token),
+                )
+                .set(
+                    "Content-Type",
+                    &format!("multipart/form-data; boundary={boundary}"),
+                )
                 .send_bytes(&body);
             match r {
                 Ok(resp) => return Ok(classify(&resp.into_string().unwrap_or_default())),
@@ -469,7 +505,10 @@ impl Client {
                 .agent
                 .post(&url)
                 .set("User-Agent", APP_UA)
-                .set("Authorization", &format!("Bearer {}", self.tokens.access_token))
+                .set(
+                    "Authorization",
+                    &format!("Bearer {}", self.tokens.access_token),
+                )
                 .set("Accept", "application/json")
                 .set("Content-Type", "application/json")
                 .send_string(&body.to_string());
@@ -480,7 +519,10 @@ impl Client {
                     let id = id_from(&text);
                     let mut note = match id {
                         Some(id) => format!("已写入，活动编号 {id}"),
-                        None => format!("接口返回成功：{}", text.chars().take(120).collect::<String>()),
+                        None => format!(
+                            "接口返回成功：{}",
+                            text.chars().take(120).collect::<String>()
+                        ),
                     };
                     // 建活动的接口不收描述，得单独补一次；失败不算写入失败
                     if let (Some(id), false) = (id, act.description.trim().is_empty()) {
@@ -531,7 +573,10 @@ impl Client {
             .agent
             .put(&url)
             .set("User-Agent", APP_UA)
-            .set("Authorization", &format!("Bearer {}", self.tokens.access_token))
+            .set(
+                "Authorization",
+                &format!("Bearer {}", self.tokens.access_token),
+            )
             .set("Accept", "application/json")
             .set("Content-Type", "application/json")
             .send_string(&body);
@@ -611,15 +656,18 @@ impl CookieJar {
     }
 
     fn header(&self) -> String {
-        self.0.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+        self.0
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
 /// 换 token 用的 App 身份。DI 端点要 Basic 认证，用户名是 client_id、密码空。
 const DI_CLIENT_ID: &str = "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2";
 const DI_UA: &str = "GCM-Android-5.23";
-const DI_UA_FULL: &str =
-    "com.garmin.android.apps.connectmobile/5.23; ; Google/sdk_gphone64_arm64/google; Android/33; Dalvik/2.1.0";
+const DI_UA_FULL: &str = "com.garmin.android.apps.connectmobile/5.23; ; Google/sdk_gphone64_arm64/google; Android/33; Dalvik/2.1.0";
 
 /// 服务票据换 Bearer token，返回 (access, refresh, expires_in)。
 ///
@@ -663,7 +711,8 @@ fn di_exchange(
         ("service_ticket".to_string(), ticket.to_string()),
         (
             "grant_type".to_string(),
-            "https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket".to_string(),
+            "https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket"
+                .to_string(),
         ),
         ("service_url".to_string(), service_url.to_string()),
     ];
@@ -729,7 +778,10 @@ fn legacy_exchange(
         .unwrap_or_default();
     let oauth1 = parse_kv(&text);
     let token = oauth1.get("oauth_token").cloned().unwrap_or_default();
-    let secret = oauth1.get("oauth_token_secret").cloned().unwrap_or_default();
+    let secret = oauth1
+        .get("oauth_token_secret")
+        .cloned()
+        .unwrap_or_default();
     if token.is_empty() {
         anyhow::bail!("佳明没给 OAuth1 票据：{}", truncate(&text, 160));
     }
@@ -739,7 +791,15 @@ fn legacy_exchange(
         "audience".to_string(),
         "GARMIN_CONNECT_MOBILE_ANDROID_DI".to_string(),
     )];
-    let auth = oauth_header("POST", &exchange, &[], &body_params, consumer, &token, &secret);
+    let auth = oauth_header(
+        "POST",
+        &exchange,
+        &[],
+        &body_params,
+        consumer,
+        &token,
+        &secret,
+    );
     let v = read_json(
         agent
             .post(&exchange)
@@ -780,7 +840,10 @@ fn read_json(r: std::result::Result<ureq::Response, ureq::Error>) -> Result<serd
 fn describe(e: ureq::Error) -> String {
     match e {
         ureq::Error::Status(code, resp) => {
-            format!("HTTP {code}: {}", truncate(&resp.into_string().unwrap_or_default(), 200))
+            format!(
+                "HTTP {code}: {}",
+                truncate(&resp.into_string().unwrap_or_default(), 200)
+            )
         }
         ureq::Error::Transport(t) => t.to_string(),
     }
@@ -788,7 +851,11 @@ fn describe(e: ureq::Error) -> String {
 
 fn truncate(s: &str, n: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= n { s.to_string() } else { chars[..n].iter().collect::<String>() + "…" }
+    if chars.len() <= n {
+        s.to_string()
+    } else {
+        chars[..n].iter().collect::<String>() + "…"
+    }
 }
 
 fn prompt_line(prompt: &str) -> Result<String> {
@@ -860,7 +927,11 @@ fn oauth_header(
     token: &str,
     token_secret: &str,
 ) -> String {
-    let nonce = format!("{:x}{:x}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0), std::process::id());
+    let nonce = format!(
+        "{:x}{:x}",
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
+        std::process::id()
+    );
     let timestamp = chrono::Utc::now().timestamp().to_string();
 
     let mut params: Vec<(String, String)> = vec![
@@ -876,7 +947,11 @@ fn oauth_header(
     params.extend(query.iter().cloned());
     params.extend(body.iter().cloned());
 
-    params.sort_by(|a, b| enc(&a.0).cmp(&enc(&b.0)).then_with(|| enc(&a.1).cmp(&enc(&b.1))));
+    params.sort_by(|a, b| {
+        enc(&a.0)
+            .cmp(&enc(&b.0))
+            .then_with(|| enc(&a.1).cmp(&enc(&b.1)))
+    });
     let param_str = params
         .iter()
         .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
@@ -884,13 +959,21 @@ fn oauth_header(
         .join("&");
 
     let base_url = url.split('?').next().unwrap_or(url);
-    let base = format!("{}&{}&{}", method.to_uppercase(), enc(base_url), enc(&param_str));
+    let base = format!(
+        "{}&{}&{}",
+        method.to_uppercase(),
+        enc(base_url),
+        enc(&param_str)
+    );
     let key = format!("{}&{}", enc(&consumer.1), enc(token_secret));
 
     type HmacSha1 = Hmac<Sha1>;
     let mut mac = HmacSha1::new_from_slice(key.as_bytes()).expect("HMAC 支持任意长度密钥");
     mac.update(base.as_bytes());
-    let sig = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, mac.finalize().into_bytes());
+    let sig = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        mac.finalize().into_bytes(),
+    );
 
     let mut header = format!(
         "OAuth oauth_consumer_key=\"{}\", oauth_nonce=\"{}\", oauth_signature=\"{}\", oauth_signature_method=\"HMAC-SHA1\", oauth_timestamp=\"{}\", oauth_version=\"1.0\"",
@@ -929,7 +1012,15 @@ mod tests {
     fn oauth_header_has_required_fields() {
         let consumer = ("key".to_string(), "secret".to_string());
         let query = vec![("ticket".to_string(), "ST-1".to_string())];
-        let h = oauth_header("GET", "https://example.com/x", &query, &[], &consumer, "", "");
+        let h = oauth_header(
+            "GET",
+            "https://example.com/x",
+            &query,
+            &[],
+            &consumer,
+            "",
+            "",
+        );
         for k in [
             "oauth_consumer_key",
             "oauth_nonce",
@@ -975,7 +1066,10 @@ mod tests {
         assert_eq!(v["summaryDTO"]["duration"], 12602.0);
         assert!(v["metadataDTO"]["autoCalcCalories"].as_bool().unwrap());
         assert!(!v["timeZoneUnitDTO"]["unitKey"].as_str().unwrap().is_empty());
-        assert!(v.get("beginTimestamp").is_none(), "时间戳那是旧写法，别再塞回来");
+        assert!(
+            v.get("beginTimestamp").is_none(),
+            "时间戳那是旧写法，别再塞回来"
+        );
     }
 
     #[test]
@@ -988,7 +1082,10 @@ mod tests {
     #[test]
     fn 时区取出来是佳明要的那种名字() {
         let tz = time_zone();
-        assert!(tz.contains('/'), "要 Asia/Shanghai 这种带斜杠的 IANA 名，拿到 {tz}");
+        assert!(
+            tz.contains('/'),
+            "要 Asia/Shanghai 这种带斜杠的 IANA 名，拿到 {tz}"
+        );
         assert!(!tz.starts_with(':'), "别把 TZ 的冒号前缀带进去：{tz}");
     }
 }

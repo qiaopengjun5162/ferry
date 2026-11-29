@@ -24,7 +24,11 @@ impl SentLog {
                 path.display()
             );
         }
-        Self { path, fingerprints, bad_lines }
+        Self {
+            path,
+            fingerprints,
+            bad_lines,
+        }
     }
 
     /// 上次加载时忽略的坏行数，供调用方展示（正常为 0）。
@@ -68,7 +72,9 @@ impl SentLog {
 
         // 原子写：先写同目录的临时文件，刷盘后再 rename 覆盖。
         // 直接 std::fs::write 是 truncate + 写，进程崩溃在中间会留下半截文件。
-        let tmp = self.path.with_extension(format!("tmp-{}", std::process::id()));
+        let tmp = self
+            .path
+            .with_extension(format!("tmp-{}", std::process::id()));
         std::fs::write(&tmp, &text)
             .with_context(|| format!("写入临时记录失败: {}", tmp.display()))?;
         // 尽力刷盘；不支持 fsync 的平台忽略即可，rename 的原子性仍然有效。

@@ -11,7 +11,11 @@ pub fn pretty_path(p: &std::path::Path) -> String {
         if let Some((pack, file)) = rest.split_once('/') {
             // 目录名是「包名-字节数」，显示时把大小尾巴去掉
             let pack = match pack.rsplit_once('-') {
-                Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => head,
+                Some((head, tail))
+                    if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) =>
+                {
+                    head
+                }
                 _ => pack,
             };
             return format!("{pack} › {file}");
@@ -62,7 +66,10 @@ pub fn print_import_report(o: &crate::activity::ImportOutcome) {
         println!("  …… 还有 {} 次", o.kept.len() - 20);
     }
     if !o.merged.is_empty() {
-        println!("\n合并掉的重复（同一次运动的多份文件）：{} 份", o.merged.len());
+        println!(
+            "\n合并掉的重复（同一次运动的多份文件）：{} 份",
+            o.merged.len()
+        );
         for (a, why) in o.merged.iter().take(5) {
             println!("  - {}  {}", a.brief(), why);
         }
@@ -82,8 +89,12 @@ pub fn print_import_report(o: &crate::activity::ImportOutcome) {
     if !o.written.is_empty() {
         println!("\n文件已经准备好了：{}", o.ready_dir.display());
         println!("两条路，挑一条：");
-        println!("  · 没有数据线：打开 https://connect.garmin.cn ，点右上角的云朵图标 → 导入数据，把这些文件拖进去");
-        println!("  · 有数据线：插上手表（手表上选「文件传输」），把刚才那句话再跑一遍，我直接写进去");
+        println!(
+            "  · 没有数据线：打开 https://connect.garmin.cn ，点右上角的云朵图标 → 导入数据，把这些文件拖进去"
+        );
+        println!(
+            "  · 有数据线：插上手表（手表上选「文件传输」），把刚才那句话再跑一遍，我直接写进去"
+        );
     }
 }
 
@@ -108,7 +119,11 @@ pub fn print_activity_push(rep: &crate::activity::model::ActivityPushReport, tot
 ///
 /// `total` 为本次计划要传的首数，为 0 时不显示「共 N 首」。
 pub fn print_report(rep: &UploadReport, total: usize) {
-    let suffix = if total > 0 { format!("（共 {total} 首）") } else { String::new() };
+    let suffix = if total > 0 {
+        format!("（共 {total} 首）")
+    } else {
+        String::new()
+    };
     println!(
         "完成{}：读回校验一致 {} 首，失败 {} 首，未出现 {} 首，内容不符 {} 首{suffix}",
         if total > 0 { "" } else { "本次传输" },
@@ -145,7 +160,9 @@ pub fn print_verify_report(rep: &VerifyReport) {
         println!("✓ 全部正常：传过的歌都还在手表上，内容也和传上去时一致。");
     }
     for name in &rep.missing {
-        println!("  丢失    {name}（账本记着传过，但手表上找不到——可能被删或换了表，重传会换新名字）");
+        println!(
+            "  丢失    {name}（账本记着传过，但手表上找不到——可能被删或换了表，重传会换新名字）"
+        );
     }
     for (name, detail) in &rep.corrupt {
         println!("  内容不符 {name} —— {detail}（建议用 --force 重传）");

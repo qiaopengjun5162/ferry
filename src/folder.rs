@@ -63,9 +63,15 @@ mod tests {
 
     #[test]
     fn parses_aliases() {
-        assert_eq!(TargetFolder::parse("Podcasts"), Some(TargetFolder::Podcasts));
+        assert_eq!(
+            TargetFolder::parse("Podcasts"),
+            Some(TargetFolder::Podcasts)
+        );
         assert_eq!(TargetFolder::parse("p"), Some(TargetFolder::Podcasts));
-        assert_eq!(TargetFolder::parse("有声书"), Some(TargetFolder::Audiobooks));
+        assert_eq!(
+            TargetFolder::parse("有声书"),
+            Some(TargetFolder::Audiobooks)
+        );
         assert_eq!(TargetFolder::parse("nope"), None);
     }
 

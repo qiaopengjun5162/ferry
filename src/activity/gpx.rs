@@ -11,7 +11,8 @@ use roxmltree::Node;
 use std::path::Path;
 
 pub fn parse_path(path: &Path) -> Result<Activity> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("读不了 {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("读不了 {}", path.display()))?;
     parse_str(&text, path)
 }
 
@@ -35,7 +36,11 @@ pub fn parse_str(text: &str, path: &Path) -> Result<Activity> {
     for pt in trk.descendants().filter(|n| n.tag_name().name() == "trkpt") {
         let lat = pt.attribute("lat").and_then(|v| v.parse::<f64>().ok());
         let lon = pt.attribute("lon").and_then(|v| v.parse::<f64>().ok());
-        let mut tp = TrackPoint { lat, lon, ..Default::default() };
+        let mut tp = TrackPoint {
+            lat,
+            lon,
+            ..Default::default()
+        };
         for child in pt.children().filter(|n| n.is_element()) {
             match child.tag_name().name() {
                 "ele" => tp.altitude = child.text().and_then(|t| t.trim().parse().ok()),
@@ -67,7 +72,9 @@ pub fn parse_str(text: &str, path: &Path) -> Result<Activity> {
                 .and_then(|n| n.text())
                 .and_then(parse_time)
         })
-        .ok_or_else(|| anyhow!("轨迹里没有任何时间戳，佳明没法导入（它靠时间判断这是哪一天的活动）"))?;
+        .ok_or_else(|| {
+            anyhow!("轨迹里没有任何时间戳，佳明没法导入（它靠时间判断这是哪一天的活动）")
+        })?;
 
     // 点按时间排序，防止导出工具乱序
     points.sort_by_key(|p| p.time);
@@ -105,7 +112,11 @@ fn parse_hr(s: &str) -> Option<u8> {
 
 fn parse_u8(s: &str) -> Option<u8> {
     let v: f64 = s.trim().parse().ok()?;
-    if (0.0..=255.0).contains(&v) { Some(v.round() as u8) } else { None }
+    if (0.0..=255.0).contains(&v) {
+        Some(v.round() as u8)
+    } else {
+        None
+    }
 }
 
 pub fn parse_time(s: &str) -> Option<DateTime<Utc>> {
@@ -113,7 +124,11 @@ pub fn parse_time(s: &str) -> Option<DateTime<Utc>> {
     if let Ok(d) = DateTime::parse_from_rfc3339(s) {
         return Some(d.with_timezone(&Utc));
     }
-    for fmt in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"] {
+    for fmt in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+    ] {
         if let Ok(n) = NaiveDateTime::parse_from_str(s, fmt) {
             return Some(guess_utc(n));
         }
@@ -159,7 +174,9 @@ mod tests {
     #[test]
     fn rejects_track_without_time() {
         let text = r#"<gpx><trk><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>"#;
-        let err = parse_str(text, &PathBuf::from("x.gpx")).unwrap_err().to_string();
+        let err = parse_str(text, &PathBuf::from("x.gpx"))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("时间"), "错误要讲清原因: {err}");
     }
 

@@ -167,7 +167,14 @@ pub struct ActivityKey {
 
 impl Activity {
     pub fn new(start: DateTime<Utc>, sport: Sport, kind: SourceKind, source: PathBuf) -> Self {
-        Self { start, sport, points: Vec::new(), summary: Summary::default(), source, kind }
+        Self {
+            start,
+            sport,
+            points: Vec::new(),
+            summary: Summary::default(),
+            source,
+            kind,
+        }
     }
 
     pub fn duration_secs(&self) -> u32 {
@@ -213,7 +220,11 @@ impl Activity {
         if let Some(hr) = self.summary.avg_heart_rate {
             return Some(hr);
         }
-        let hrs: Vec<u32> = self.points.iter().filter_map(|p| p.heart_rate.map(u32::from)).collect();
+        let hrs: Vec<u32> = self
+            .points
+            .iter()
+            .filter_map(|p| p.heart_rate.map(u32::from))
+            .collect();
         if hrs.is_empty() {
             return None;
         }
@@ -228,7 +239,11 @@ impl Activity {
     }
 
     pub fn avg_cadence(&self) -> Option<u8> {
-        let v: Vec<u32> = self.points.iter().filter_map(|p| p.cadence.map(u32::from)).collect();
+        let v: Vec<u32> = self
+            .points
+            .iter()
+            .filter_map(|p| p.cadence.map(u32::from))
+            .collect();
         if v.is_empty() {
             None
         } else {
@@ -245,7 +260,11 @@ impl Activity {
             }
         }
         let km = self.distance_m() / 1000.0;
-        let factor = if self.sport == Sport::Cycling { 0.35 } else { 1.0 };
+        let factor = if self.sport == Sport::Cycling {
+            0.35
+        } else {
+            1.0
+        };
         ((km * 65.0 * factor).round() as u32, true)
     }
 
@@ -275,10 +294,18 @@ impl Activity {
     /// 心率最值钱（GPX 通常没有），其次是轨迹点密度和海拔。
     pub fn quality(&self) -> u32 {
         let mut score = 0;
-        if self.points.iter().any(|p| p.heart_rate.is_some()) || self.summary.avg_heart_rate.is_some() {
+        if self.points.iter().any(|p| p.heart_rate.is_some())
+            || self.summary.avg_heart_rate.is_some()
+        {
             score += 100;
         }
-        score += self.points.iter().filter(|p| p.has_position()).count().min(2000) as u32 / 10;
+        score += self
+            .points
+            .iter()
+            .filter(|p| p.has_position())
+            .count()
+            .min(2000) as u32
+            / 10;
         if self.points.iter().any(|p| p.altitude.is_some()) {
             score += 20;
         }
@@ -319,7 +346,14 @@ impl Activity {
 
 /// 判断两条记录是不是同一次运动。账本里只有三个数（没存整条轨迹），
 /// 所以这个判断必须能只靠「开始时间 + 时长 + 距离」完成。
-pub fn same_run(a_start: i64, a_dur: u32, a_dist: f64, b_start: i64, b_dur: u32, b_dist: f64) -> bool {
+pub fn same_run(
+    a_start: i64,
+    a_dur: u32,
+    a_dist: f64,
+    b_start: i64,
+    b_dur: u32,
+    b_dist: f64,
+) -> bool {
     let dt = (a_start - b_start).abs();
     if dt <= 60
         && a_dur / 10 == b_dur / 10
@@ -395,7 +429,12 @@ mod tests {
     }
 
     fn mk(start: &str, dur: u32, dist: f64) -> Activity {
-        let mut a = Activity::new(at(start), Sport::Running, SourceKind::Tcx, PathBuf::from("x"));
+        let mut a = Activity::new(
+            at(start),
+            Sport::Running,
+            SourceKind::Tcx,
+            PathBuf::from("x"),
+        );
         a.summary.duration_secs = Some(dur);
         a.summary.distance_m = Some(dist);
         a
@@ -420,18 +459,42 @@ mod tests {
 
     #[test]
     fn distance_falls_back_to_haversine() {
-        let mut a = Activity::new(at("2026-11-01T01:00:00Z"), Sport::Running, SourceKind::Gpx, PathBuf::new());
-        a.points.push(TrackPoint { lat: Some(39.9000), lon: Some(116.4000), ..Default::default() });
-        a.points.push(TrackPoint { lat: Some(39.9090), lon: Some(116.4000), ..Default::default() });
+        let mut a = Activity::new(
+            at("2026-11-01T01:00:00Z"),
+            Sport::Running,
+            SourceKind::Gpx,
+            PathBuf::new(),
+        );
+        a.points.push(TrackPoint {
+            lat: Some(39.9000),
+            lon: Some(116.4000),
+            ..Default::default()
+        });
+        a.points.push(TrackPoint {
+            lat: Some(39.9090),
+            lon: Some(116.4000),
+            ..Default::default()
+        });
         let d = a.distance_m();
         assert!((d - 1000.0).abs() < 30.0, "约 1 公里，实际 {d}");
     }
 
     #[test]
     fn duration_uses_summary_then_points() {
-        let mut a = Activity::new(at("2026-11-01T01:00:00Z"), Sport::Running, SourceKind::Gpx, PathBuf::new());
-        a.points.push(TrackPoint { time: Some(at("2026-11-01T01:00:00Z")), ..Default::default() });
-        a.points.push(TrackPoint { time: Some(at("2026-11-01T01:30:00Z")), ..Default::default() });
+        let mut a = Activity::new(
+            at("2026-11-01T01:00:00Z"),
+            Sport::Running,
+            SourceKind::Gpx,
+            PathBuf::new(),
+        );
+        a.points.push(TrackPoint {
+            time: Some(at("2026-11-01T01:00:00Z")),
+            ..Default::default()
+        });
+        a.points.push(TrackPoint {
+            time: Some(at("2026-11-01T01:30:00Z")),
+            ..Default::default()
+        });
         assert_eq!(a.duration_secs(), 1800);
         a.summary.duration_secs = Some(1790);
         assert_eq!(a.duration_secs(), 1790);
@@ -447,7 +510,10 @@ mod tests {
     #[test]
     fn quality_prefers_file_with_heart_rate() {
         let mut with_hr = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
-        with_hr.points.push(TrackPoint { heart_rate: Some(150), ..Default::default() });
+        with_hr.points.push(TrackPoint {
+            heart_rate: Some(150),
+            ..Default::default()
+        });
         let without = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
         assert!(with_hr.quality() > without.quality());
     }

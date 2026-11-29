@@ -56,7 +56,9 @@ const AUDIO: &[&str] = &[
     "mp3", "flac", "m4a", "aac", "wav", "aiff", "aif", "ogg", "opus", "wma", "ape", "m4b",
 ];
 const TRACKS: &[&str] = &["gpx", "tcx", "zip", "fit", "kml"];
-const PICS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "tif", "tiff", "bmp"];
+const PICS: &[&str] = &[
+    "jpg", "jpeg", "png", "heic", "heif", "webp", "tif", "tiff", "bmp",
+];
 
 fn ext_of(p: &Path) -> String {
     p.extension()

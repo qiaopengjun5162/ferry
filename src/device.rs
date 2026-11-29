@@ -11,8 +11,8 @@ use anyhow::{Context, Result};
 use libmtp_rs::chrono::Utc;
 use libmtp_rs::device::raw::detect_raw_devices;
 use libmtp_rs::device::{MtpDevice, StorageSort};
-use libmtp_rs::object::filetypes::Filetype;
 use libmtp_rs::object::Object;
+use libmtp_rs::object::filetypes::Filetype;
 use libmtp_rs::storage::files::FileMetadata;
 use libmtp_rs::storage::{Parent, Storage, StorageType};
 use libmtp_rs::util::{CallbackReturn, HandlerReturn};
@@ -82,7 +82,9 @@ fn readback_hash(
     object_id: u32,
 ) -> std::result::Result<[u8; 32], String> {
     let pool = device.storage_pool();
-    let storage = pool.by_id(storage_id).ok_or_else(|| "无存储，无法读回校验".to_string())?;
+    let storage = pool
+        .by_id(storage_id)
+        .ok_or_else(|| "无存储，无法读回校验".to_string())?;
     let mut hasher = Sha256::new();
     let mut total_read = 0usize;
     let r = storage.get_file_to_handler(object_id, |chunk| {
@@ -148,7 +150,9 @@ impl MusicDevice for LibMtpDevice {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| device.model_name().unwrap_or_else(|_| "Garmin 手表".into()));
 
-        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        device
+            .update_storage(StorageSort::ByFreeSpace)
+            .context("读取手表存储失败")?;
         let storage_id = select_storage(&device)?;
 
         let (total, free, folders) = {
@@ -165,7 +169,10 @@ impl MusicDevice for LibMtpDevice {
                             .files_and_folders(Parent::Folder(id))
                             .into_iter()
                             .filter(|f| !matches!(f.ftype(), Filetype::Folder))
-                            .map(|f| StoredTrack { name: f.name().to_string(), size: f.size() })
+                            .map(|f| StoredTrack {
+                                name: f.name().to_string(),
+                                size: f.size(),
+                            })
                             .collect(),
                         None => Vec::new(),
                     };
@@ -183,7 +190,13 @@ impl MusicDevice for LibMtpDevice {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| name.clone());
 
-        Ok(DeviceInfo { name, serial, total, free, folders })
+        Ok(DeviceInfo {
+            name,
+            serial,
+            total,
+            free,
+            folders,
+        })
     }
 
     fn upload(
@@ -193,7 +206,9 @@ impl MusicDevice for LibMtpDevice {
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<UploadReport> {
         let mut device = open_device()?;
-        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        device
+            .update_storage(StorageSort::ByFreeSpace)
+            .context("读取手表存储失败")?;
         let storage_id = select_storage(&device)?;
 
         // 先确认/创建目标目录，取出 id 后离开借用块
@@ -204,7 +219,12 @@ impl MusicDevice for LibMtpDevice {
                 Some(id) => id,
                 None => match storage.create_folder(folder.dir_name(), Parent::Root) {
                     Ok((id, _)) => id,
-                    Err(e) => return Err(anyhow::anyhow!("无法创建 {} 文件夹: {e}", folder.dir_name())),
+                    Err(e) => {
+                        return Err(anyhow::anyhow!(
+                            "无法创建 {} 文件夹: {e}",
+                            folder.dir_name()
+                        ));
+                    }
                 },
             }
         };
@@ -238,7 +258,9 @@ impl MusicDevice for LibMtpDevice {
                 Some(h) => h,
                 None => {
                     report.fail += 1;
-                    report.failed.push((item.remote_name.clone(), "读取本地文件失败".into()));
+                    report
+                        .failed
+                        .push((item.remote_name.clone(), "读取本地文件失败".into()));
                     continue;
                 }
             };
@@ -247,11 +269,16 @@ impl MusicDevice for LibMtpDevice {
                 Ok(m) => m,
                 Err(e) => {
                     report.fail += 1;
-                    report.failed.push((item.remote_name.clone(), format!("读取本地文件失败: {e}")));
+                    report
+                        .failed
+                        .push((item.remote_name.clone(), format!("读取本地文件失败: {e}")));
                     continue;
                 }
             };
-            let modification_date = md.modified().map(|t| t.into()).unwrap_or_else(|_| Utc::now());
+            let modification_date = md
+                .modified()
+                .map(|t| t.into())
+                .unwrap_or_else(|_| Utc::now());
 
             // 发送并拿到对象 id；借用块结束后 id 是裸 u32，可跨 pool 借用使用。
             let send_result: std::result::Result<u32, String> = {
@@ -281,7 +308,12 @@ impl MusicDevice for LibMtpDevice {
             match send_result {
                 Ok(object_id) => {
                     report.ok += 1;
-                    sent_ok.push((item.remote_name.clone(), local_hash, object_id, item.fingerprint));
+                    sent_ok.push((
+                        item.remote_name.clone(),
+                        local_hash,
+                        object_id,
+                        item.fingerprint,
+                    ));
                 }
                 Err(e) => {
                     report.fail += 1;
@@ -338,13 +370,17 @@ impl MusicDevice for LibMtpDevice {
                 }
                 Err(e) => {
                     // 读回通道不可用：降级为"只确认存在"，明确告知，不误报成功也不算校验过
-                    report.notes.push(format!("「{name}」无法读回校验（{e}），仅确认文件存在，未写入校验记录"));
+                    report.notes.push(format!(
+                        "「{name}」无法读回校验（{e}），仅确认文件存在，未写入校验记录"
+                    ));
                 }
             }
         }
 
         if note_overflow > 0 {
-            report.notes.push(format!("另有 {note_overflow} 首有类似提示，已省略"));
+            report
+                .notes
+                .push(format!("另有 {note_overflow} 首有类似提示，已省略"));
         }
 
         Ok(report)
@@ -355,7 +391,9 @@ impl MusicDevice for LibMtpDevice {
             return Ok(0);
         }
         let mut device = open_device()?;
-        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        device
+            .update_storage(StorageSort::ByFreeSpace)
+            .context("读取手表存储失败")?;
         let storage_id = select_storage(&device)?;
 
         let want: std::collections::HashSet<String> =
@@ -385,7 +423,9 @@ impl MusicDevice for LibMtpDevice {
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<VerifyReport> {
         let mut device = open_device()?;
-        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        device
+            .update_storage(StorageSort::ByFreeSpace)
+            .context("读取手表存储失败")?;
         let storage_id = select_storage(&device)?;
 
         // 先把三个媒体目录里的所有文件按「小写名 -> 对象 id」建索引，
@@ -406,7 +446,10 @@ impl MusicDevice for LibMtpDevice {
             }
         }
 
-        let mut report = VerifyReport { expected: targets.len(), ..Default::default() };
+        let mut report = VerifyReport {
+            expected: targets.len(),
+            ..Default::default()
+        };
         let total = targets.len();
         for (idx, (name, expected_hash)) in targets.iter().enumerate() {
             on_progress(idx + 1, total, name);
@@ -439,7 +482,9 @@ impl MusicDevice for LibMtpDevice {
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<ActivityPushReport> {
         let mut device = open_device()?;
-        device.update_storage(StorageSort::ByFreeSpace).context("读取手表存储失败")?;
+        device
+            .update_storage(StorageSort::ByFreeSpace)
+            .context("读取手表存储失败")?;
         let storage_id = select_storage(&device)?;
 
         let (folder_id, folder_label) = {
@@ -448,15 +493,22 @@ impl MusicDevice for LibMtpDevice {
             ensure_activity_folder(storage)?
         };
 
-        let mut report = ActivityPushReport { folder: folder_label.clone(), ..Default::default() };
-        report.notes.push(format!("文件已写进 {folder_label}，拔线后重启手表才会重新索引"));
+        let mut report = ActivityPushReport {
+            folder: folder_label.clone(),
+            ..Default::default()
+        };
+        report.notes.push(format!(
+            "文件已写进 {folder_label}，拔线后重启手表才会重新索引"
+        ));
 
         for (idx, path) in files.iter().enumerate() {
             let name = match path.file_name().and_then(|n| n.to_str()) {
                 Some(n) => n.to_string(),
                 None => {
                     report.fail += 1;
-                    report.failed.push((path.display().to_string(), "文件名不是合法 UTF-8".into()));
+                    report
+                        .failed
+                        .push((path.display().to_string(), "文件名不是合法 UTF-8".into()));
                     continue;
                 }
             };
@@ -478,7 +530,10 @@ impl MusicDevice for LibMtpDevice {
                     continue;
                 }
             };
-            let modification_date = md.modified().map(|t| t.into()).unwrap_or_else(|_| Utc::now());
+            let modification_date = md
+                .modified()
+                .map(|t| t.into())
+                .unwrap_or_else(|_| Utc::now());
 
             let sent: std::result::Result<u32, String> = {
                 let pool = device.storage_pool();
@@ -514,7 +569,9 @@ impl MusicDevice for LibMtpDevice {
                     Err(e) => {
                         // 读回通道不可用时只确认「文件在」，不谎报校验通过
                         report.ok += 1;
-                        report.notes.push(format!("{name} 已写入，但没能读回校验：{e}"));
+                        report
+                            .notes
+                            .push(format!("{name} 已写入，但没能读回校验：{e}"));
                     }
                 },
                 Err(e) => {

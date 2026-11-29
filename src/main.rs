@@ -3,9 +3,9 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use ferry::activity::{self, RunLedger};
-use ferry::device::{probe, LibMtpDevice};
+use ferry::device::{LibMtpDevice, probe};
 use ferry::ledger::{Ledger, reserve_names};
-use ferry::plan::{build_plan, SkipReason};
+use ferry::plan::{SkipReason, build_plan};
 use ferry::tag;
 use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs};
@@ -147,7 +147,10 @@ fn real_main() -> Result<()> {
     let device: Arc<dyn MusicDevice> = Arc::new(LibMtpDevice);
     let sent = SentLog::load(SentLog::default_path(&cfg.home));
     if sent.bad_lines() > 0 {
-        eprintln!("提示：已传记录里有 {} 行损坏已忽略，可删除 ~/.ferry/sent.txt 重建", sent.bad_lines());
+        eprintln!(
+            "提示：已传记录里有 {} 行损坏已忽略，可删除 ~/.ferry/sent.txt 重建",
+            sent.bad_lines()
+        );
     }
 
     // 丢东西进来：看它是什么，送它去该去的地方
@@ -165,7 +168,9 @@ fn real_main() -> Result<()> {
         Some(Command::Run(action)) => match action {
             RunCmd::Import { paths, out } => {
                 if paths.is_empty() {
-                    anyhow::bail!("告诉我要整理哪个文件夹，例如：ferry run import ~/Downloads/咕咚");
+                    anyhow::bail!(
+                        "告诉我要整理哪个文件夹，例如：ferry run import ~/Downloads/咕咚"
+                    );
                 }
                 let out_dir = out.unwrap_or_else(|| state_dir.join("runs").join("ready"));
                 let mut ledger = RunLedger::load(RunLedger::default_path(&state_dir));
@@ -210,15 +215,23 @@ fn real_main() -> Result<()> {
                         }
                     }
                 }
-                println!("\n拔掉数据线，把手表重启一次，然后在「历史 / 活动」里就能看到这些记录了。");
+                println!(
+                    "\n拔掉数据线，把手表重启一次，然后在「历史 / 活动」里就能看到这些记录了。"
+                );
             }
             RunCmd::Connect { paths, dry_run } => {
                 if paths.is_empty() {
-                    anyhow::bail!("告诉我要传哪些文件，例如：ferry run connect ~/.ferry/runs/ready");
+                    anyhow::bail!(
+                        "告诉我要传哪些文件，例如：ferry run connect ~/.ferry/runs/ready"
+                    );
                 }
                 let mut ledger = RunLedger::load(RunLedger::default_path(&state_dir));
                 let prep = activity::prepare(&paths, &ledger, "connect", cli.force)?;
-                println!("待上传：{} 次运动（{}）", prep.kept.len(), report_prepare(&prep));
+                println!(
+                    "待上传：{} 次运动（{}）",
+                    prep.kept.len(),
+                    report_prepare(&prep)
+                );
                 if prep.kept.is_empty() {
                     return Ok(());
                 }
@@ -253,7 +266,11 @@ fn real_main() -> Result<()> {
                     println!("已记进账本，下次不会重复上传。");
                 }
             }
-            RunCmd::Login { user, region, password_stdin } => {
+            RunCmd::Login {
+                user,
+                region,
+                password_stdin,
+            } => {
                 let password = if password_stdin {
                     let mut line = String::new();
                     std::io::stdin().read_line(&mut line)?;
@@ -262,15 +279,19 @@ fn real_main() -> Result<()> {
                     None
                 };
                 let client = ferry::connect::Client::login(&state_dir, user, region, password)?;
-                println!("登录成功：{}（{}）", client.display_name(), client.region_label());
+                println!(
+                    "登录成功：{}（{}）",
+                    client.display_name(),
+                    client.region_label()
+                );
                 println!("账号数据页：{}", client.base_url());
                 println!("登录态已存在 ~/.ferry/connect.json，下次不用再登。");
             }
             RunCmd::Manual { file, out } => {
                 let text = match file {
                     Some(p) => {
-                        let bytes = std::fs::read(&p)
-                            .with_context(|| format!("读不了 {}", p.display()))?;
+                        let bytes =
+                            std::fs::read(&p).with_context(|| format!("读不了 {}", p.display()))?;
                         ferry::activity::manual::decode_text(&bytes)
                     }
                     None => {
@@ -299,7 +320,8 @@ fn real_main() -> Result<()> {
                 }
 
                 let md = ferry::activity::manual::render(&parsed.runs);
-                let path = out.unwrap_or_else(|| state_dir.join("runs").join("manual-checklist.md"));
+                let path =
+                    out.unwrap_or_else(|| state_dir.join("runs").join("manual-checklist.md"));
                 if let Some(dir) = path.parent() {
                     std::fs::create_dir_all(dir)?;
                 }
@@ -314,9 +336,16 @@ fn real_main() -> Result<()> {
                     ferry::activity::manual::format_duration(total_secs)
                 );
                 println!("存在：{}", path.display());
-                println!("\n打开它，按顺序往 Connect 里填就行：connect.garmin.cn → 右上「+」→ 手动添加活动。");
+                println!(
+                    "\n打开它，按顺序往 Connect 里填就行：connect.garmin.cn → 右上「+」→ 手动添加活动。"
+                );
             }
-            RunCmd::Cert { images, text, upload, dry_run } => {
+            RunCmd::Cert {
+                images,
+                text,
+                upload,
+                dry_run,
+            } => {
                 let (date, start) = (cli.date, cli.start);
                 let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
 
@@ -328,8 +357,8 @@ fn real_main() -> Result<()> {
                 };
 
                 if let Some(t) = &text {
-                    let bytes = std::fs::read(t)
-                        .with_context(|| format!("读不了 {}", t.display()))?;
+                    let bytes =
+                        std::fs::read(t).with_context(|| format!("读不了 {}", t.display()))?;
                     let raw = ferry::activity::manual::decode_text(&bytes);
                     let rows: Vec<String> = raw
                         .lines()
@@ -466,9 +495,7 @@ fn real_main() -> Result<()> {
                             ferry::util::pretty_path(&path)
                         );
                     } else if skipped > 0 || done > 0 {
-                        println!(
-                            "想核对一下：ferry run check（用官方只读接口看这几场在不在）"
-                        );
+                        println!("想核对一下：ferry run check（用官方只读接口看这几场在不在）");
                     }
                 } else {
                     println!("想直接写进 Connect：加 --upload（需先 ferry run login）");
@@ -477,13 +504,16 @@ fn real_main() -> Result<()> {
             RunCmd::Key { key } => {
                 let key = match key {
                     Some(k) => k,
-                    None => rpassword::prompt_password(
-                        "粘贴佳明 Personal API 密钥（输入时不显示）: ",
-                    )
-                    .context("读取密钥失败")?,
+                    None => {
+                        rpassword::prompt_password("粘贴佳明 Personal API 密钥（输入时不显示）: ")
+                            .context("读取密钥失败")?
+                    }
                 };
                 ferry::personal::Client::save_key(&state_dir, &key)?;
-                println!("密钥已保存：{}", ferry::personal::key_path(&state_dir).display());
+                println!(
+                    "密钥已保存：{}",
+                    ferry::personal::key_path(&state_dir).display()
+                );
 
                 let mut client = ferry::personal::Client::open(&state_dir)?;
                 let today = chrono::Local::now().date_naive();
@@ -526,11 +556,7 @@ fn real_main() -> Result<()> {
                 );
                 let mut missing = 0usize;
                 for r in &rows {
-                    let head = format!(
-                        "{} {}",
-                        r.cert.date.format("%Y-%m-%d"),
-                        r.cert.race
-                    );
+                    let head = format!("{} {}", r.cert.date.format("%Y-%m-%d"), r.cert.race);
                     match &r.found {
                         Some(a) => println!(
                             "  ✓ {head}\n      Connect 里已有：{} · {:.2} km · {} · 编号 {}",
@@ -573,7 +599,11 @@ fn real_main() -> Result<()> {
                 println!("\n最近 10 条：");
                 for r in ledger.records().iter().rev().take(10) {
                     let t = chrono::DateTime::from_timestamp(r.start, 0)
-                        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+                        .map(|d| {
+                            d.with_timezone(&chrono::Local)
+                                .format("%Y-%m-%d %H:%M")
+                                .to_string()
+                        })
                         .unwrap_or_else(|| r.start.to_string());
                     println!(
                         "  {t}  {:.2} km  {}  {}",
@@ -598,109 +628,113 @@ fn ship_music(
     dry_run: bool,
 ) -> Result<()> {
     {
-            let (songs, removed) = scan_songs(cfg);
-            println!("本地 {} 首（内容去重跳过 {removed} 首）", songs.len());
+        let (songs, removed) = scan_songs(cfg);
+        println!("本地 {} 首（内容去重跳过 {removed} 首）", songs.len());
 
-            let info = probe(device.as_ref()).map_err(ask_for_watch)?;
+        let info = probe(device.as_ref()).map_err(ask_for_watch)?;
 
-            let mut plan = build_plan(
-                folder,
-                &songs,
-                info.tracks(folder),
-                &info.other_tracks(folder),
-                &sent,
-                force,
-            );
+        let mut plan = build_plan(
+            folder,
+            &songs,
+            info.tracks(folder),
+            &info.other_tracks(folder),
+            &sent,
+            force,
+        );
+        println!(
+            "目标目录: {}（{}）  已跳过 {} 首，待传 {} 首 / {}",
+            folder.dir_name(),
+            folder.label(),
+            plan.skipped.len(),
+            plan.send.len(),
+            human(plan.send_bytes())
+        );
+        if plan.skip_count(SkipReason::OnWatch) > 0
+            || plan.skip_count(SkipReason::OnWatchOther) > 0
+            || plan.skip_count(SkipReason::SentBefore) > 0
+        {
             println!(
-                "目标目录: {}（{}）  已跳过 {} 首，待传 {} 首 / {}",
-                folder.dir_name(),
-                folder.label(),
-                plan.skipped.len(),
-                plan.send.len(),
-                human(plan.send_bytes())
+                "  跳过明细: 手表本目录已有 {} 首，其他目录已有 {} 首，已传过 {} 首",
+                plan.skip_count(SkipReason::OnWatch),
+                plan.skip_count(SkipReason::OnWatchOther),
+                plan.skip_count(SkipReason::SentBefore)
             );
-            if plan.skip_count(SkipReason::OnWatch) > 0
-                || plan.skip_count(SkipReason::OnWatchOther) > 0
-                || plan.skip_count(SkipReason::SentBefore) > 0
-            {
-                println!(
-                    "  跳过明细: 手表本目录已有 {} 首，其他目录已有 {} 首，已传过 {} 首",
-                    plan.skip_count(SkipReason::OnWatch),
-                    plan.skip_count(SkipReason::OnWatchOther),
-                    plan.skip_count(SkipReason::SentBefore)
-                );
-            }
-            if plan.send_bytes() > info.free {
-                println!(
-                    "⚠ 手表剩余空间只有 {}，装不下这么多，建议分批传。",
-                    human(info.free)
-                );
-            }
-            for (name, reason) in plan.skipped.iter().take(5) {
-                println!("  跳过[{}] {}", reason.label(), name);
-            }
-            if plan.skipped.len() > 5 {
-                println!("  …… 还有 {} 首被跳过", plan.skipped.len() - 5);
-            }
-            if plan.skip_count(SkipReason::SentBefore) > 0 && !force {
-                println!("提示: 想重传被记为「已传过」的歌，加 --force");
-            }
-
-            if dry_run {
-                for item in &plan.send {
-                    let rename = if item.remote_name != item.local_name {
-                        format!("  ->  {}", item.remote_name)
-                    } else {
-                        String::new()
-                    };
-                    let trans = if tag::needs_transcode(&item.ext) {
-                        "  [无损，传前转 MP3]"
-                    } else {
-                        ""
-                    };
-                    println!("  待传 {} ({}){rename}{trans}", item.local_name, human(item.size));
-                }
-                return Ok(());
-            }
-
-            if plan.send.is_empty() {
-                println!("没有需要传的歌。");
-                return Ok(());
-            }
-
-            // 无损 / 冷门格式先归一成 MP3：文件名和 MTP 文件类型都得按 mp3 算。
-            // 必须在账本烧名之前做，否则会烧出「名字还是 .flac、内容已是 MP3」的怪文件。
-            let transcoded = tag::normalize_extensions(&mut plan.send);
-            if transcoded > 0 {
-                println!("其中 {transcoded} 首是无损/冷门格式，会先转成 192k MP3 再传");
-            }
-
-            // 传输前先给每首歌烧一个永不复用的新名字（借鉴 pelican 的账本）。
-            // 这样即使歌被删过、名字在手表上"出现过"，也不会撞上幽灵条目 bug。
-            let mut ledger = Ledger::open(&cfg.home, &info.serial)?;
-            reserve_names(&mut ledger, &mut plan.send, folder.dir_name())?;
-
-            let total = plan.send.len();
-            let mut last = 0usize;
-            let report = device.upload(&plan.send, folder, &mut |cur, all, name| {
-                if cur != last {
-                    println!("[{cur}/{all}] {name}");
-                    last = cur;
-                }
-            })?;
-            print_report(&report, total);
-
-            // 只有读回哈希校验一致的，才算真正成功：confirm 进账本 + 记进已传记录。
-            // 账本记「表上真实字节哈希」(content_hash) 供 verify 巡检比对；
-            // sent.txt 记「原始文件指纹」(fingerprint) 供跨目录内容去重。两者不能混用。
-            let mut sent = sent;
-            if !report.verified.is_empty() {
-                for v in &report.verified {
-                    ledger.confirm(&v.name, v.content_hash)?;
-                }
-                sent.add_all(report.verified.iter().map(|v| v.fingerprint))?;
-            }
         }
+        if plan.send_bytes() > info.free {
+            println!(
+                "⚠ 手表剩余空间只有 {}，装不下这么多，建议分批传。",
+                human(info.free)
+            );
+        }
+        for (name, reason) in plan.skipped.iter().take(5) {
+            println!("  跳过[{}] {}", reason.label(), name);
+        }
+        if plan.skipped.len() > 5 {
+            println!("  …… 还有 {} 首被跳过", plan.skipped.len() - 5);
+        }
+        if plan.skip_count(SkipReason::SentBefore) > 0 && !force {
+            println!("提示: 想重传被记为「已传过」的歌，加 --force");
+        }
+
+        if dry_run {
+            for item in &plan.send {
+                let rename = if item.remote_name != item.local_name {
+                    format!("  ->  {}", item.remote_name)
+                } else {
+                    String::new()
+                };
+                let trans = if tag::needs_transcode(&item.ext) {
+                    "  [无损，传前转 MP3]"
+                } else {
+                    ""
+                };
+                println!(
+                    "  待传 {} ({}){rename}{trans}",
+                    item.local_name,
+                    human(item.size)
+                );
+            }
+            return Ok(());
+        }
+
+        if plan.send.is_empty() {
+            println!("没有需要传的歌。");
+            return Ok(());
+        }
+
+        // 无损 / 冷门格式先归一成 MP3：文件名和 MTP 文件类型都得按 mp3 算。
+        // 必须在账本烧名之前做，否则会烧出「名字还是 .flac、内容已是 MP3」的怪文件。
+        let transcoded = tag::normalize_extensions(&mut plan.send);
+        if transcoded > 0 {
+            println!("其中 {transcoded} 首是无损/冷门格式，会先转成 192k MP3 再传");
+        }
+
+        // 传输前先给每首歌烧一个永不复用的新名字（借鉴 pelican 的账本）。
+        // 这样即使歌被删过、名字在手表上"出现过"，也不会撞上幽灵条目 bug。
+        let mut ledger = Ledger::open(&cfg.home, &info.serial)?;
+        reserve_names(&mut ledger, &mut plan.send, folder.dir_name())?;
+
+        let total = plan.send.len();
+        let mut last = 0usize;
+        let report = device.upload(&plan.send, folder, &mut |cur, all, name| {
+            if cur != last {
+                println!("[{cur}/{all}] {name}");
+                last = cur;
+            }
+        })?;
+        print_report(&report, total);
+
+        // 只有读回哈希校验一致的，才算真正成功：confirm 进账本 + 记进已传记录。
+        // 账本记「表上真实字节哈希」(content_hash) 供 verify 巡检比对；
+        // sent.txt 记「原始文件指纹」(fingerprint) 供跨目录内容去重。两者不能混用。
+        let mut sent = sent;
+        if !report.verified.is_empty() {
+            for v in &report.verified {
+                ledger.confirm(&v.name, v.content_hash)?;
+            }
+            sent.add_all(report.verified.iter().map(|v| v.fingerprint))?;
+        }
+    }
     Ok(())
 }
 
@@ -748,7 +782,8 @@ fn send_things(
                 println!("没弄成：{e:#}");
                 trouble.push("跑步记录");
             }
-        }    }
+        }
+    }
 
     if c.images > 0 {
         println!("\n— 成绩单 —");

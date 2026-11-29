@@ -10,7 +10,7 @@
 //!
 //! 那它有什么用？——把「我到底加进去了没有」这件事变成可核对的事实。
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -64,10 +64,7 @@ impl Activity {
     }
 
     pub fn clock(&self) -> String {
-        self.start_local
-            .get(11..16)
-            .unwrap_or("--:--")
-            .to_string()
+        self.start_local.get(11..16).unwrap_or("--:--").to_string()
     }
 
     pub fn km(&self) -> f64 {
@@ -128,7 +125,11 @@ impl Client {
                 fresh
             }
         };
-        Ok(Self { agent, token, home: home.to_path_buf() })
+        Ok(Self {
+            agent,
+            token,
+            home: home.to_path_buf(),
+        })
     }
 
     /// 密钥换来的令牌只有 24 小时，过期了要重新换——这里透明地处理掉。
@@ -254,7 +255,10 @@ fn exchange(agent: &ureq::Agent, key: &str) -> Result<String> {
 
     let token = text.trim().to_string();
     if token.matches('.').count() != 2 {
-        bail!("佳明没给回令牌，返回的是：{}", token.chars().take(120).collect::<String>());
+        bail!(
+            "佳明没给回令牌，返回的是：{}",
+            token.chars().take(120).collect::<String>()
+        );
     }
     Ok(token)
 }
@@ -272,7 +276,10 @@ fn read_cache(home: &Path) -> Option<String> {
 
 fn write_cache(home: &Path, token: &str) -> Result<()> {
     let expires_at = jwt_exp(token).unwrap_or_else(|| Utc::now().timestamp() + 3600);
-    let c = Cached { token: token.to_string(), expires_at };
+    let c = Cached {
+        token: token.to_string(),
+        expires_at,
+    };
     std::fs::create_dir_all(home)?;
     std::fs::write(cache_path(home), serde_json::to_string(&c)?)?;
     Ok(())
@@ -307,10 +314,7 @@ pub struct Match<'a> {
 ///
 /// 判据：同一天 + 距离接近（500 米内）。时长只做参考——手动录入时
 /// 填净成绩还是枪声成绩会差几十秒，不该因此判成「没加」。
-pub fn reconcile<'a>(
-    certs: &'a [crate::cert::Certificate],
-    acts: &[Activity],
-) -> Vec<Match<'a>> {
+pub fn reconcile<'a>(certs: &'a [crate::cert::Certificate], acts: &[Activity]) -> Vec<Match<'a>> {
     certs
         .iter()
         .map(|c| {
@@ -370,7 +374,10 @@ mod tests {
         .unwrap();
         let a = parse_activity(&v).unwrap();
         assert_eq!(a.id, 42);
-        assert_eq!(a.date(), Some(NaiveDate::from_ymd_opt(2026, 9, 20).unwrap()));
+        assert_eq!(
+            a.date(),
+            Some(NaiveDate::from_ymd_opt(2026, 9, 20).unwrap())
+        );
         assert_eq!(a.clock(), "07:30");
         assert!((a.km() - 42.195).abs() < 0.01);
     }
@@ -412,8 +419,8 @@ mod tests {
     #[test]
     fn 能从假令牌里读出过期时间() {
         // {"exp":1900000000} 的 base64url
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(br#"{"exp":1900000000}"#);
+        let payload =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"exp":1900000000}"#);
         let token = format!("aaa.{payload}.bbb");
         assert_eq!(jwt_exp(&token), Some(1_900_000_000));
     }
@@ -451,7 +458,10 @@ mod tests {
     fn 过期令牌不会被复用() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        let c = Cached { token: "old".into(), expires_at: 1 };
+        let c = Cached {
+            token: "old".into(),
+            expires_at: 1,
+        };
         std::fs::write(cache_path(home), serde_json::to_string(&c).unwrap()).unwrap();
         assert!(read_cache(home).is_none());
     }

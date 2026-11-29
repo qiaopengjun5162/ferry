@@ -3,8 +3,8 @@
 //! 为什么以 TCX 为主：GPX 只有轨迹，TCX 才带心率、步频、距离，
 //! 而 Garmin Connect 三种都收，所以「整理包」统一输出 TCX，信息不丢。
 
-use super::model::{Activity, SourceKind, Sport, Summary, TrackPoint};
 use super::gpx::parse_time;
+use super::model::{Activity, SourceKind, Sport, Summary, TrackPoint};
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, SecondsFormat, Utc};
 use roxmltree::Node;
@@ -12,7 +12,8 @@ use std::path::Path;
 
 /// 一个 TCX 里可能装了多次运动，所以返回列表。
 pub fn parse_path(path: &Path) -> Result<Vec<Activity>> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("读不了 {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("读不了 {}", path.display()))?;
     parse_str(&text, path)
 }
 
@@ -21,7 +22,10 @@ pub fn parse_str(text: &str, path: &Path) -> Result<Vec<Activity>> {
     let root = doc.root_element();
 
     let mut out = Vec::new();
-    for node in root.descendants().filter(|n| n.tag_name().name() == "Activity") {
+    for node in root
+        .descendants()
+        .filter(|n| n.tag_name().name() == "Activity")
+    {
         match parse_activity(node, path) {
             Ok(a) => out.push(a),
             Err(_) => continue, // 单个坏活动不该让整包失败
@@ -66,7 +70,10 @@ fn parse_activity(node: Node, path: &Path) -> Result<Activity> {
                 "AverageHeartRateBpm" => lap_avg_hr = child_value(child),
                 "MaximumHeartRateBpm" => lap_max_hr = child_value(child),
                 "Track" => {
-                    for tp in child.children().filter(|n| n.tag_name().name() == "Trackpoint") {
+                    for tp in child
+                        .children()
+                        .filter(|n| n.tag_name().name() == "Trackpoint")
+                    {
                         if let Some(p) = parse_trackpoint(tp) {
                             if first_lap_point.is_none() {
                                 first_lap_point = p.time;
@@ -83,7 +90,11 @@ fn parse_activity(node: Node, path: &Path) -> Result<Activity> {
             laps.push(Summary {
                 duration_secs: Some(lap_duration.round() as u32),
                 distance_m: Some(lap_distance),
-                calories: if lap_calories > 0 { Some(lap_calories) } else { None },
+                calories: if lap_calories > 0 {
+                    Some(lap_calories)
+                } else {
+                    None
+                },
                 avg_heart_rate: lap_avg_hr,
                 max_heart_rate: lap_max_hr,
             });
@@ -95,7 +106,12 @@ fn parse_activity(node: Node, path: &Path) -> Result<Activity> {
         .iter()
         .find_map(|p| p.time)
         .or(id_time)
-        .or_else(|| node.children().find(|n| n.tag_name().name() == "Lap").and_then(|l| l.attribute("StartTime")).and_then(parse_time))
+        .or_else(|| {
+            node.children()
+                .find(|n| n.tag_name().name() == "Lap")
+                .and_then(|l| l.attribute("StartTime"))
+                .and_then(parse_time)
+        })
         .ok_or_else(|| anyhow!("活动没有开始时间"))?;
 
     points.sort_by_key(|p| p.time);
@@ -189,8 +205,12 @@ pub fn write_tcx(act: &Activity) -> String {
     s.push_str(&format!("    <Activity Sport=\"{sport}\">\n"));
     s.push_str(&format!("      <Id>{start}</Id>\n"));
     s.push_str(&format!("      <Lap StartTime=\"{start}\">\n"));
-    s.push_str(&format!("        <TotalTimeSeconds>{dur}</TotalTimeSeconds>\n"));
-    s.push_str(&format!("        <DistanceMeters>{dist:.2}</DistanceMeters>\n"));
+    s.push_str(&format!(
+        "        <TotalTimeSeconds>{dur}</TotalTimeSeconds>\n"
+    ));
+    s.push_str(&format!(
+        "        <DistanceMeters>{dist:.2}</DistanceMeters>\n"
+    ));
     s.push_str(&format!("        <Calories>{cal}</Calories>\n"));
     if let Some(hr) = act.avg_heart_rate() {
         s.push_str(&format!(
@@ -220,10 +240,14 @@ pub fn write_tcx(act: &Activity) -> String {
                 ));
             }
             if let Some(ele) = p.altitude {
-                s.push_str(&format!("            <AltitudeMeters>{ele:.1}</AltitudeMeters>\n"));
+                s.push_str(&format!(
+                    "            <AltitudeMeters>{ele:.1}</AltitudeMeters>\n"
+                ));
             }
             if let Some(d) = p.distance {
-                s.push_str(&format!("            <DistanceMeters>{d:.2}</DistanceMeters>\n"));
+                s.push_str(&format!(
+                    "            <DistanceMeters>{d:.2}</DistanceMeters>\n"
+                ));
             }
             if let Some(hr) = p.heart_rate {
                 s.push_str(&format!(
@@ -310,9 +334,13 @@ mod tests {
 
     #[test]
     fn write_then_read_roundtrip() {
-        let a = parse_str(SAMPLE, &PathBuf::from("t.tcx")).unwrap().remove(0);
+        let a = parse_str(SAMPLE, &PathBuf::from("t.tcx"))
+            .unwrap()
+            .remove(0);
         let xml = write_tcx(&a);
-        let back = parse_str(&xml, &PathBuf::from("out.tcx")).unwrap().remove(0);
+        let back = parse_str(&xml, &PathBuf::from("out.tcx"))
+            .unwrap()
+            .remove(0);
         assert_eq!(back.sport, a.sport);
         assert_eq!(back.duration_secs(), a.duration_secs());
         assert!((back.distance_m() - a.distance_m()).abs() < 1.0);
@@ -323,7 +351,9 @@ mod tests {
     #[test]
     fn empty_activity_still_writes_valid_shell() {
         let a = Activity::new(
-            DateTime::parse_from_rfc3339("2026-11-01T01:00:00Z").unwrap().with_timezone(&Utc),
+            DateTime::parse_from_rfc3339("2026-11-01T01:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
             Sport::Running,
             SourceKind::Gpx,
             PathBuf::from("x.gpx"),
@@ -336,7 +366,9 @@ mod tests {
 
     #[test]
     fn describe_has_km_and_points() {
-        let a = parse_str(SAMPLE, &PathBuf::from("t.tcx")).unwrap().remove(0);
+        let a = parse_str(SAMPLE, &PathBuf::from("t.tcx"))
+            .unwrap()
+            .remove(0);
         let d = describe(&a);
         assert!(d.contains("5.00 km"), "{d}");
         assert!(d.contains("2 个轨迹点"), "{d}");

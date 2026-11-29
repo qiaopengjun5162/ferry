@@ -8,7 +8,7 @@
 //! 从**中央目录**取尺寸而不是本地头，因为带 data descriptor 的 zip
 //! 本地头里的长度是 0，照它读会读到一堆垃圾。
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
 const EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
@@ -80,7 +80,13 @@ pub fn list(bytes: &[u8]) -> Result<Vec<Entry>> {
             break;
         }
         let name = String::from_utf8_lossy(&bytes[p + 46..p + 46 + name_len]).to_string();
-        out.push(Entry { name, method, comp_size, uncomp_size, local_off });
+        out.push(Entry {
+            name,
+            method,
+            comp_size,
+            uncomp_size,
+            local_off,
+        });
         p += 46 + name_len + extra_len + comment_len;
     }
     Ok(out)
@@ -136,7 +142,10 @@ pub fn extract_activities(zip_path: &Path, dest: &Path) -> Result<(Vec<PathBuf>,
 
     for e in entries.iter().filter(|e| is_activity(&e.name)) {
         if out.len() >= MAX_ENTRIES {
-            notes.push(format!("{} 里活动文件太多，只取了前 {MAX_ENTRIES} 个", zip_path.display()));
+            notes.push(format!(
+                "{} 里活动文件太多，只取了前 {MAX_ENTRIES} 个",
+                zip_path.display()
+            ));
             break;
         }
         if e.uncomp_size > MAX_ENTRY_BYTES {
@@ -223,7 +232,11 @@ pub(crate) mod tests {
                 let mut enc =
                     flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
                 enc.write_all(data).unwrap();
-                if *deflate { enc.finish().unwrap().len() } else { data.len() }
+                if *deflate {
+                    enc.finish().unwrap().len()
+                } else {
+                    data.len()
+                }
             };
             let method: u16 = if *deflate { 8 } else { 0 };
             central.extend_from_slice(&CD_SIG);
@@ -266,7 +279,11 @@ pub(crate) mod tests {
         let zip = build_zip(&[
             ("2024/track.gpx", &gpx, true),
             ("readme.txt", b"hello".as_slice(), true),
-            ("2024/other.tcx", b"<TrainingCenterDatabase/>".as_slice(), false),
+            (
+                "2024/other.tcx",
+                b"<TrainingCenterDatabase/>".as_slice(),
+                false,
+            ),
         ]);
         let dir = tempfile::tempdir().unwrap();
         let zpath = dir.path().join("codoon.zip");
@@ -292,6 +309,9 @@ pub(crate) mod tests {
         let zpath = dir.path().join("bad.zip");
         std::fs::write(&zpath, b"i am not a zip").unwrap();
         let err = extract_activities(&zpath, &dir.path().join("out")).unwrap_err();
-        assert!(format!("{err:#}").contains("zip"), "错误信息要能看懂：{err:#}");
+        assert!(
+            format!("{err:#}").contains("zip"),
+            "错误信息要能看懂：{err:#}"
+        );
     }
 }

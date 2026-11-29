@@ -72,7 +72,9 @@ fn u32_or_invalid(v: Option<u32>) -> u32 {
 
 fn semicircles(deg: Option<f64>) -> i32 {
     match deg {
-        Some(d) => (d * (2f64.powi(31)) / 180.0).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+        Some(d) => (d * (2f64.powi(31)) / 180.0)
+            .round()
+            .clamp(i32::MIN as f64, i32::MAX as f64) as i32,
         None => i32::MAX,
     }
 }
@@ -91,7 +93,13 @@ pub fn encode(act: &Activity, serial: u32) -> Vec<u8> {
     let file_id = Def {
         local: 0,
         global: 0,
-        fields: vec![(0, 1, T_ENUM), (1, 2, T_U16), (2, 2, T_U16), (3, 4, T_U32Z), (4, 4, T_U32)],
+        fields: vec![
+            (0, 1, T_ENUM),
+            (1, 2, T_U16),
+            (2, 2, T_U16),
+            (3, 4, T_U32Z),
+            (4, 4, T_U32),
+        ],
     };
     push_def(&mut body, &file_id);
     let mut b = Vec::new();
@@ -106,7 +114,12 @@ pub fn encode(act: &Activity, serial: u32) -> Vec<u8> {
     let event = Def {
         local: 2,
         global: 21,
-        fields: vec![(253, 4, T_U32), (0, 1, T_ENUM), (1, 1, T_ENUM), (4, 1, T_U8)],
+        fields: vec![
+            (253, 4, T_U32),
+            (0, 1, T_ENUM),
+            (1, 1, T_ENUM),
+            (4, 1, T_U8),
+        ],
     };
     push_def(&mut body, &event);
     let mut b = Vec::new();
@@ -144,16 +157,23 @@ pub fn encode(act: &Activity, serial: u32) -> Vec<u8> {
         b.push(u8_or_invalid(p.heart_rate));
         b.push(u8_or_invalid(p.cadence));
         b.extend_from_slice(
-            &u32_or_invalid(p.distance.map(|d| (d * 100.0).round().clamp(0.0, 4.2e9) as u32))
-                .to_le_bytes(),
-        );
-        b.extend_from_slice(
-            &u32_or_invalid(p.speed.map(|s| (s * 1000.0).round().clamp(0.0, 4.2e9) as u32))
-                .to_le_bytes(),
+            &u32_or_invalid(
+                p.distance
+                    .map(|d| (d * 100.0).round().clamp(0.0, 4.2e9) as u32),
+            )
+            .to_le_bytes(),
         );
         b.extend_from_slice(
             &u32_or_invalid(
-                p.altitude.map(|a| ((a + 500.0) * 5.0).round().clamp(0.0, 4.2e9) as u32),
+                p.speed
+                    .map(|s| (s * 1000.0).round().clamp(0.0, 4.2e9) as u32),
+            )
+            .to_le_bytes(),
+        );
+        b.extend_from_slice(
+            &u32_or_invalid(
+                p.altitude
+                    .map(|a| ((a + 500.0) * 5.0).round().clamp(0.0, 4.2e9) as u32),
             )
             .to_le_bytes(),
         );
@@ -189,7 +209,9 @@ pub fn encode(act: &Activity, serial: u32) -> Vec<u8> {
     b.extend_from_slice(&(dur * 1000).to_le_bytes());
     b.extend_from_slice(&(dur * 1000).to_le_bytes());
     b.extend_from_slice(&((dist_m * 100.0).round().clamp(0.0, 4.2e9) as u32).to_le_bytes());
-    b.extend_from_slice(&u16_or_invalid(Some(calories.min(u32::from(u16::MAX)) as u16)).to_le_bytes());
+    b.extend_from_slice(
+        &u16_or_invalid(Some(calories.min(u32::from(u16::MAX)) as u16)).to_le_bytes(),
+    );
     b.push(sub_sport);
     push_data(&mut body, 3, &b);
 
@@ -216,7 +238,11 @@ pub fn encode(act: &Activity, serial: u32) -> Vec<u8> {
         ],
     };
     push_def(&mut body, &session);
-    let avg_speed = if dur > 0 { dist_m / f64::from(dur) } else { 0.0 };
+    let avg_speed = if dur > 0 {
+        dist_m / f64::from(dur)
+    } else {
+        0.0
+    };
     let mut b = Vec::new();
     b.extend_from_slice(&end_ts.to_le_bytes());
     b.extend_from_slice(&start_ts.to_le_bytes());
@@ -225,7 +251,9 @@ pub fn encode(act: &Activity, serial: u32) -> Vec<u8> {
     b.extend_from_slice(&(dur * 1000).to_le_bytes());
     b.extend_from_slice(&(dur * 1000).to_le_bytes());
     b.extend_from_slice(&((dist_m * 100.0).round().clamp(0.0, 4.2e9) as u32).to_le_bytes());
-    b.extend_from_slice(&u16_or_invalid(Some(calories.min(u32::from(u16::MAX)) as u16)).to_le_bytes());
+    b.extend_from_slice(
+        &u16_or_invalid(Some(calories.min(u32::from(u16::MAX)) as u16)).to_le_bytes(),
+    );
     b.push(u8_or_invalid(act.avg_heart_rate()));
     b.push(u8_or_invalid(act.max_heart_rate()));
     b.push(u8_or_invalid(act.avg_cadence()));
@@ -233,9 +261,15 @@ pub fn encode(act: &Activity, serial: u32) -> Vec<u8> {
     b.push(0); // trigger = activity_end
     b.extend_from_slice(&((avg_speed * 1000.0).round().clamp(0.0, 4.2e9) as u32).to_le_bytes());
     b.extend_from_slice(
-        &u32_or_invalid(act.points.iter().filter_map(|p| p.speed).fold(None, |acc: Option<f64>, s| {
-            Some(acc.map_or(s, |a| a.max(s)))
-        }).map(|s| (s * 1000.0).round() as u32))
+        &u32_or_invalid(
+            act.points
+                .iter()
+                .filter_map(|p| p.speed)
+                .fold(None, |acc: Option<f64>, s| {
+                    Some(acc.map_or(s, |a| a.max(s)))
+                })
+                .map(|s| (s * 1000.0).round() as u32),
+        )
         .to_le_bytes(),
     );
     push_data(&mut body, 4, &b);
@@ -383,7 +417,10 @@ pub fn parse_bytes(bytes: &[u8], path: &Path) -> Result<Vec<Activity>> {
                 }
             }
             18 => {
-                let base = vals.get(&5).map(|v| Sport::from_fit(*v as u8)).unwrap_or(Sport::Other);
+                let base = vals
+                    .get(&5)
+                    .map(|v| Sport::from_fit(*v as u8))
+                    .unwrap_or(Sport::Other);
                 let sub = vals.get(&6).map(|v| *v as u8).unwrap_or(0);
                 sport = match (base, sub) {
                     (Sport::Running, 2) => Sport::TreadmillRunning,
@@ -426,23 +463,43 @@ fn read_num(bytes: &[u8], base: u8) -> Option<f64> {
         }
         0x01 => {
             let v = bytes[0] as i8;
-            if v == i8::MAX { None } else { Some(f64::from(v)) }
+            if v == i8::MAX {
+                None
+            } else {
+                Some(f64::from(v))
+            }
         }
         0x83 => {
             let v = i16::from_le_bytes([bytes[0], bytes[1]]);
-            if v == i16::MAX { None } else { Some(f64::from(v)) }
+            if v == i16::MAX {
+                None
+            } else {
+                Some(f64::from(v))
+            }
         }
         0x84 | 0x8B => {
             let v = u16::from_le_bytes([bytes[0], bytes[1]]);
-            if v == u16::MAX { None } else { Some(f64::from(v)) }
+            if v == u16::MAX {
+                None
+            } else {
+                Some(f64::from(v))
+            }
         }
         0x85 => {
             let v = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-            if v == i32::MAX { None } else { Some(f64::from(v)) }
+            if v == i32::MAX {
+                None
+            } else {
+                Some(f64::from(v))
+            }
         }
         0x86 | 0x8C => {
             let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-            if v == u32::MAX { None } else { Some(f64::from(v)) }
+            if v == u32::MAX {
+                None
+            } else {
+                Some(f64::from(v))
+            }
         }
         _ => None,
     }
@@ -454,8 +511,15 @@ mod tests {
     use std::path::PathBuf;
 
     fn sample() -> Activity {
-        let start = DateTime::parse_from_rfc3339("2026-11-01T01:00:00Z").unwrap().with_timezone(&Utc);
-        let mut a = Activity::new(start, Sport::Running, SourceKind::Gpx, PathBuf::from("x.gpx"));
+        let start = DateTime::parse_from_rfc3339("2026-11-01T01:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut a = Activity::new(
+            start,
+            Sport::Running,
+            SourceKind::Gpx,
+            PathBuf::from("x.gpx"),
+        );
         a.points = vec![
             TrackPoint {
                 time: Some(start),
@@ -497,7 +561,9 @@ mod tests {
     fn roundtrip_preserves_activity() {
         let a = sample();
         let bytes = encode(&a, 1);
-        let back = parse_bytes(&bytes, &PathBuf::from("t.fit")).unwrap().remove(0);
+        let back = parse_bytes(&bytes, &PathBuf::from("t.fit"))
+            .unwrap()
+            .remove(0);
         assert_eq!(back.start, a.start);
         assert_eq!(back.sport, Sport::Running);
         assert_eq!(back.points.len(), 2);
@@ -510,14 +576,24 @@ mod tests {
     #[test]
     fn treadmill_without_gps_still_encodes() {
         let start = Utc::now();
-        let mut a = Activity::new(start, Sport::TreadmillRunning, SourceKind::Tcx, PathBuf::from("x.tcx"));
+        let mut a = Activity::new(
+            start,
+            Sport::TreadmillRunning,
+            SourceKind::Tcx,
+            PathBuf::from("x.tcx"),
+        );
         a.summary.duration_secs = Some(600);
         a.summary.distance_m = Some(2000.0);
-        a.points = vec![TrackPoint { time: Some(start), heart_rate: Some(130), ..Default::default() }];
+        a.points = vec![TrackPoint {
+            time: Some(start),
+            heart_rate: Some(130),
+            ..Default::default()
+        }];
         let bytes = encode(&a, 7);
-        let back = parse_bytes(&bytes, &PathBuf::from("t.fit")).unwrap().remove(0);
+        let back = parse_bytes(&bytes, &PathBuf::from("t.fit"))
+            .unwrap()
+            .remove(0);
         assert_eq!(back.sport, Sport::TreadmillRunning);
         assert!((back.distance_m() - 2000.0).abs() < 1.0);
     }
 }
-

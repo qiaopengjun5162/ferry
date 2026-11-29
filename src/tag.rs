@@ -127,17 +127,29 @@ pub fn stage(song: &RemoteSong, folder: TargetFolder) -> StagedFile {
 
     // 播放清单之类的非音频文件原样传
     if !is_audio(&src_ext) {
-        return StagedFile { path: song.path.clone(), temp: None, note: None };
+        return StagedFile {
+            path: song.path.clone(),
+            temp: None,
+            note: None,
+        };
     }
 
     let mode = transfer_mode(&src_ext, folder);
     if mode == TransferMode::Copy {
-        return StagedFile { path: song.path.clone(), temp: None, note: None };
+        return StagedFile {
+            path: song.path.clone(),
+            temp: None,
+            note: None,
+        };
     }
 
     let genre = genre_for(folder);
     match remux(&song.path, &src_ext, mode, genre) {
-        Ok(p) => StagedFile { path: p.clone(), temp: Some(p), note: None },
+        Ok(p) => StagedFile {
+            path: p.clone(),
+            temp: Some(p),
+            note: None,
+        },
         Err(e) => {
             let note = match mode {
                 TransferMode::Transcode => format!(
@@ -150,7 +162,11 @@ pub fn stage(song: &RemoteSong, folder: TargetFolder) -> StagedFile {
                     genre.unwrap_or("genre")
                 ),
             };
-            StagedFile { path: song.path.clone(), temp: None, note: Some(note) }
+            StagedFile {
+                path: song.path.clone(),
+                temp: None,
+                note: Some(note),
+            }
         }
     }
 }
@@ -169,7 +185,12 @@ fn remux(
     let dst = temp_path(out_ext)?;
 
     let mut cmd = Command::new(FFMPEG_BIN);
-    cmd.arg("-nostdin").arg("-v").arg("error").arg("-y").arg("-i").arg(src);
+    cmd.arg("-nostdin")
+        .arg("-v")
+        .arg("error")
+        .arg("-y")
+        .arg("-i")
+        .arg(src);
     // 显式保留原有元数据（artist / album / track / year），只覆盖 genre。
     cmd.arg("-map_metadata").arg("0");
     match mode {
@@ -177,9 +198,12 @@ fn remux(
             // 重新编码：-vn 丢掉封面等附加流（否则 ffmpeg 会试图把它当视频编码），
             // 音频按目标码率编 MP3。
             cmd.arg("-vn")
-                .arg("-c:a").arg("libmp3lame")
-                .arg("-b:a").arg(TRANSCODE_BITRATE)
-                .arg("-id3v2_version").arg("3");
+                .arg("-c:a")
+                .arg("libmp3lame")
+                .arg("-b:a")
+                .arg(TRANSCODE_BITRATE)
+                .arg("-id3v2_version")
+                .arg("3");
         }
         _ => {
             // 只改标签：-c copy，封面等附加数据原样保留。
@@ -200,7 +224,10 @@ fn remux(
         Some(s) => s,
         None => {
             let _ = std::fs::remove_file(&dst);
-            anyhow::bail!("{FFMPEG_BIN} 超过 {} 秒未结束，已终止", FFMPEG_TIMEOUT.as_secs());
+            anyhow::bail!(
+                "{FFMPEG_BIN} 超过 {} 秒未结束，已终止",
+                FFMPEG_TIMEOUT.as_secs()
+            );
         }
     };
     // 退出码非 0 = 处理失败。以前这里不看退出码，会把半截/空文件当成成果传上去。
@@ -217,10 +244,7 @@ fn remux(
 }
 
 /// 轮询子进程直到结束；超过 timeout 则 kill + wait 回收，返回 `None`。
-fn wait_with_timeout(
-    child: &mut Child,
-    timeout: Duration,
-) -> anyhow::Result<Option<ExitStatus>> {
+fn wait_with_timeout(child: &mut Child, timeout: Duration) -> anyhow::Result<Option<ExitStatus>> {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
@@ -282,12 +306,24 @@ mod tests {
     #[test]
     fn transfer_mode_depends_on_format_and_folder() {
         // 音乐 + 原生格式：零开销原样传
-        assert_eq!(transfer_mode("mp3", TargetFolder::Music), TransferMode::Copy);
+        assert_eq!(
+            transfer_mode("mp3", TargetFolder::Music),
+            TransferMode::Copy
+        );
         // 播客即使格式支持，也得写 genre
-        assert_eq!(transfer_mode("mp3", TargetFolder::Podcasts), TransferMode::TagOnly);
+        assert_eq!(
+            transfer_mode("mp3", TargetFolder::Podcasts),
+            TransferMode::TagOnly
+        );
         // 无损格式不管放哪都要转
-        assert_eq!(transfer_mode("flac", TargetFolder::Music), TransferMode::Transcode);
-        assert_eq!(transfer_mode("flac", TargetFolder::Audiobooks), TransferMode::Transcode);
+        assert_eq!(
+            transfer_mode("flac", TargetFolder::Music),
+            TransferMode::Transcode
+        );
+        assert_eq!(
+            transfer_mode("flac", TargetFolder::Audiobooks),
+            TransferMode::Transcode
+        );
     }
 
     #[test]
@@ -324,7 +360,10 @@ mod tests {
         let name_a = a.file_name().unwrap().to_string_lossy();
         let name_b = b.file_name().unwrap().to_string_lossy();
         assert_ne!(name_a, name_b);
-        assert!(!name_a.contains(&std::process::id().to_string()), "不应含可预测的 PID: {name_a}");
+        assert!(
+            !name_a.contains(&std::process::id().to_string()),
+            "不应含可预测的 PID: {name_a}"
+        );
     }
 
     /// 真跑一遍 ffmpeg：造一个 2 秒的 FLAC，看能不能转成可用的 MP3。
@@ -337,8 +376,14 @@ mod tests {
         let flac = dir.join("测试.flac");
         let ok = std::process::Command::new(FFMPEG_BIN)
             .args([
-                "-nostdin", "-v", "error", "-y",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
             ])
             .arg(&flac)
             .status()
@@ -360,7 +405,10 @@ mod tests {
         };
         let staged = stage(&item, TargetFolder::Music);
         assert!(staged.note.is_none(), "不该降级: {:?}", staged.note);
-        assert_eq!(staged.path.extension().and_then(|e| e.to_str()), Some("mp3"));
+        assert_eq!(
+            staged.path.extension().and_then(|e| e.to_str()),
+            Some("mp3")
+        );
         let size = std::fs::metadata(&staged.path).unwrap().len();
         assert!(size > 1000, "转出来的 MP3 太小，可能是空文件: {size} 字节");
         let _ = std::fs::remove_dir_all(&dir);

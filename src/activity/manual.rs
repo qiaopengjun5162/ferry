@@ -31,7 +31,14 @@ impl ManualRun {
         duration_secs: u32,
         raw: String,
     ) -> Self {
-        Self { date, time, sport, distance_m, duration_secs, raw }
+        Self {
+            date,
+            time,
+            sport,
+            distance_m,
+            duration_secs,
+            raw,
+        }
     }
 
     pub fn pace_secs_per_km(&self) -> Option<u32> {
@@ -84,7 +91,8 @@ pub fn parse(text: &str) -> Parsed {
 }
 
 fn is_rule(line: &str) -> bool {
-    line.chars().all(|c| matches!(c, '-' | '=' | '_' | '+' | '|' | ' '))
+    line.chars()
+        .all(|c| matches!(c, '-' | '=' | '_' | '+' | '|' | ' '))
 }
 
 /// 表头行：同时出现「距离」「时长」这类词，说明下面都是数据。
@@ -143,7 +151,9 @@ fn parse_line(line: &str) -> Result<ManualRun, String> {
     let distance_m = dist_strong
         .or(dist_weak)
         .ok_or_else(|| "找不到距离".to_string())?;
-    let mut duration_secs = dur_strong.or(dur_weak).ok_or_else(|| "找不到时长".to_string())?;
+    let mut duration_secs = dur_strong
+        .or(dur_weak)
+        .ok_or_else(|| "找不到时长".to_string())?;
 
     // 两段冒号的歧义：「1:52」可能是 1 小时 52 分，也可能是 1 分 52 秒。
     // 用配速反推：跑 10 公里只花 1 分 52 秒是不可能的，那就按「时:分」重算。
@@ -209,7 +219,10 @@ fn is_date_only(s: &str) -> bool {
 
 fn looks_like_clock(w: &str) -> bool {
     let parts: Vec<&str> = w.split(':').collect();
-    parts.len() == 2 && parts.iter().all(|p| p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+    parts.len() == 2
+        && parts
+            .iter()
+            .all(|p| p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// 配速（5'30"、5分30秒/km、配速 5:30）不能当距离或时长用。
@@ -280,7 +293,9 @@ fn parse_duration(s: &str) -> Option<(u32, bool)> {
     if t.contains(':') {
         let parts: Vec<&str> = t.split(':').collect();
         if (2..=3).contains(&parts.len())
-            && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
         {
             let v: Vec<u32> = parts.iter().filter_map(|p| p.parse().ok()).collect();
             if v.len() != parts.len() {
@@ -321,7 +336,11 @@ fn parse_duration(s: &str) -> Option<(u32, bool)> {
         matched = true;
     }
     if t.contains('秒') || t.ends_with('s') {
-        let s_val = if matched { *nums.last().unwrap_or(&0) } else { nums[0] };
+        let s_val = if matched {
+            *nums.last().unwrap_or(&0)
+        } else {
+            nums[0]
+        };
         secs += s_val as u32;
         matched = true;
     }
@@ -477,7 +496,9 @@ pub fn render_with_title_marks(runs: &[ManualRun], title: &str, marks: &[String]
     out.push_str("1. 网页 https://connect.garmin.cn → 右上角「+」→ 手动添加活动；App 是「更多 → 活动 → 右上 +」。\n");
     out.push_str("2. 按表里的顺序填：类型、日期、开始时间、距离、时长。配速不用填，佳明自己算。\n");
     out.push_str("3. 填完一条在最后一列打个勾，中途走开也不会乱。\n\n");
-    out.push_str("> 手动添加的活动只有摘要，没有轨迹和心率；也不会跑到手表上，只在 Connect 里看得到。\n\n");
+    out.push_str(
+        "> 手动添加的活动只有摘要，没有轨迹和心率；也不会跑到手表上，只在 Connect 里看得到。\n\n",
+    );
 
     out.push_str("| # | 日期 | 开始 | 类型 | 距离 | 时长 | 配速/均速 | 已录入 |\n");
     out.push_str("|---|---|---|---|---|---|---|---|\n");
@@ -521,7 +542,10 @@ mod tests {
         let p = parse(text);
         assert!(p.bad.is_empty(), "不该有认不出的：{:?}", p.bad);
         assert_eq!(p.runs.len(), 2);
-        assert_eq!(p.runs[0].date, NaiveDate::from_ymd_opt(2025, 3, 16).unwrap());
+        assert_eq!(
+            p.runs[0].date,
+            NaiveDate::from_ymd_opt(2025, 3, 16).unwrap()
+        );
         assert!((p.runs[0].km() - 10.0).abs() < 0.001);
         assert_eq!(p.runs[0].duration_secs, 3750);
         assert_eq!(p.runs[1].duration_secs, 6750);

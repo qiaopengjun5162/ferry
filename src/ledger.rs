@@ -10,8 +10,8 @@
 //!
 //! 本模块只管「文件名」这一件事，不碰 MTP、不碰内容去重（那是 sent.rs 的职责）。
 
-use anyhow::{Context, Result};
 use crate::model::RemoteSong;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::Write;
@@ -93,7 +93,12 @@ impl Ledger {
             }
         }
 
-        Ok(Self { path, taken, confirmed, next_seq })
+        Ok(Self {
+            path,
+            taken,
+            confirmed,
+            next_seq,
+        })
     }
 
     /// 分配并烧掉一个新名字。名字形如 `晴天-pl000042.mp3`。
@@ -285,7 +290,9 @@ fn sanitize_name(base: &str) -> String {
     // 去掉结尾的扩展名（如 .mp3），因为账本命名会再拼一次 ext
     let stem = cleaned
         .rsplit_once('.')
-        .filter(|(pre, ext)| !pre.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.len() <= 5)
+        .filter(|(pre, ext)| {
+            !pre.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.len() <= 5
+        })
         .map(|(pre, _)| pre)
         .unwrap_or(&cleaned);
     let trimmed = stem.trim().trim_matches('.');
@@ -313,11 +320,7 @@ mod tests {
 
     fn temp_home() -> PathBuf {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "ferry-ledger-{}-{}",
-            std::process::id(),
-            n
-        ));
+        let dir = std::env::temp_dir().join(format!("ferry-ledger-{}-{}", std::process::id(), n));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -408,8 +411,14 @@ mod tests {
 
     #[test]
     fn strip_seq_tag_recovers_readable_name() {
-        assert_eq!(strip_seq_tag("晴天-pl000042.mp3").as_deref(), Some("晴天.mp3"));
-        assert_eq!(strip_seq_tag("pl000007-old.mp3").as_deref(), Some("old.mp3"));
+        assert_eq!(
+            strip_seq_tag("晴天-pl000042.mp3").as_deref(),
+            Some("晴天.mp3")
+        );
+        assert_eq!(
+            strip_seq_tag("pl000007-old.mp3").as_deref(),
+            Some("old.mp3")
+        );
         assert_eq!(strip_seq_tag("没有标签.mp3"), None);
         assert_eq!(strip_seq_tag("a-pl.mp3"), None);
     }
@@ -425,7 +434,10 @@ mod tests {
         let targets = ledger.confirmed_targets();
         assert_eq!(targets.len(), 1);
         assert_eq!(targets[0].0, name);
-        assert_eq!(targets[0].1, content_hash, "confirm 的哈希要能原样取回供 verify 比对");
+        assert_eq!(
+            targets[0].1, content_hash,
+            "confirm 的哈希要能原样取回供 verify 比对"
+        );
 
         // 注意：verify 基准是 content_hash，不是 reserve 时的原始指纹 fp(1)
         assert_ne!(targets[0].1, fp(1));

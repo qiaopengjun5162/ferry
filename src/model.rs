@@ -161,7 +161,11 @@ mod tests {
 
     #[test]
     fn verify_report_clean_only_when_nothing_wrong() {
-        let mut r = VerifyReport { expected: 3, ok: 3, ..Default::default() };
+        let mut r = VerifyReport {
+            expected: 3,
+            ok: 3,
+            ..Default::default()
+        };
         assert!(r.is_clean());
         r.missing.push("gone.mp3".into());
         assert!(!r.is_clean(), "丢失一首就不干净");

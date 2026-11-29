@@ -28,7 +28,10 @@ pub struct SkipNote {
 
 impl SkipNote {
     pub fn new(path: impl Into<PathBuf>, reason: impl Into<String>) -> Self {
-        Self { path: path.into(), reason: reason.into() }
+        Self {
+            path: path.into(),
+            reason: reason.into(),
+        }
     }
 }
 
@@ -85,11 +88,19 @@ pub fn scan_inputs(paths: &[PathBuf]) -> ScanOutcome {
     }
     found.sort();
     found.dedup();
-    ScanOutcome { files: found, notes, zips }
+    ScanOutcome {
+        files: found,
+        notes,
+        zips,
+    }
 }
 
 /// 把 zip 解到临时目录（同名包只解一次），并把解出来的轨迹加进候选。
-fn unzip_into(zip_path: &Path, found: &mut Vec<PathBuf>, notes: &mut Vec<SkipNote>) -> Result<usize> {
+fn unzip_into(
+    zip_path: &Path,
+    found: &mut Vec<PathBuf>,
+    notes: &mut Vec<SkipNote>,
+) -> Result<usize> {
     let tag = format!(
         "{}-{}",
         zip_path
@@ -98,7 +109,9 @@ fn unzip_into(zip_path: &Path, found: &mut Vec<PathBuf>, notes: &mut Vec<SkipNot
             .unwrap_or_else(|| "pack".into()),
         std::fs::metadata(zip_path).map(|m| m.len()).unwrap_or(0)
     );
-    let dest = std::env::temp_dir().join("ferry-unzip").join(sanitize_dir(&tag));
+    let dest = std::env::temp_dir()
+        .join("ferry-unzip")
+        .join(sanitize_dir(&tag));
     let (files, extra) = zip::extract_activities(zip_path, &dest)?;
     found.extend(files.iter().cloned());
     for msg in extra {
@@ -109,7 +122,13 @@ fn unzip_into(zip_path: &Path, found: &mut Vec<PathBuf>, notes: &mut Vec<SkipNot
 
 fn sanitize_dir(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(80)
         .collect()
 }
@@ -249,7 +268,12 @@ pub struct Prepared {
     pub zips: usize,
 }
 
-pub fn prepare(paths: &[PathBuf], ledger: &RunLedger, channel: &str, force: bool) -> Result<Prepared> {
+pub fn prepare(
+    paths: &[PathBuf],
+    ledger: &RunLedger,
+    channel: &str,
+    force: bool,
+) -> Result<Prepared> {
     let scan = scan_inputs(paths);
     let mut skipped = scan.notes;
     let (acts, parse_notes) = load(&scan.files);
@@ -266,7 +290,13 @@ pub fn prepare(paths: &[PathBuf], ledger: &RunLedger, channel: &str, force: bool
         }
     }
 
-    Ok(Prepared { kept, merged: dedup.dropped, already, skipped, zips: scan.zips })
+    Ok(Prepared {
+        kept,
+        merged: dedup.dropped,
+        already,
+        skipped,
+        zips: scan.zips,
+    })
 }
 
 /// 一次导入的完整结果，报告只认这个结构。
@@ -291,9 +321,18 @@ pub fn import(
     channel: &str,
     force: bool,
 ) -> Result<ImportOutcome> {
-    let Prepared { kept, merged, already, skipped, zips } =
-        prepare(paths, ledger, channel, force)?;
-    let written = if kept.is_empty() { Vec::new() } else { write_ready(&kept, out_dir)? };
+    let Prepared {
+        kept,
+        merged,
+        already,
+        skipped,
+        zips,
+    } = prepare(paths, ledger, channel, force)?;
+    let written = if kept.is_empty() {
+        Vec::new()
+    } else {
+        write_ready(&kept, out_dir)?
+    };
     for (act, path) in kept.iter().zip(written.iter()) {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             ledger.record(act, channel, name)?;
@@ -338,7 +377,9 @@ mod tests {
 
     fn act(start: &str, dur: u32, dist: f64, hr: bool, src: &str) -> Activity {
         let mut a = Activity::new(
-            DateTime::parse_from_rfc3339(start).unwrap().with_timezone(&Utc),
+            DateTime::parse_from_rfc3339(start)
+                .unwrap()
+                .with_timezone(&Utc),
             Sport::Running,
             SourceKind::Gpx,
             PathBuf::from(src),
@@ -346,7 +387,10 @@ mod tests {
         a.summary.duration_secs = Some(dur);
         a.summary.distance_m = Some(dist);
         if hr {
-            a.points.push(TrackPoint { heart_rate: Some(150), ..Default::default() });
+            a.points.push(TrackPoint {
+                heart_rate: Some(150),
+                ..Default::default()
+            });
         }
         a
     }
@@ -398,7 +442,12 @@ mod tests {
         let scan = scan_inputs(&[tmp.path().to_path_buf()]);
         assert_eq!(scan.zips, 1, "应认出并解开一个压缩包");
         assert_eq!(scan.files.len(), 1, "只应取包里的 gpx，csv 不收");
-        assert!(scan.files[0].extension().unwrap().eq_ignore_ascii_case("gpx"));
+        assert!(
+            scan.files[0]
+                .extension()
+                .unwrap()
+                .eq_ignore_ascii_case("gpx")
+        );
     }
 
     #[test]

@@ -75,7 +75,11 @@ pub fn walk_dir(dir: &Path, cfg: &Config, out: &mut Vec<Song>) {
                 Some(fp) => fp,
                 None => continue,
             };
-            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             let source = source_of(&p, &cfg.home);
             out.push(Song {
                 path: p,

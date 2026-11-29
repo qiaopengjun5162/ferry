@@ -80,8 +80,15 @@ fn clamp_len(name: &str, max: usize) -> String {
     }
     let p = Path::new(name);
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext_part = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext_part = if ext.is_empty() {
+        String::new()
+    } else {
+        format!(".{ext}")
+    };
     let budget = max.saturating_sub(ext_part.chars().count());
     let cut: String = stem.chars().take(budget).collect();
     format!("{cut}{ext_part}")
@@ -94,8 +101,15 @@ pub fn unique_name(name: &str, used: &HashSet<String>) -> String {
     }
     let p = Path::new(name);
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext_part = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext_part = if ext.is_empty() {
+        String::new()
+    } else {
+        format!(".{ext}")
+    };
     for n in 2..10_000u32 {
         let cand = format!("{stem} ({n}){ext_part}");
         if !used.contains(&cand.to_lowercase()) {
@@ -107,7 +121,10 @@ pub fn unique_name(name: &str, used: &HashSet<String>) -> String {
 
 fn uid_suffix() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
     format!("{nanos:09}")
 }
 
@@ -174,12 +191,18 @@ pub fn build_plan(
     for (idx, song) in songs.iter().enumerate() {
         if !force {
             let key = song.name.to_lowercase();
-            if on_watch.get(&key).is_some_and(|&sz| size_matches(song.size, sz, folder)) {
+            if on_watch
+                .get(&key)
+                .is_some_and(|&sz| size_matches(song.size, sz, folder))
+            {
                 skipped.push((song.name.clone(), SkipReason::OnWatch));
                 status[idx] = Some(SkipReason::OnWatch);
                 continue;
             }
-            if other_watch.get(&key).is_some_and(|&sz| size_matches(song.size, sz, folder)) {
+            if other_watch
+                .get(&key)
+                .is_some_and(|&sz| size_matches(song.size, sz, folder))
+            {
                 skipped.push((song.name.clone(), SkipReason::OnWatchOther));
                 status[idx] = Some(SkipReason::OnWatchOther);
                 continue;
@@ -204,7 +227,12 @@ pub fn build_plan(
         });
     }
 
-    Plan { folder, send, skipped, status }
+    Plan {
+        folder,
+        send,
+        skipped,
+        status,
+    }
 }
 
 #[cfg(test)]
@@ -230,11 +258,15 @@ mod tests {
     }
 
     fn track(name: &str, size: u64) -> StoredTrack {
-        StoredTrack { name: name.to_string(), size }
+        StoredTrack {
+            name: name.to_string(),
+            size,
+        }
     }
 
     fn empty_sent() -> SentLog {
-        let dir = std::env::temp_dir().join(format!("gm-plan-{}-{}", std::process::id(), uid_suffix()));
+        let dir =
+            std::env::temp_dir().join(format!("gm-plan-{}-{}", std::process::id(), uid_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
         SentLog::load(dir.join("sent.txt"))
     }
@@ -243,7 +275,14 @@ mod tests {
     fn skips_track_already_on_watch() {
         let songs = vec![song("李志 - 关于郑州的记忆.mp3", 1234, 11)];
         let existing = vec![track("李志 - 关于郑州的记忆.mp3", 1234)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert!(plan.send.is_empty());
         assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
     }
@@ -253,7 +292,14 @@ mod tests {
         // 同名不同大小：不是同一首歌，必须换名，否则佳明会静默丢弃
         let songs = vec![song("track.mp3", 999, 1)];
         let existing = vec![track("track.mp3", 111)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert_eq!(plan.send.len(), 1);
         assert_eq!(plan.send[0].remote_name, "track (2).mp3");
     }
@@ -261,7 +307,14 @@ mod tests {
     #[test]
     fn two_new_songs_with_same_name_get_suffixes() {
         let songs = vec![song("a.mp3", 10, 1), song("a.mp3", 20, 2)];
-        let plan = build_plan(TargetFolder::Podcasts, &songs, &[], &[], &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Podcasts,
+            &songs,
+            &[],
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert_eq!(plan.send[0].remote_name, "a.mp3");
         assert_eq!(plan.send[1].remote_name, "a (2).mp3");
     }
@@ -303,7 +356,10 @@ mod tests {
 
     #[test]
     fn keeps_chinese_names_intact() {
-        assert_eq!(sanitize_remote_name("李志 - 关于郑州的记忆.mp3"), "李志 - 关于郑州的记忆.mp3");
+        assert_eq!(
+            sanitize_remote_name("李志 - 关于郑州的记忆.mp3"),
+            "李志 - 关于郑州的记忆.mp3"
+        );
     }
 
     #[test]
@@ -311,7 +367,14 @@ mod tests {
         // 佳明文件系统不区分大小写，大小写不同也算同一首
         let songs = vec![song("Song.MP3", 100, 1)];
         let existing = vec![track("song.mp3", 100)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert!(plan.send.is_empty());
         assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
     }
@@ -321,12 +384,26 @@ mod tests {
         // 同一份内容已经在 Music 里，就不该再复制进 Podcasts（除非 force）
         let songs = vec![song("x.mp3", 50, 9)];
         let in_music = vec![track("x.mp3", 50)];
-        let plan = build_plan(TargetFolder::Podcasts, &songs, &[], &in_music, &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Podcasts,
+            &songs,
+            &[],
+            &in_music,
+            &empty_sent(),
+            false,
+        );
         assert!(plan.send.is_empty());
         assert_eq!(plan.skipped[0].1, SkipReason::OnWatchOther);
 
         // force 时允许放进另一个目录（用户明确要）
-        let forced = build_plan(TargetFolder::Podcasts, &songs, &[], &in_music, &empty_sent(), true);
+        let forced = build_plan(
+            TargetFolder::Podcasts,
+            &songs,
+            &[],
+            &in_music,
+            &empty_sent(),
+            true,
+        );
         assert_eq!(forced.send.len(), 1);
     }
 
@@ -335,12 +412,26 @@ mod tests {
         // 播客文件打 genre 标签后变大几百字节，下次不该被当成不同歌重传
         let songs = vec![song("英语播客.mp3", 1_000_000, 5)];
         let existing = vec![track("英语播客.mp3", 1_000_400)]; // 打了标签，大 400 字节
-        let podcast = build_plan(TargetFolder::Podcasts, &songs, &existing, &[], &empty_sent(), false);
+        let podcast = build_plan(
+            TargetFolder::Podcasts,
+            &songs,
+            &existing,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert!(podcast.send.is_empty(), "播客目录应容差跳过");
         assert_eq!(podcast.skipped[0].1, SkipReason::OnWatch);
 
         // 音乐目录不写标签，差 400 字节就是不同的歌，必须换名重传
-        let music = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        let music = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert_eq!(music.send.len(), 1, "音乐目录仍精确比对");
         assert_eq!(music.send[0].remote_name, "英语播客 (2).mp3");
     }
@@ -349,12 +440,16 @@ mod tests {
     fn status_is_indexed_to_songs_not_names() {
         // 两首同名歌：第一首大小匹配手表（应跳过），第二首不匹配（应待传）。
         // status 必须按下标区分，不能按名字把它们混成同一状态。
-        let songs = vec![
-            song("同名.mp3", 100, 1),
-            song("同名.mp3", 200, 2),
-        ];
+        let songs = vec![song("同名.mp3", 100, 1), song("同名.mp3", 200, 2)];
         let existing = vec![track("同名.mp3", 100)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert_eq!(plan.status.len(), 2);
         assert_eq!(plan.status[0], Some(SkipReason::OnWatch), "第一首应跳过");
         assert_eq!(plan.status[1], None, "第二首同名但大小不同，应待传");
@@ -368,13 +463,27 @@ mod tests {
         // 大小一致就该认出是同一首，不再重传（哪怕 sent.txt 丢了）。
         let songs = vec![song("晴天.mp3", 4_000_000, 1)];
         let existing = vec![track("晴天-pl000042.mp3", 4_000_000)];
-        let plan = build_plan(TargetFolder::Music, &songs, &existing, &[], &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert!(plan.send.is_empty(), "剥掉序号后应认出已在手表上");
         assert_eq!(plan.skipped[0].1, SkipReason::OnWatch);
 
         // 大小不同就是另一份内容，仍要传（用新名字，避开幽灵条目）
         let other = vec![track("晴天-pl000042.mp3", 5_000_000)];
-        let plan = build_plan(TargetFolder::Music, &songs, &other, &[], &empty_sent(), false);
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &other,
+            &[],
+            &empty_sent(),
+            false,
+        );
         assert_eq!(plan.send.len(), 1);
     }
 
@@ -382,7 +491,11 @@ mod tests {
     fn long_names_truncate_but_keep_extension() {
         let long = format!("{}.mp3", "很长的名字".repeat(40));
         let out = sanitize_remote_name(&long);
-        assert!(out.chars().count() <= 120, "实际 {} 字", out.chars().count());
+        assert!(
+            out.chars().count() <= 120,
+            "实际 {} 字",
+            out.chars().count()
+        );
         assert!(out.ends_with(".mp3"), "扩展名要保住: {out}");
     }
 }

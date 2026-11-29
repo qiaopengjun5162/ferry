@@ -55,7 +55,11 @@ impl RunLedger {
                 }
             }
         }
-        Self { path, records, bad_lines }
+        Self {
+            path,
+            records,
+            bad_lines,
+        }
     }
 
     pub fn records(&self) -> &[RunRecord] {
@@ -136,7 +140,9 @@ mod tests {
 
     fn act(start: &str, dur: u32, dist: f64) -> Activity {
         let mut a = Activity::new(
-            DateTime::parse_from_rfc3339(start).unwrap().with_timezone(&Utc),
+            DateTime::parse_from_rfc3339(start)
+                .unwrap()
+                .with_timezone(&Utc),
             Sport::Running,
             SourceKind::Gpx,
             PathBuf::from("x.gpx"),
