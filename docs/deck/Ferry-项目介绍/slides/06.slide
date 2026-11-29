@@ -1,19 +1,48 @@
-<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center' }}>
-    <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif", marginBottom: 34 }}>现在的真实状态</Text>
-
-    <Box style={{ flexDirection: 'column', gap: 6 }}>
-        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.28 }}>114 条测试，全过。</Text>
-        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.28, paddingLeft: 72 }}>真设备，0 次。</Text>
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 34, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>为什么没有小程序</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
     </Box>
 
-    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 44, marginBottom: 30 }} />
+    <Text style={{ fontSize: 19, color: '#334EAC', fontFamily: "'思源黑体','PingFang SC',sans-serif", marginTop: 20, lineHeight: 1.6 }}>因为它要碰的不是网络，是 USB。这不是取舍，是物理。</Text>
 
-    <Text style={{ fontSize: 19, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.75, maxWidth: 760 }}>
-        两条马拉松到现在还没进 Connect。不是因为写不出来——是这条路上每一段都写好了，但没有一段在真的账号、真的手表上跑过。
-    </Text>
+    <Box style={{ flexDirection: 'column', marginTop: 26 }}>
+        <Box style={{ flexDirection: 'row', paddingBottom: 10 }}>
+            <Text style={{ flex: 3, fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.1em' }}>要做的事</Text>
+            <Text style={{ flex: 2, fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.1em' }}>需要什么</Text>
+            <Text style={{ flex: 5, fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.1em' }}>做成小程序</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+
+        <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18 }}>
+            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>把歌、跑步记录传进手表</Text>
+            <Text style={{ flex: 2, fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>USB 数据线 + 文件系统</Text>
+            <Text style={{ flex: 5, fontSize: 16, color: '#B3261E', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>做不到。浏览器和小程序都碰不到 USB。</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#E4E6EE' }} />
+
+        <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18 }}>
+            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>把比赛成绩写进佳明账号</Text>
+            <Text style={{ flex: 2, fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>你的佳明账号密码</Text>
+            <Text style={{ flex: 5, fontSize: 16, color: '#B3261E', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>不该做。第三方密码不该交给第三方。</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#E4E6EE' }} />
+
+        <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18 }}>
+            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>让它变成一个网页服务</Text>
+            <Text style={{ flex: 2, fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>一台存着你文件的服务器</Text>
+            <Text style={{ flex: 5, fontSize: 16, color: '#B3261E', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>违背前提。它答应过「东西全留在本机」。</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+    </Box>
+
+    <Box style={{ flexDirection: 'row', alignItems: 'center', marginTop: 30, paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 20, background: '#E8EDF7' }}>
+        <Text style={{ fontSize: 15, color: '#334EAC', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>所以改的不是形态，是门槛</Text>
+        <Text style={{ fontSize: 22, color: '#081F5C', fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", marginLeft: 28 }}>双击图标 → 拖进去 → 回车</Text>
+    </Box>
 
     <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
-        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>06</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>06</Text>
     </Box>
 </Slide>

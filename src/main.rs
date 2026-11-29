@@ -13,9 +13,17 @@ use ferry::plan::{SkipReason, build_plan};
 use ferry::tag;
 use ferry::util::{human, print_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs};
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// 「送东西」这件事的可调项。命令行和向导共用一套，不各写一遍。
+#[derive(Clone, Copy)]
+struct SendOpts {
+    force: bool,
+    date: Option<chrono::NaiveDate>,
+    start: Option<chrono::NaiveTime>,
+}
 
 /// 要上传、但本机还没登录时，当场问一次账号密码。
 ///
@@ -34,13 +42,58 @@ fn client_or_login(state_dir: &Path) -> Result<ferry::connect::Client> {
     ferry::connect::Client::login(state_dir, None, None, None)
 }
 
+/// 裸跑时的向导：不要求记住任何参数，把东西拖进来就行。
+///
+/// 只在真终端里进。管道、脚本里进不去——那会让 `ferry | cat` 卡在那儿等输入。
+fn guide(
+    home: &Path,
+    state_dir: &Path,
+    device: Arc<dyn MusicDevice>,
+    folder: TargetFolder,
+) -> Result<()> {
+    println!("Ferry · 把电脑上的东西送进佳明。\n");
+    println!("把要送的东西拖进这个窗口，再按回车：");
+    println!("   歌            → 手表");
+    println!("   跑步记录      → 手表");
+    println!("   成绩单照片    → 佳明账号");
+    println!("\n什么都不拖、直接回车，就退出。\n");
+
+    loop {
+        print!("> ");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        // 读不到东西（Ctrl-D）也当退出，不报错——退出不是失败。
+        if std::io::stdin().read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let things = ferry::route::parse_dropped(&line);
+        if things.is_empty() {
+            println!("\n好。以后想用，敲 ferry 就行。");
+            return Ok(());
+        }
+
+        // 和 `ferry <东西>` 走同一条路：向导只是替你敲了那行命令。
+        // 不另造一套，否则两边迟早说法不一致。
+        let sent = SentLog::load(SentLog::default_path(home));
+        let opts = SendOpts {
+            force: false,
+            date: None,
+            start: None,
+        };
+        if let Err(e) = send_things(&things, opts, state_dir, device.clone(), sent, folder) {
+            println!("\n{e:#}");
+        }
+        println!();
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "ferry",
     about = "Ferry · 把电脑上的东西送进佳明",
-    long_about = "Ferry：把电脑上的东西送进佳明。\n\n给它一个文件或一个文件夹，它自己认：\n  歌 → 送进手表\n  跑步记录 → 送进手表\n  成绩单照片 → 认出来，写进佳明账号\n不加东西，就把这几条用法再打印一遍。",
+    long_about = "Ferry：把电脑上的东西送进佳明。\n\n给它一个文件或一个文件夹，它自己认：\n  歌 → 送进手表\n  跑步记录 → 送进手表\n  成绩单照片 → 认出来，写进佳明账号\n不加东西，它会一步一步问你（只在终端里；管道和脚本里打印用法）。",
     version,
-    after_help = "怎么用（就这一种）:\n  ferry 歌.mp3            把歌送进手表\n  ferry ~/下载             看一眼里面是什么，该送的送进去\n  ferry 完赛证书.jpg       认出来，写进佳明账号\n  ferry                   把这几条再打印一遍\n\n它只做一件事：把东西送进佳明。\n装不下、格式不对、要开会员的，它会当场直说，不让你猜。\n\n更细的开关（一般用不到）: ferry run --help"
+    after_help = "怎么用（就这一种）:\n  ferry 歌.mp3            把歌送进手表\n  ferry ~/下载             看一眼里面是什么，该送的送进去\n  ferry 完赛证书.jpg       认出来，写进佳明账号\n  ferry                   不知道从哪下手？敲它，一步一步问你\n\n它只做一件事：把东西送进佳明。\n装不下、格式不对、要开会员的，它会当场直说，不让你猜。\n\n更细的开关（一般用不到）: ferry run --help"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -177,17 +230,27 @@ fn real_main() -> Result<()> {
 
     // 丢东西进来：看它是什么，送它去该去的地方
     if cli.command.is_none() && !cli.things.is_empty() {
-        return send_things(&cli, &state_dir, device, sent, folder);
+        let opts = SendOpts {
+            force: cli.force,
+            date: cli.date,
+            start: cli.start,
+        };
+        return send_things(&cli.things, opts, &state_dir, device, sent, folder);
     }
 
     match cli.command {
         None => {
+            // 真终端里就直接问，别让人先读懂用法再动手。
+            // 管道/脚本里还是打印用法：那里问不了，也不能问。
+            if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+                return guide(&cfg.home, &state_dir, device, folder);
+            }
             // 先给人能照着敲的四条，别一上来就是 Usage/Arguments/Options。
             println!("Ferry · 把电脑上的东西送进佳明。\n");
             println!("  ferry 歌.mp3            把歌送进手表");
             println!("  ferry ~/下载             看一眼里面是什么，该送的送进去");
             println!("  ferry 完赛证书.jpg       认出来，写进佳明账号");
-            println!("  ferry                   把这几条再打印一遍");
+            println!("  ferry                   不知道从哪下手？敲它，一步一步问你");
             println!("\n它只做一件事：把东西送进佳明。格式不对、要开会员的，它会当场直说。");
             println!("看全部开关：ferry --help");
             return Ok(());
@@ -803,14 +866,14 @@ fn ship_music(
 ///
 /// 每一步各自兜错：一件事没成，不该把其余几件也一起停下。
 fn send_things(
-    cli: &Cli,
+    things: &[PathBuf],
+    opts: SendOpts,
     state_dir: &Path,
     device: Arc<dyn MusicDevice>,
     sent: SentLog,
     folder: TargetFolder,
 ) -> Result<()> {
-    let things = &cli.things;
-    let force = cli.force;
+    let force = opts.force;
 
     // 先分清楚「路径打错了」和「文件夹是空的」——这两件事用户要做的事完全不同。
     let gone = ferry::route::missing(things);
@@ -874,7 +937,7 @@ fn send_things(
 
     if c.images > 0 {
         println!("\n— 成绩单 —");
-        match ship_certs(things, state_dir, force, cli.date, cli.start) {
+        match ship_certs(things, state_dir, force, opts.date, opts.start) {
             Ok(true) => {}
             Ok(false) => waiting_login = true,
             Err(e) => {
@@ -970,7 +1033,7 @@ fn ship_certs(
         anyhow::bail!("这些路径里没有图片");
     }
 
-    let client = ferry::connect::Client::load(state_dir).ok();
+    let mut client = ferry::connect::Client::load(state_dir).ok();
     let mut certs = Vec::new();
     for img in &images {
         print!("认 {} … ", short_name(img));
@@ -1017,6 +1080,16 @@ fn ship_certs(
         ferry::util::pretty_path(&path)
     );
 
+    // 认出来了但还没登录：在真终端里就问一句，别把「再跑一条命令」丢给用户。
+    // 大多数人放弃的就是这一步。都已经在账号里了就不问，不拿登录烦人。
+    if client.is_none() && std::io::stdin().is_terminal() {
+        let pending = ferry::cert::render_fill_guide(&all);
+        if !pending.is_empty() && ask_yes("要现在写进佳明账号吗？（输一次密码，只存在这台电脑）")
+        {
+            client = Some(ferry::connect::Client::login(state_dir, None, None, None)?);
+        }
+    }
+
     let Some(client) = client else {
         let guide = ferry::cert::render_fill_guide(&all);
         if guide.is_empty() {
@@ -1024,7 +1097,9 @@ fn ship_certs(
         } else {
             print!("{guide}");
         }
-        println!("\n（想让我以后直接写进账号，先登录一次：ferry run login）");
+        if !std::io::stdin().is_terminal() {
+            println!("\n（想让它自己写进账号，先登录一次：ferry run login）");
+        }
         return Ok(false);
     };
 
@@ -1066,6 +1141,19 @@ fn ship_certs(
 }
 
 /// 手表没连上时，先说该做什么，再说技术原因（留给要改代码的人）。
+/// 问一个是/否。回车算「不」——随手一回车，不该把输密码这种事办了。
+fn ask_yes(question: &str) -> bool {
+    print!("{question} [y/N] ");
+    if std::io::stdout().flush().is_err() {
+        return false;
+    }
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim().to_lowercase().as_str(), "y" | "yes" | "是")
+}
+
 fn ask_for_watch(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!(
         "没找到手表。\n\

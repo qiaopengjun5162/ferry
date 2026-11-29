@@ -1,45 +1,19 @@
-<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
-    <Box style={{ flexDirection: 'column', gap: 14 }}>
-        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>三件它答应不做的事</Text>
-        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif", marginBottom: 34 }}>现在的真实状态</Text>
+
+    <Box style={{ flexDirection: 'column', gap: 6 }}>
+        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.28 }}>119 条测试，全过。</Text>
+        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.28, paddingLeft: 72 }}>真设备，0 次。</Text>
     </Box>
 
-    <Box style={{ flexDirection: 'row', gap: 40, marginTop: 34, height: 400 }}>
-        <Box style={{ flex: 5, flexDirection: 'column', gap: 18, borderTop: '2px solid #334EAC', paddingTop: 22 }}>
-            <Text style={{ fontSize: 14, color: '#2A5E96', letterSpacing: '0.16em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>一</Text>
-            <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', lineHeight: 1.35 }}>不伪造跑步记录</Text>
-            <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.75 }}>
-                成绩单没有轨迹，就绝不拼一个假的 FIT 文件塞进手表。它只走佳明自己认可的「手动活动」，只填日期、距离、时长。
-                <br /><br />
-                伪造的活动会把个人最好成绩和训练负荷一起弄脏，看着漂亮，实际是脏数据。这种便宜，不占。
-            </Text>
-        </Box>
+    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 44, marginBottom: 30 }} />
 
-        <Box style={{ flex: 3, flexDirection: 'column', gap: 18, borderTop: '2px solid #A3AFDA', paddingTop: 22 }}>
-            <Text style={{ fontSize: 14, color: '#2A5E96', letterSpacing: '0.16em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>二</Text>
-            <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', lineHeight: 1.35 }}>不上云</Text>
-            <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.75 }}>
-                没有注册、没有服务器、没有订阅。成绩单在你这台电脑上认，图片一张都不外传。
-                <br /><br />
-                登录佳明的那串凭证，只落在本机一个文件里。
-            </Text>
-        </Box>
-
-        <Box style={{ flex: 2, flexDirection: 'column', gap: 18, borderTop: '2px solid #D4D7E0', paddingTop: 22 }}>
-            <Text style={{ fontSize: 14, color: '#2A5E96', letterSpacing: '0.16em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>三</Text>
-            <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', lineHeight: 1.35 }}>说人话</Text>
-            <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.75 }}>
-                报错先告诉你下一步做什么，命令能直接复制。MTP、OAuth 这些词放括号里，不放在第一句。
-            </Text>
-        </Box>
-    </Box>
-
-    <Text style={{ fontSize: 20, color: '#203988', marginTop: 34, fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>
-        一个工具的<span style={{ color: '#334EAC', fontWeight: 'bold' }}>边界</span>，比它的功能更能说明它想干什么。
+    <Text style={{ fontSize: 19, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.75, maxWidth: 760 }}>
+        两条马拉松到现在还没进 Connect。不是因为写不出来——是这条路上每一段都写好了，但没有一段在真的账号、真的手表上跑过。
     </Text>
 
     <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
-        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>07</Text>
+        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>07</Text>
     </Box>
 </Slide>

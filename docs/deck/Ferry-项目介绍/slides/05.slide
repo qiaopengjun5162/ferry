@@ -16,7 +16,7 @@
         <Box style={{ flex: 1, flexDirection: 'column', gap: 10, paddingRight: 8 }}>
             <Text style={{ fontSize: 30, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1 }}>02</Text>
             <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', marginTop: 6 }}>给它路径</Text>
-            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>把文件拖进终端窗口，或者手打一个路径都行。</Text>
+            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>双击桌面图标，把文件拖进窗口；或者在终端里打一个路径。</Text>
         </Box>
 
         <Text style={{ fontSize: 20, color: '#A3AFDA', paddingLeft: 12, paddingRight: 20 }}>→</Text>
@@ -38,10 +38,11 @@
 
     <Box style={{ marginTop: 30 }}>
         <CodeBlock
-            code={`ferry 歌.mp3              # 送进手表 Music
+            code={`make shortcut             # 桌面放个图标，双击就能用（只做一次）
+ferry 歌.mp3              # 送进手表 Music
 ferry ~/下载              # 先看里面是什么，再分三路送
 ferry 完赛证书.jpg        # 认出日期 / 距离 / 成绩，写进 Connect
-ferry                     # 什么都不给，就把这几种用法再打一遍`}
+ferry                     # 什么都不给：一步一步问你`}
             language='bash'
             width={1160}
             fontSize={15}

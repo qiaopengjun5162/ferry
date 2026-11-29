@@ -5,6 +5,75 @@
 
 use std::path::{Path, PathBuf};
 
+/// 把终端里「拖进来的一行」拆成路径。
+///
+/// macOS 拖文件到终端窗口，插进去的不是干净路径，而是被转义过的：
+/// `/Users/x/我的\ 歌.mp3`，或者被引号包起来，或者一次拖好几个。
+/// 用户不知道自己在敲什么，所以我们得自己认。
+///
+/// 支持：反斜杠转义空格、单/双引号包裹、一次多个、`~` 开头。
+pub fn parse_dropped(line: &str) -> Vec<PathBuf> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut started = false; // 引号可能包住空字符串，`''` 也算用户给了东西
+
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            None => match ch {
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    started = true;
+                }
+                '\\' => {
+                    // 行尾孤零零一个反斜杠：不吞掉，原样留着
+                    cur.push(chars.next().unwrap_or('\\'));
+                    started = true;
+                }
+                ' ' | '\t' | '\r' | '\n' => {
+                    if started || !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                        started = false;
+                    }
+                }
+                _ => {
+                    cur.push(ch);
+                    started = true;
+                }
+            },
+        }
+    }
+    if started || !cur.is_empty() {
+        out.push(cur);
+    }
+
+    out.into_iter()
+        .filter(|s| !s.is_empty())
+        .map(expand_tilde)
+        .collect()
+}
+
+/// `~/下载` 这种要展开，否则当前目录下找不到一个叫 `~` 的文件夹。
+fn expand_tilde(s: String) -> PathBuf {
+    if s == "~" {
+        return std::env::var_os("HOME").map_or_else(|| PathBuf::from(&s), PathBuf::from);
+    }
+    if let Some(rest) = s.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(s)
+}
+
 /// 一次「看一眼」的结果：各有多少个，够决定走哪条路了。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Contents {
@@ -184,6 +253,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn dropped_path_with_escaped_space() {
+        // macOS 拖进来长这样：空格前面多一个反斜杠
+        let got = parse_dropped("/Users/x/我的\\ 歌.mp3\n");
+        assert_eq!(got, vec![PathBuf::from("/Users/x/我的 歌.mp3")]);
+    }
+
+    #[test]
+    fn dropped_paths_quoted_and_multiple() {
+        let got = parse_dropped("'/Users/x/a b.mp3' \"/Users/x/c d.jpg\"\n");
+        assert_eq!(
+            got,
+            vec![
+                PathBuf::from("/Users/x/a b.mp3"),
+                PathBuf::from("/Users/x/c d.jpg")
+            ]
+        );
+    }
+
+    #[test]
+    fn dropped_text_that_is_not_a_path_still_comes_back() {
+        // 用户可能手敲了一个文件名。这里不做存在性判断，那是 missing() 的事。
+        assert_eq!(parse_dropped("跑.FIT\n"), vec![PathBuf::from("跑.FIT")]);
+    }
+
+    #[test]
+    fn dropped_tilde_expands_to_home() {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap();
+        assert_eq!(parse_dropped("~/下载\n"), vec![home.join("下载")]);
+        assert_eq!(parse_dropped("~\n"), vec![home]);
+    }
+
+    #[test]
+    fn empty_line_gives_nothing_so_we_can_exit() {
+        // 向导靠这个判断「用户想走了」，绝不能返回一个空路径
+        assert!(parse_dropped("\n").is_empty());
+        assert!(parse_dropped("   \t \n").is_empty());
+        assert!(parse_dropped("").is_empty());
     }
 
     #[test]

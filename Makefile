@@ -15,7 +15,7 @@ else
 CARGO_FLAGS :=
 endif
 
-.PHONY: build test check lint fmt fmt-check verify clean-help release
+.PHONY: build test check lint fmt fmt-check verify clean-help release shortcut
 
 ## build: 编译出 target/debug/ferry
 build:
@@ -59,3 +59,7 @@ install:
 ## clean-help: 显示所有可用命令
 clean-help:
 	@grep -E '^## ' Makefile | sed 's/^## /  /'
+
+## shortcut: 在桌面放一个双击就能用的入口（macOS；DEST=/某处 可换位置）
+shortcut:
+	@sh scripts/make-shortcut.sh "$(DEST)"
