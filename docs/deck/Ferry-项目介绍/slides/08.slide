@@ -1,6 +1,6 @@
 <Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
     <Box style={{ flexDirection: 'column', gap: 14 }}>
-        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>覆盖率 64.3%，缺口全在「没跑过」的地方</Text>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>覆盖率 64.5%，缺口全在「没跑过」的地方</Text>
         <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
     </Box>
 
@@ -27,8 +27,8 @@
 
         <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'space-between' }}>
             <Box style={{ flexDirection: 'column', gap: 8 }}>
-                <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.05 }}>64.3<span style={{ fontSize: 30 }}>%</span></Text>
-                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 7006 行里测到 4506 行</Text>
+                <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.05 }}>64.5<span style={{ fontSize: 30 }}>%</span></Text>
+                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 7026 行里测到 4530 行</Text>
             </Box>
 
             <Box style={{ flexDirection: 'column', gap: 16, borderTop: '1px solid #D4D7E0', paddingTop: 20 }}>
