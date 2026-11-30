@@ -10,6 +10,32 @@
 先把「还缺什么、谁来做、我交付什么」讲清楚，能自己做完的就做完。
 声明完成前自问：真的做完了，还是只是第一版？有疑虑就再来一轮。
 
+## 代码结构（2026-11-30 拆完，别再堆回千行单文件）
+
+凡是「一件事一个文件」的地方就别合并；再往一个文件里塞第二件事之前先想清楚。
+
+```
+src/
+  lib.rs           模块入口（activity/cert/connect/…都在这层声明）
+  cert.rs          成绩单：Line / Certificate / group_rows / extract
+  cert/fields.rs     从文字里抠距离、成绩、赛事、日期（结构判据都在这）
+  cert/ocr.rs        调 OCR 二进制、编译缓存
+  cert/store.rs      races.json 读写（重复识别是覆盖，不是追加）
+  cert/render.rs     待填清单 / 可打印对账单
+  connect.rs       Connect：Region / Tokens / Client 与登录主流程
+  connect/auth.rs     DI OAuth 换票、refresh 续期、安卓 App 请求头
+  connect/upload.rs   发文件 + 判读回执（202 不算成功）
+  connect/records.rs  读详情 / 删记录 / 上传后回列表核对
+  connect/manual.rs   手动添加活动的表单字段
+  main.rs          只有：参数定义、main、real_main、测试（331 行）
+  cmd/run.rs         `ferry run …` 每个子命令干什么
+  cmd/ship.rs        送东西：音乐、跑步记录、成绩单（含向导）
+  cmd/util.rs        登录、提问、序列号哈希这类小工具
+```
+
+`main.rs` 里的 `RunOptions` 是为了避开 `cli.command` 的部分移动：要传开关就
+传这个结构体，别把整个 `Cli` 借进去。
+
 ## 交互硬规矩
 
 - 用户是不耐烦的小白。报错先说「下一步该做什么」，技术细节（MTP、OAuth、FIT）放括号。
