@@ -1,0 +1,652 @@
+//! `ferry run …` 的所有子命令：整理、写表、直传、登录、成绩单、核对、删除。
+//!
+//! 这一层只负责「把人话参数变成一次次调用」，真正干活的在 lib 里。
+//! 每个失败都要给出下一条能照抄的命令，别让人卡在报错里。
+
+use crate::{
+    RunCmd, RunOptions, ask_for_watch, client_or_login, report_prepare, serial_hash, short_name,
+    write_checklist,
+};
+use anyhow::{Context, Result};
+use ferry::MusicDevice;
+use ferry::activity::{self, RunLedger};
+use ferry::device::probe;
+use std::path::Path;
+use std::sync::Arc;
+
+pub(crate) fn dispatch(
+    action: RunCmd,
+    state_dir: &Path,
+    opts: &RunOptions,
+    race: &Option<String>,
+    device: Arc<dyn MusicDevice>,
+) -> Result<()> {
+    match action {
+        RunCmd::Import { paths, out } => {
+            if paths.is_empty() {
+                anyhow::bail!("告诉我要整理哪个文件夹，例如：ferry run import ~/Downloads/咕咚");
+            }
+            let out_dir = out.unwrap_or_else(|| state_dir.join("runs").join("ready"));
+            let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
+            if ledger.bad_lines() > 0 {
+                eprintln!("提示：运动账本里有 {} 行损坏已忽略", ledger.bad_lines());
+            }
+            let outcome = activity::import(&paths, &out_dir, &mut ledger, "ready", opts.force)?;
+            ferry::util::print_import_report(&outcome);
+            if outcome.kept.is_empty() {
+                if outcome.already.is_empty() {
+                    return Err(anyhow::anyhow!("没有可导入的运动记录"));
+                }
+                println!("这些都是之前导过的，没有新增。要重新生成，加 --force。");
+            }
+        }
+        RunCmd::Watch { paths } => {
+            if paths.is_empty() {
+                anyhow::bail!("告诉我要导哪些文件，例如：ferry run watch ~/Downloads/咕咚");
+            }
+            let info = probe(device.as_ref()).map_err(ask_for_watch)?;
+            // 先用人话说清认出了哪块表。紧接着 libmtp 会把同一件事用英文
+            // 再打一遍（`Device 0 (VID=...) is a ...`，那是它自己 print 的，
+            // 拦不住），有了这行在前，用户看到那行英文不会以为出了错。
+            println!(
+                "认出手表：{} · 剩余 {} 可用",
+                info.name,
+                ferry::util::human(info.free)
+            );
+            let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
+            let prep = activity::prepare(&paths, &ledger, "watch", opts.force)?;
+            let outcome_like = report_prepare(&prep);
+            if prep.kept.is_empty() {
+                println!("没有需要写进手表的运动记录（{outcome_like}）");
+                return Ok(());
+            }
+            let dir = state_dir.join("runs").join("fit");
+            let serial = serial_hash(&info.serial);
+            let files = activity::write_fit(&prep.kept, &dir, serial)?;
+            println!("为 {} 次运动生成 FIT，开始写入手表…", files.len());
+            let rep = device.push_activities(&files, &mut |cur, all, name| {
+                println!("[{cur}/{all}] {name}");
+            })?;
+            ferry::util::print_activity_push(&rep, files.len());
+            let failed: std::collections::HashSet<String> =
+                rep.failed.iter().map(|(n, _)| n.clone()).collect();
+            for (act, f) in prep.kept.iter().zip(files.iter()) {
+                if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
+                    if !failed.contains(n) {
+                        ledger.record(act, "watch", n)?;
+                    }
+                }
+            }
+            println!("\n拔掉数据线，把手表重启一次，然后在「历史 / 活动」里就能看到这些记录了。");
+        }
+        RunCmd::Connect { paths, dry_run } => {
+            if paths.is_empty() {
+                anyhow::bail!("告诉我要传哪些文件，例如：ferry run connect ~/.ferry/runs/ready");
+            }
+            let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
+            let prep = activity::prepare(&paths, &ledger, "connect", opts.force)?;
+            println!(
+                "待上传：{} 次运动（{}）",
+                prep.kept.len(),
+                report_prepare(&prep)
+            );
+            if prep.kept.is_empty() {
+                return Ok(());
+            }
+            if dry_run {
+                for a in prep.kept.iter().take(30) {
+                    println!("  将上传  {}  ← {}", a.brief(), a.source.display());
+                }
+                println!("\n这是预演，什么都没传。去掉 --dry-run 才真的上传。");
+                return Ok(());
+            }
+            let dir = state_dir.join("runs").join("ready");
+            let written = activity::write_ready(&prep.kept, &dir)?;
+            let client = client_or_login(state_dir)?;
+            let rep = client.upload_files(&written, &mut |cur, all, name| {
+                println!("[{cur}/{all}] {name}");
+            })?;
+            println!(
+                "\n上传完成：成功 {} 个，失败 {} 个，跳过 {} 个（已存在）",
+                rep.ok,
+                rep.failed.len(),
+                rep.skipped
+            );
+            if rep.accepted > 0 {
+                println!(
+                    "  其中 {} 个佳明只说「收下了，在后台处理」——接着去列表里核对",
+                    rep.accepted
+                );
+            }
+            for (name, why) in &rep.failed {
+                println!("  失败  {name} —— {why}");
+            }
+
+            // 没报错的那些才值得核对。核对是硬证据：列表里真出现了、
+            // 编号是多少；光看接口回话不算数。
+            let failed_names: std::collections::HashSet<&str> =
+                rep.failed.iter().map(|(n, _)| n.as_str()).collect();
+            let sent: Vec<(activity::Activity, std::path::PathBuf)> = prep
+                .kept
+                .iter()
+                .zip(written.iter())
+                .filter(|(_, f)| {
+                    f.file_name()
+                        .and_then(|x| x.to_str())
+                        .map(|n| !failed_names.contains(n))
+                        .unwrap_or(false)
+                })
+                .map(|(a, f)| (a.clone(), f.clone()))
+                .collect();
+            if sent.is_empty() {
+                return Ok(());
+            }
+            let acts: Vec<activity::Activity> = sent.iter().map(|(a, _)| a.clone()).collect();
+            let conf = client.confirm(&acts)?;
+            for (i, id) in &conf.hits {
+                println!("  已确认  {}  · 编号 {id}", acts[*i].brief());
+            }
+            if conf.missing.is_empty() {
+                println!("核对通过：{} 场都已在 Connect 里查到", conf.hits.len());
+            } else {
+                println!(
+                    "\n还有 {} 场没在 Connect 里查到（佳明可能还在处理）：",
+                    conf.missing.len()
+                );
+                for i in &conf.missing {
+                    println!("  {}", acts[*i].brief());
+                }
+                println!("过几分钟跑 ferry run check 再看一眼。");
+            }
+            // 账本只记「真的查到了」的，没查到的不记，下次还会重传。
+            for (i, _) in &conf.hits {
+                let (act, f) = &sent[*i];
+                if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
+                    ledger.record(act, "connect", n)?;
+                }
+            }
+            if !conf.hits.is_empty() {
+                println!("已记进账本（只记查到的那些），下次不会重复上传。");
+            }
+        }
+        RunCmd::Login {
+            user,
+            region,
+            password_stdin,
+        } => {
+            let password = if password_stdin {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                Some(line.trim_end_matches(['\r', '\n']).to_string())
+            } else {
+                None
+            };
+            let client = ferry::connect::Client::login(state_dir, user, region, password)?;
+            println!(
+                "登录成功：{}（{}）",
+                client.display_name(),
+                client.region_label()
+            );
+            println!("账号数据页：{}", client.base_url());
+            println!("登录态已存在 ~/.ferry/connect.json，下次不用再登。");
+        }
+        RunCmd::Manual { file, out } => {
+            let text = match file {
+                Some(p) => {
+                    let bytes =
+                        std::fs::read(&p).with_context(|| format!("读不了 {}", p.display()))?;
+                    ferry::activity::manual::decode_text(&bytes)
+                }
+                None => {
+                    println!("把咕咚里的记录一行一条粘进来，粘完按 Ctrl-D 结束。");
+                    println!("例：2025-03-16 07:40 跑步 10.00 km 1:02:30");
+                    println!("   2025-04-02 06:10 半程马拉松 21.10km 1小时52分30秒\n");
+                    std::io::read_to_string(std::io::stdin())?
+                }
+            };
+
+            let parsed = ferry::activity::manual::parse(&text);
+            if !parsed.bad.is_empty() {
+                println!("这些行没看懂，已跳过（缺日期/距离/时长的会列在这里）：");
+                for (line, why) in parsed.bad.iter().take(10) {
+                    println!("  - {why}：{line}");
+                }
+                if parsed.bad.len() > 10 {
+                    println!("  …… 还有 {} 行", parsed.bad.len() - 10);
+                }
+                println!();
+            }
+            if parsed.runs.is_empty() {
+                return Err(anyhow::anyhow!(
+                    "一条都没认出来。每行至少要有「日期 + 距离 + 时长」，例：2025-03-16 07:40 跑步 10km 1:02:30"
+                ));
+            }
+
+            let md = ferry::activity::manual::render(&parsed.runs);
+            let path = out.unwrap_or_else(|| state_dir.join("runs").join("manual-checklist.md"));
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&path, &md)?;
+
+            let total_km: f64 = parsed.runs.iter().map(|r| r.km()).sum();
+            let total_secs: u32 = parsed.runs.iter().map(|r| r.duration_secs).sum();
+            println!(
+                "清单生成好了：{} 条，合计 {} km，{}。",
+                parsed.runs.len(),
+                ferry::activity::model::km_number(total_km),
+                ferry::activity::manual::format_duration(total_secs)
+            );
+            println!("存在：{}", path.display());
+            println!(
+                "\n打开它，按顺序往 Connect 里填就行：{}。",
+                activity::manual::WEB_FILL_STEPS
+            );
+        }
+        RunCmd::Cert {
+            images,
+            text,
+            upload,
+            dry_run,
+        } => {
+            let (date, start) = (opts.date, opts.start);
+            let mut certs: Vec<ferry::cert::Certificate> = Vec::new();
+
+            // 竖排标题的证书，识别器只能捡到「嘉峪关」「长城马拉松」这样的碎片，
+            // 拼不出完整名字。给了 --race 就以人给的为准，别让机器猜的名字
+            // 写进 Connect——名字错了比没认出来更难发现。
+            let fix_race = |c: &mut ferry::cert::Certificate| {
+                if let Some(name) = race {
+                    c.race = name.clone();
+                }
+            };
+
+            // 只上传、不给图时先把清单刷一遍：清单是本地的，用不着登录。
+            // 把「先登录」挡在前面，会让人打开清单看到的还是上一次的填表路径。
+            if upload && !dry_run && images.is_empty() && text.is_none() {
+                let stored = ferry::cert::load_store(state_dir);
+                if !stored.is_empty() {
+                    write_checklist(state_dir, &stored)?;
+                }
+            }
+
+            // 先确认登录态：不然认完一堆图、清单都写好了才发现没登录，白等一场
+            let client = if upload && !dry_run {
+                Some(client_or_login(state_dir)?)
+            } else {
+                None
+            };
+
+            if let Some(t) = &text {
+                let bytes = std::fs::read(t).with_context(|| format!("读不了 {}", t.display()))?;
+                let raw = ferry::activity::manual::decode_text(&bytes);
+                let rows: Vec<String> = raw
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let mut one = match ferry::cert::extract(&rows, &short_name(t), date, start) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        if msg.contains("没认出比赛日期") && date.is_none() {
+                            anyhow::bail!(
+                                "{msg}\n\n补个日期再跑一次（把 2026-10-25 换成比赛那天）：\n  ferry run cert --text \"{}\" --date 2026-10-25",
+                                t.display()
+                            );
+                        }
+                        return Err(e);
+                    }
+                };
+                fix_race(&mut one);
+                println!("认出：{}", one.summary());
+                certs.push(one);
+            }
+
+            for img in &images {
+                println!("正在识别 {} …", img.display());
+                let lines = ferry::cert::ocr_image(state_dir, img)?;
+                if lines.is_empty() {
+                    println!("  这张图里没读到文字，跳过");
+                    continue;
+                }
+                let rows = ferry::cert::group_rows(&lines);
+                match ferry::cert::extract(&rows, &short_name(img), date, start) {
+                    Ok(mut one) => {
+                        fix_race(&mut one);
+                        println!("  ✓ {}", one.summary());
+                        certs.push(one);
+                    }
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        println!("  ✗ {} —— {msg}", img.display());
+                        // 证书爱把日期盖在红章底下，红字 OCR 读不出来。认不出日期
+                        // 时得当场告诉人怎么办，不然只知道「没日期」，不知道下一步。
+                        if msg.contains("没认出比赛日期") && date.is_none() {
+                            println!(
+                                "      很多证书把日期盖在红章里，机器读不出来。\
+                             查一下官方赛期，补上再跑一次：\n  \
+                             ferry run cert --date 2026-04-19 --start 07:30 \"{}\"",
+                                img.display()
+                            );
+                        }
+                    }
+                }
+            }
+
+            if certs.is_empty() {
+                // `ferry run cert --upload`：不给图片，就是把之前认出来的那几场写进去
+                if upload && images.is_empty() && text.is_none() {
+                    certs = ferry::cert::load_store(state_dir);
+                    if certs.is_empty() {
+                        return Err(anyhow::anyhow!(
+                            "还没有认过任何成绩单。先跑 ferry run cert <成绩单图片>"
+                        ));
+                    }
+                    println!("不再识别，把已经认出来的 {} 场写进 Connect：", certs.len());
+                    for c in &certs {
+                        println!("  · {}", c.summary());
+                    }
+                } else {
+                    return Err(anyhow::anyhow!(
+                        "一张都没认出来。确认图片里能看清「日期、项目、净计时成绩」这三样"
+                    ));
+                }
+            }
+            if dry_run {
+                println!("\n（--dry-run：只识别，没保存也没上传）");
+                for c in &certs {
+                    println!("{}", c.summary());
+                }
+                return Ok(());
+            }
+
+            for c in &certs {
+                ferry::cert::upsert(state_dir, c)?;
+            }
+            let all = ferry::cert::load_store(state_dir);
+            let path = write_checklist(state_dir, &all)?;
+            println!("\n清单已更新：{}（累计 {} 场）", path.display(), all.len());
+
+            if let Some(client) = client {
+                // 以磁盘上的状态为准：这次刚识别的记录里没有「已写入」，
+                // 但同一场上次可能已经传过了，不能再传一遍。
+                let known = ferry::cert::load_store(state_dir);
+                let (mut done, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+                for c in &certs {
+                    let before = known.iter().find(|x| x.is_same_race(c));
+                    if let Some(b) = before {
+                        if b.is_uploaded() && !opts.force {
+                            let id = b.activity_id.as_deref().unwrap_or("-");
+                            println!(
+                                "跳过（已在 Connect 里，编号 {id}）：{} {}",
+                                c.date.format("%Y-%m-%d"),
+                                c.race
+                            );
+                            skipped += 1;
+                            continue;
+                        }
+                    }
+
+                    let t = c.start_time.unwrap_or_else(ferry::util::default_start_time);
+                    let act = ferry::connect::ManualActivity {
+                        name: c.race.clone(),
+                        start_local: c.date.and_time(t),
+                        distance_m: c.distance_m,
+                        duration_secs: c.duration_secs,
+                        type_key: "running".to_string(),
+                        description: format!(
+                            "由成绩单导入 · {} · 净成绩 {}",
+                            c.source,
+                            ferry::activity::manual::format_duration(c.duration_secs)
+                        ),
+                    };
+                    print!("写入 Connect：{} … ", c.race);
+                    match client.add_manual_activity(&act) {
+                        Ok(r) => {
+                            println!("{}", r.note);
+                            let id = r.id.map(|v| v.to_string());
+                            ferry::cert::mark_uploaded(
+                                state_dir,
+                                c.date,
+                                c.distance_m,
+                                id.as_deref(),
+                            )?;
+                            done += 1;
+                        }
+                        Err(e) => {
+                            println!("失败（{e:#}）");
+                            failed += 1;
+                        }
+                    }
+                }
+
+                if done > 0 {
+                    let fresh = ferry::cert::load_store(state_dir);
+                    std::fs::write(&path, ferry::cert::render_checklist(&fresh))?;
+                }
+                println!("\n写入结果：成功 {done} 条，已有跳过 {skipped} 条，失败 {failed} 条。");
+                if failed > 0 {
+                    println!(
+                        "失败的照着清单在网页上填一次就行：{}",
+                        ferry::util::pretty_path(&path)
+                    );
+                } else if skipped > 0 || done > 0 {
+                    println!("想核对一下：ferry run check（看这几场到底在不在）");
+                }
+            } else {
+                println!("想直接写进 Connect：加 --upload（需先 ferry run login）");
+            }
+        }
+        RunCmd::Key { key } => {
+            let key = match key {
+                Some(k) => k,
+                None => rpassword::prompt_password("粘贴佳明 Personal API 密钥（输入时不显示）: ")
+                    .context("读取密钥失败")?,
+            };
+            ferry::personal::Client::save_key(state_dir, &key)?;
+            println!(
+                "密钥已保存：{}",
+                ferry::personal::key_path(state_dir).display()
+            );
+
+            let mut client = ferry::personal::Client::open(state_dir)?;
+            let today = chrono::Local::now().date_naive();
+            let since = today - chrono::Duration::days(30);
+            let acts = client.activities(since, today)?;
+            println!("验证通过：近 30 天读到 {} 条活动。", acts.len());
+            println!("\n下一步可以跑：ferry run check（核对成绩单里的比赛是否已录入）");
+        }
+        RunCmd::Check { from, to } => {
+            let certs = ferry::cert::load_store(state_dir);
+            if certs.is_empty() {
+                return Err(anyhow::anyhow!(
+                    "还没有成绩单记录。先跑 ferry run cert <成绩单图片>，再来核对"
+                ));
+            }
+            let parse = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d");
+            let earliest = certs
+                .iter()
+                .map(|c| c.date)
+                .min()
+                .context("成绩单里没有可用日期")?;
+            let latest = certs
+                .iter()
+                .map(|c| c.date)
+                .max()
+                .context("成绩单里没有可用日期")?;
+            let from_d = match from.as_deref() {
+                Some(s) => parse(s).map_err(|_| anyhow::anyhow!("--from 要写成 2026-09-01"))?,
+                None => earliest - chrono::Duration::days(1),
+            };
+            let to_d = match to.as_deref() {
+                Some(s) => parse(s).map_err(|_| anyhow::anyhow!("--to 要写成 2026-10-01"))?,
+                None => latest + chrono::Duration::days(1),
+            };
+            if from_d > to_d {
+                return Err(anyhow::anyhow!("--from 比 --to 还晚"));
+            }
+
+            // 两条通道：有官方只读密钥就走官方的（最稳）；没有就退回登录态
+            // ——刚写完活动的人一定有登录态，不该为了核对再去配一把钥匙。
+            let (channel, acts) = if ferry::personal::has_key(state_dir) {
+                let mut client = ferry::personal::Client::open(state_dir)?;
+                let acts = client.activities(from_d, to_d)?;
+                ("佳明官方 Personal 接口（只读）", acts)
+            } else if ferry::connect::Client::token_path(state_dir).exists() {
+                let client = ferry::connect::Client::load(state_dir)?;
+                let acts = client.activities(from_d, to_d)?;
+                ("网页登录态（非官方，和写入同一条通道）", acts)
+            } else {
+                return Err(anyhow::anyhow!(
+                    "还没有一条能读 Connect 的通道。两条任选其一：\n  \
+                 · 跑 ferry run login 登录一次（写入和核对都用它）\n  \
+                 · 或者去 connect.garmin.cn → 设置 → Personal API Key 生成一个，\n    \
+                 再跑 ferry run key <密钥>（官方只读接口，最稳）"
+                ));
+            };
+            let rows = ferry::personal::reconcile(&certs, &acts);
+            println!(
+                "\n核对通道：{channel} · {} ~ {} · 这段时间共有 {} 条活动\n",
+                from_d.format("%Y-%m-%d"),
+                to_d.format("%Y-%m-%d"),
+                acts.len()
+            );
+            let mut missing = 0usize;
+            for r in &rows {
+                let head = format!("{} {}", r.cert.date.format("%Y-%m-%d"), r.cert.race);
+                match &r.found {
+                    Some(a) => println!(
+                        "  ✓ {head}\n      Connect 里已有：{} · {} km · {} · 编号 {}",
+                        a.clock(),
+                        ferry::activity::model::km_number(a.km()),
+                        ferry::activity::manual::format_duration(a.duration_secs as u32),
+                        a.id
+                    ),
+                    None => {
+                        missing += 1;
+                        println!("  ✗ {head}\n      还没录入");
+                    }
+                }
+            }
+
+            let ok = rows.len() - missing;
+            println!("\n{ok}/{} 场已经在 Connect 里。", rows.len());
+            if missing > 0 {
+                println!(
+                    "还差的这几场：{}，\n\
+                 照 {} 里那张表填，填完再跑一次 ferry run check 确认。",
+                    activity::manual::WEB_FILL_STEPS,
+                    state_dir.join("runs/races-checklist.md").display()
+                );
+            }
+        }
+        RunCmd::Rm { ids, yes, backup } => {
+            let client = ferry::connect::Client::load(state_dir)?;
+            let dir = backup.unwrap_or_else(|| state_dir.join("deleted"));
+
+            // 先一条条读清楚：读不到的不进删除名单，宁可少删也不要删错
+            let mut cards = Vec::new();
+            for id in &ids {
+                match client.activity(*id) {
+                    Ok(c) => cards.push(c),
+                    Err(e) => println!("  跳过编号 {id}：{e}"),
+                }
+            }
+            if cards.is_empty() {
+                println!("没有可删的记录，什么都没动。");
+                return Ok(());
+            }
+
+            println!("\n要删的是这几条：");
+            for c in &cards {
+                let tag = if c.looks_like_real_run() {
+                    "   ⚠ 像真实跑步"
+                } else {
+                    ""
+                };
+                println!("  {}{tag}", c.line());
+            }
+            if cards.iter().any(|c| c.looks_like_real_run()) {
+                println!(
+                    "\n⚠ 标了「像真实跑步」的那几条（3 公里以上、15 分钟以上），\n  \
+                 删了在 Connect 里就找不回来，也可能是你真正想留的记录。"
+                );
+            }
+
+            if !yes {
+                println!("\n现在什么都没删。确认无误就加 --yes 再跑一次：");
+                let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" ");
+                println!("  ferry run rm {list} --yes");
+                return Ok(());
+            }
+
+            let mut ok = 0usize;
+            for c in &cards {
+                // 先备份，再删。备份写不下来就不删——删是不可逆的，宁可留个原件。
+                let path = dir.join(format!("{}.json", c.id));
+                let saved = std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("建不了备份目录 {}：{e}", dir.display()))
+                    .and_then(|_| {
+                        serde_json::to_string_pretty(&c.raw)
+                            .map_err(|e| format!("备份转不成 JSON：{e}"))
+                    })
+                    .and_then(|text| {
+                        std::fs::write(&path, text)
+                            .map_err(|e| format!("备份写不进去 {}：{e}", path.display()))
+                    });
+                if let Err(why) = saved {
+                    println!("  ✗ 编号 {}：{why}；没有删", c.id);
+                    continue;
+                }
+                match client.delete_activity(c.id) {
+                    Ok(()) => {
+                        ok += 1;
+                        println!("  ✓ 已删 {}", c.line());
+                    }
+                    Err(e) => println!("  ✗ 编号 {}：{e}", c.id),
+                }
+            }
+            println!(
+                "\n删掉 {ok}/{} 条。详情备份在：{}",
+                cards.len(),
+                dir.display()
+            );
+            if ok < cards.len() {
+                println!("没删掉的那几条还在 Connect 里，可以再跑一次。");
+            }
+        }
+        RunCmd::Status => {
+            let ledger = RunLedger::load(RunLedger::default_path(state_dir));
+            if ledger.is_empty() {
+                println!("运动账本还是空的。先跑一次 ferry run import <文件夹>。");
+                return Ok(());
+            }
+            println!("运动账本：{} 条记录", ledger.len());
+            let mut by_channel: std::collections::BTreeMap<&str, usize> = Default::default();
+            for r in ledger.records() {
+                *by_channel.entry(r.channel.as_str()).or_default() += 1;
+            }
+            for (ch, n) in by_channel {
+                println!("  {ch:<8} {n} 次");
+            }
+            println!("\n最近 10 条：");
+            for r in ledger.records().iter().rev().take(10) {
+                let t = chrono::DateTime::from_timestamp(r.start, 0)
+                    .map(|d| {
+                        d.with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| r.start.to_string());
+                println!(
+                    "  {t}  {} km  {}  {}",
+                    ferry::activity::model::km_number(f64::from(r.distance) / 1000.0),
+                    r.name,
+                    r.channel
+                );
+            }
+        }
+    }
+    Ok(())
+}
