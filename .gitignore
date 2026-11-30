@@ -8,3 +8,6 @@ mutants.out.old/
 tools/
 # slidep 的运行日志（每次跑 deck 都会长），不是源码
 .slidep/
+# AI 工作日志：续接上下文用的幕后笔记，不是源码
+# 仓库 2026-11-30 公开后不再对外发布（本地文件照常保留）
+.workbuddy/
