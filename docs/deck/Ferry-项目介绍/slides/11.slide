@@ -1,10 +1,56 @@
-<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
-    <Box style={{ flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.42, textAlign: 'center' }}>它做的事很小：把东西送进去。</Text>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.42, textAlign: 'center' }}>小到不值得为它开一个 App。</Text>
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 34, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>插着表却找不到，问题不在代码</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
     </Box>
 
-    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 48, marginBottom: 26 }} />
+    <Box style={{ flexDirection: 'row', gap: 40, marginTop: 30, height: 418 }}>
+        <Box style={{ width: 300, background: '#334EAC', borderRadius: 8, padding: 30, flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 14, color: '#C7D0EE', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>真因</Text>
+            <Box style={{ flexDirection: 'column', gap: 10 }}>
+                <Text style={{ fontSize: 52, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#FFFFFF', lineHeight: 1.1 }}>PID</Text>
+                <Text style={{ fontSize: 17, color: '#DCE2F5', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>不是 USB 类号。<br />判据一直在这里。</Text>
+            </Box>
+            <Box style={{ flexDirection: 'column', gap: 4 }}>
+                <Text style={{ fontSize: 15, color: '#C7D0EE', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>091e:0003　充电态</Text>
+                <Text style={{ fontSize: 15, color: '#FFFFFF', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>091e:50a1　MTP 模式</Text>
+            </Box>
+        </Box>
 
-    <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>Ferry · 渡　｜　v0.2.0　｜　2026-11-30</Text>
+        <Box style={{ flex: 1, flexDirection: 'column' }}>
+            <Box style={{ flexDirection: 'row', gap: 20, paddingBottom: 18, borderBottom: '1px solid #D4D7E0' }}>
+                <Text style={{ fontSize: 24, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.1 }}>01</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 19, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>现象</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>插着表却传不进去。不是代码退化，也不是线突然坏了——那次表停在充电态。</Text>
+                </Box>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', gap: 20, paddingTop: 18, paddingBottom: 18, borderBottom: '1px solid #D4D7E0' }}>
+                <Text style={{ fontSize: 24, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#C0392B', lineHeight: 1.1 }}>02</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 19, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>我错在哪</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>拿 USB 类号 255 判「不是 MTP」，又去猜沙盒、线材和 Express。佳明自定义 MTP 就是 255，判据从一开始就错了。</Text>
+                </Box>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', gap: 20, paddingTop: 18 }}>
+                <Text style={{ fontSize: 24, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.1 }}>03</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 19, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>怎么验的</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>重插进 50a1 → 只读探针对比两个后端 → 传一首、读回校验、删掉。默认改成 pure，FERRY_MTP_BACKEND=libmtp 留作退路。</Text>
+                </Box>
+            </Box>
+        </Box>
+    </Box>
+
+    <Box style={{ flexDirection: 'row', alignItems: 'center', marginTop: 24, paddingLeft: 24, paddingRight: 24, paddingTop: 18, paddingBottom: 18, background: '#E8EDF7' }}>
+        <Text style={{ fontSize: 15, color: '#334EAC', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>以后只问三句</Text>
+        <Text style={{ fontSize: 18, color: '#081F5C', fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", marginLeft: 28 }}>PID 对不对？后端是不是 pure？写进去有没有读回校验？</Text>
+    </Box>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>复盘：Forerunner 265 · 2026-11-30</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>11</Text>
+    </Box>
 </Slide>

@@ -6,7 +6,7 @@
 
 ```bash
 brew install libmtp     # 只有第一次要：编译时还要用到，见下方说明
-make install            # 在源码目录里跑，装到 ~/.cargo/bin
+just install            # 在源码目录里跑，装到 ~/.cargo/bin
 ```
 
 送歌、写运动记录默认走纯 Rust 的 MTP 实现（不需要额外的后台程序，也不会往终端
@@ -28,7 +28,7 @@ ferry                   # 什么都不加：它一步一步问你
 ## 不想记命令：双击就行
 
 ```bash
-make shortcut           # 在桌面放一个 Ferry 图标
+just shortcut           # 在桌面放一个 Ferry 图标
 ```
 
 之后：**双击图标 → 把东西拖进弹出的窗口 → 回车**。三步，不用记住任何参数。
@@ -146,6 +146,20 @@ ferry run login
 时长只做参考（手动录入时净成绩和枪声成绩差几十秒，不该因此判成「没加」）。
 它优先用官方只读接口；没配密钥但有登录态也能核，只是会标一句「非官方通道」。
 
+**官方 API 能做什么、不能做什么（2026-11-30 核对）。** 佳明现在有正式的
+[Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal)：
+在 Connect 网页生成个人密钥，换一个 24 小时的令牌，**只能读**（官方原话 pull only）。
+密钥可选 30 天 / 90 天 / 180 天 / 一年到期；令牌不支持 refresh，到期就拿同一个密钥
+重新换一个——项目已经这么做了。官方服务器有 `.com` 和 `.cn` 两个；本项目实测国内账号
+用 `.com` 能读，需要切换时设 `FERRY_PERSONAL_BASE`（或 `GARMIN_PERSONAL_API_BASE_URL`）。
+
+官方[开发者计划](https://developer.garmin.com/gc-developer-program/overview/)里的
+Business / Starter / Enterprise 是给组织接入的，推送方向是「佳明把数据推给你」，
+**不是「你把活动写进佳明」**。所以结论很干脆：
+
+- `ferry run check` / `run list` 走官方只读接口，最稳；
+- 上传活动仍走非官方的 App 登录通道，失败就退回网页导入，不假装它是官方接口。
+
 **App 里显示 42.2，不是数据错了。** 佳明的 App 只留一位小数，
 42.195 被它四舍五入成 42.2；半马同理，21.0975 显示成 21.1。
 账号里存的是整米数（42195.0 / 21097.5），`ferry run check` 打印的也是完整值——
@@ -221,7 +235,7 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 不是取舍，是反的。
 
 所以它注定是一个装在电脑上的小东西。真正该修的不是「给它套个网页」，
-而是**让你不需要看懂命令行**：双击图标、拖进去、回车。这就是 `make shortcut` 干的事。
+而是**让你不需要看懂命令行**：双击图标、拖进去、回车。这就是 `just shortcut` 干的事。
 
 产品判断写在 [docs/positioning.md](docs/positioning.md)，硬件实测记录在
 [docs/hardware-test.md](docs/hardware-test.md)。
@@ -230,24 +244,26 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 
 ```bash
 brew install libmtp
-make build        # 编译出 target/debug/ferry
-make test         # 单测
-make verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 单测 + 端到端测试
-make mutants      # 变异测试：故意改坏源码，看测试抓不抓得住（慢，别每次跑）
-make deck         # 从 docs/deck 里的 slides/*.slide 重建那份 PPT
-make deck-check   # PPT 和 slides 还对得上吗（两分半）
-make clean-help   # 看全部命令
+just build        # 编译出 target/debug/ferry
+just test         # 单测
+just verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 单测 + 端到端测试
+just mutants      # 变异测试：故意改坏源码，看测试抓不抓得住（慢，别每次跑）
+just deck         # 从 docs/deck 里的 slides/*.slide 重建那份 PPT
+just deck-check   # PPT 和 slides 还对得上吗（两分半）
+just clean-help   # 看全部命令
 ```
 
 那份项目介绍的 PPT 也是这么管的：`slides/*.slide` 是源文件，`.pptx` 是拼出来的产物。
-改内容改 `.slide` 再 `make deck`，别手改 pptx——手改的下次重建就没了。
+改内容改 `.slide` 再 `just deck`，别手改 pptx——手改的下次重建就没了。
 
-`make mutants` 值得单独说一句：它会往代码里塞小错误（把 `+` 改成 `-`、删掉一个 `!`），
+`just mutants` 值得单独说一句：它会往代码里塞小错误（把 `+` 改成 `-`、删掉一个 `!`），
 然后看测试会不会失败。**抓不住的，说明那段代码根本没有测试在验证。**
-`make mutants FILE=src/route.rs` 只测一个文件，几十秒到两分钟。
+`just FILE=src/route.rs mutants` 只测一个文件，几十秒到两分钟。
+注意 just 的赋值要写在配方名前；老的 `make mutants FILE=src/route.rs` 仍然能用
+（Makefile 只是转发到 justfile 的兼容壳）。
 
 构建要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的 pkg-config 替身）
-已经收进 Makefile，不用再手敲。
+已经收进 justfile，不用再手敲。
 
 命令行只有一个入口：参数丢给 `src/route.rs` 认类型，再分给 `ship_music` / `ship_runs` / `ship_certs`。
 `run login / key / check / cert / import / watch / connect / rm / manual` 是内部命令，从帮助里藏起来了，
@@ -255,5 +271,5 @@ make clean-help   # 看全部命令
 
 给接手的人和 AI 的项目纪律写在 [AGENTS.md](AGENTS.md)——包括交互硬规矩、测试要求、
 哪些坑已经踩过（真证书识别、改源码要重新 build）。工程做法参考了
-[tyrchen/repoctl](https://github.com/tyrchen/repoctl)：统一 Makefile 入口、`-D warnings` 硬门槛、
+[tyrchen/repoctl](https://github.com/tyrchen/repoctl)：统一 justfile 入口（Makefile 只留兼容壳）、`-D warnings` 硬门槛、
 每个真 bug 留一个具名回归测试。

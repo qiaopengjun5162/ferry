@@ -85,28 +85,29 @@ src/
 
 ## 开发流程
 
-- **所有自动化走 Makefile**，不要新建散落的 shell 脚本。新检查/构建步骤加 target。
-- 改了代码要真正让人用上：`make install` 会编 release 并装进 `~/.cargo/bin`。
+- **所有自动化走 justfile**，不要新建散落的 shell 脚本。新检查/构建步骤加 recipe。
+  Makefile 只剩一层兼容壳，旧命令仍能用，但别往里加配方——两份会漂移。
+- 改了代码要真正让人用上：`just install` 会编 release 并装进 `~/.cargo/bin`。
   别只在 `target/debug/ferry` 里验证——用户不会 `cd` 到项目目录敲相对路径。
-- 提交前跑 `make verify`（格式 + 编译 + `clippy -D warnings` + 全部测试）。这是硬门槛。
-- 改动要**按影响范围验证**：只改文档就别跑全套构建；改了 Rust 代码或 Cargo.toml 才跑 `make verify`。
+- 提交前跑 `just verify`（格式 + 编译 + `clippy -D warnings` + 全部测试）。这是硬门槛。
+- 改动要**按影响范围验证**：只改文档就别跑全套构建；改了 Rust 代码或 Cargo.toml 才跑 `just verify`。
 - 不要 `cargo clean`（构建产物有环境绑定的 libmtp 绑定，重建很慢）。
 - 生产代码里不写 `unwrap()` / `expect()` / `panic!`；错误用 `?` 和 `.context(...)` 带原因往上传。
   这条**不是靠自觉**：`src/lib.rs` 和 `src/main.rs` 顶上写了
   `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]`，
-  `make lint` / `make verify` 会当场报错。测试代码自动放行，随便断言。
+  `just lint` / `just verify` 会当场报错。测试代码自动放行，随便断言。
   ```
   写文档里的规矩模型会忘，写成编译期的 deny 它忘不掉。
   ```
 
 ## 演示稿：`slides/*.slide` 是真相，`.pptx` 是产物
 
-`docs/deck/Ferry-项目介绍/` 里那 11 个 `.slide` 是源文件，`Ferry-项目介绍.pptx`
+`docs/deck/Ferry-项目介绍/` 里那 12 个 `.slide` 是源文件，`Ferry-项目介绍.pptx`
 是从它们拼出来的。**别手改 pptx**：改了下次重建就没了，而且没人看得出来。
 
-- 改内容 → 改 `slides/NN.slide` → `make deck`（要 editor_sdk 在 `localhost:39099`）。
+- 改内容 → 改 `slides/NN.slide` → `just deck`（要 editor_sdk 在 `localhost:39099`）。
   重建先写临时文件，成功才覆盖，中途失败旧 pptx 一个字节都不动。
-- 想确认两边还对得上 → `make deck-check`（两分半，逐页比文字和坐标）。
+- 想确认两边还对得上 → `just deck-check`（两分半，逐页比文字和坐标）。
 - **别用 `git diff` 判断 pptx 有没有变**：每次重建内部 id/时间戳都不同，字节永远不一样，
   但内容一致。要看差异就 `slidep inspect` 导出 markdown 再 diff。
 - 每页导出的 markdown 带元素坐标（`左上 60,60；右下 243,77`），所以 deck-check 连
@@ -128,6 +129,9 @@ src/
 - **测试红了不许改断言。** 失败只有两种原因：代码错了，或者测试的期望一开始就写错了。
   先分清是哪一种。为了让绿灯亮起来，把 `assert_eq!(got, 3)` 改成 `assert!(got > 0)`，
   等于把护栏拆了刷一层漆——它还是绿的，只是不再挡任何东西。
+- **报测试总数只认 `just verify` 的 passed。** 别拿 `--list | wc -l` 数：
+  ignored 的也会算进去（2026-11-30 把 227 报成 228 就是这么来的）。
+  写进演示稿/文档的数字，要能和那一行 `test result: ok. N passed` 对上。
 - 别写敷衍测试。`assert!(result.is_ok())` 这种不检查具体值的断言，
   和没写测试的区别只是覆盖率好看。要断言**用户能感知到的那部分**：具体数字、
   具体哪一句话、具体哪个文件。
@@ -142,12 +146,12 @@ src/
 
 ## 变异测试：覆盖率只说明「代码被执行过」
 
-覆盖率 65% 不等于测试有用。`make mutants` 会故意把源码改坏——`+` 改 `-`、删掉 `!`、
+覆盖率 65% 不等于测试有用。`just mutants` 会故意把源码改坏——`+` 改 `-`、删掉 `!`、
 `||` 改 `&&`、`depth + 1` 改 `depth * 1`——然后看测试能不能抓住。抓不住的那个变异体，
 说明对应那段逻辑**没有任何测试在验证它的行为**。
 
 - 日常提交不用跑（慢，全库十几分钟）。新增或大改纯逻辑模块后跑一次：
-  `make mutants FILE=src/route.rs`
+  `just FILE=src/route.rs mutants`
 - 漏网的变异体只有两种处理方式：**补一条会失败的测试**，或者
   **承认这段代码是多余的、把它删掉**。不许「看一眼觉得没事」就放过。
   2026-11-29 第一次跑：`route.rs` 84 个变异体漏网 16 个，补测时顺手抓出一个真 bug——
@@ -175,6 +179,22 @@ src/
   因为给的下一句建议完全不同：一个是重登、一个是稍后再试。
 - 登录过的人不该被「先去网页生成密钥」拦住。2026-11-29 实测撞到过：
   刚用 `--upload` 写进两场，想核对却卡在密钥上。
+
+## 官方 API 文档核对（2026-11-30）
+
+查过官方文档，别再凭印象猜：
+
+- [Personal API](https://developer.garmin.com/gc-developer-program/personal)：
+  个人密钥换 token，**pull only**；[FAQ](https://developer.garmin.com/gc-developer-program/personal/personal-faq)
+  写明密钥可选 30/90/180 天或一年到期，access token 24 小时有效、不支持 refresh
+  （到期拿同一密钥重换），服务器有 `personal.connectapi.garmin.com` 和
+  `personal.connectapi.garmin.cn`。
+- [开发者计划](https://developer.garmin.com/gc-developer-program/overview/)的
+  Business / Starter / Enterprise 要申请，Delivery 是 push——方向是 Garmin 推给你，
+  不是你往 Garmin 写。
+- **结论**：`check` / `list` 用官方只读；`upload` / `rm` 只能走非官方通道。
+  不要去 Personal API 里找 POST/PUT/DELETE 写活动——没有。`personal.rs` 已经按
+  「无 refresh、token 24h」实现，别再加一套刷新逻辑。
 
 ## 别拿 `isManualActivity` 判断数据来源（2026-11-30 踩过）
 
@@ -258,7 +278,7 @@ refresh token 换一个新的，所以「登录一次，以后不用再登」是
 
 ## 构建环境（macOS）
 
-libmtp 是 C 库，需要这三个环境变量，Makefile 已收好，直接 `make build`：
+libmtp 是 C 库，需要这三个环境变量，justfile 已收好，直接 `just build`：
 ```
 LIBCLANG_PATH=/Library/Developer/CommandLineTools/usr/lib
 BINDGEN_EXTRA_CLANG_ARGS="-I/opt/homebrew/include -F/opt/homebrew/Frameworks"
