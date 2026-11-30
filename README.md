@@ -48,9 +48,32 @@ make shortcut           # 在桌面放一个 Ferry 图标
 
 > Mac 本身不认 MTP，佳明要靠着 Garmin 软件把表切成 MTP 模式。
 > 插上后工具仍说「没找到手表」时，先把 Garmin Express 打开再关掉，切一次模式就够。
+> 注意是**打开再关掉**——只开着不关，Express 会一直霸占手表，工具反而打不开。
 
 手机也插着的时候不用拔——工具按厂商号 0x091e 认佳明，不会把歌传进手机。
 USB 上认不出哪台是手表时，它会把这几个设备都列出来，让你自己看一眼，而不是猜一台。
+
+**明明插着却说找不到，怎么查。** 分两层看，别猜：
+
+```bash
+ioreg -p IOUSB -w0 -l 2 | grep 091e          # 第一层：USB 上看得见表吗
+mtp-detect 2>&1 | head                        # 第二层：系统 MTP 工具认得吗
+```
+
+- 第一层没有 → 线或口的问题。有些线只能充电不能传数据，插上电脑也认得出设备，
+  但 MTP 永远起不来。换一根确认能传数据的线，或换一个 USB 口。
+- 第一层有（`091e` 在）、第二层说 `No raw devices found` → 表在 USB 上，但没用 MTP
+  应答。先按上面 2～4 步重插、点允许；再打开 Garmin Express 让它切一次模式后**关掉**。
+
+还不行就看 libmtp 自己的话，它会说卡在哪一步：
+
+```bash
+LIBMTP_DEBUG=255 mtp-detect 2>&1 | grep -iE "stalled|error|claim|permission"
+```
+
+看到 `pipe is stalled` 意思是「电脑问了 MTP 的话，表把门关上了」——到这一层就不是
+Ferry 代码的问题了（系统自带的 `mtp-detect` 也一样）。到这一步该换线、换口、换台
+电脑验证，排除线材和接口。
 
 ## 三样东西分别怎么送
 
