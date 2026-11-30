@@ -612,6 +612,152 @@ mod tests {
         assert!(parse_bytes(&bytes[..cut], &dir).is_err());
     }
 
+    /// 手工造一个只含 record + session 定义的最小 FIT。
+    /// 字段字节由调用方写死，不经过 encode 的换算——专门用来守 parse 的单位换算。
+    fn fit_with_raw_records(
+        record_fields: &[(u8, Vec<u8>)],
+        session_fields: &[(u8, Vec<u8>)],
+    ) -> Vec<u8> {
+        let mut body = Vec::new();
+        // record (global=20) 定义：字段号 -> (base)。字节数取 data 实际长度。
+        let rec_def: Vec<(u8, u8, u8)> = record_fields
+            .iter()
+            .map(|(n, v)| (*n, v.len() as u8, T_U32))
+            .collect();
+        push_def(
+            &mut body,
+            &Def {
+                local: 0,
+                global: 20,
+                fields: rec_def,
+            },
+        );
+        let mut rb = Vec::new();
+        for (_, v) in record_fields {
+            rb.extend_from_slice(v);
+        }
+        push_data(&mut body, 0, &rb);
+
+        // session (global=18)：sport/sub_sport 用 enum 单字节，其余 u32。
+        let sess_def: Vec<(u8, u8, u8)> = session_fields
+            .iter()
+            .map(|(n, v)| {
+                (
+                    *n,
+                    v.len() as u8,
+                    if *n == 5 || *n == 6 { T_ENUM } else { T_U32 },
+                )
+            })
+            .collect();
+        push_def(
+            &mut body,
+            &Def {
+                local: 1,
+                global: 18,
+                fields: sess_def,
+            },
+        );
+        let mut sb = Vec::new();
+        for (_, v) in session_fields {
+            sb.extend_from_slice(v);
+        }
+        push_data(&mut body, 1, &sb);
+
+        let mut out = Vec::new();
+        out.push(14);
+        out.push(0x20);
+        out.extend_from_slice(&PROFILE_VERSION.to_le_bytes());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(b".FIT");
+        let hcrc = crc16(&out);
+        out.extend_from_slice(&hcrc.to_le_bytes());
+        out.extend_from_slice(&body);
+        let fcrc = crc16(&out);
+        out.extend_from_slice(&fcrc.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn 解码换算常量按fit协议不是自产自销() {
+        // 变异测试曾把 /100 改成 *100、180/2^31 改坏，roundtrip 测试照样绿
+        // （编码解码共用同一常量）。这里字段字节写死，换算错了断言必红。
+        let ts = 3600u32.to_le_bytes().to_vec(); // FIT 纪元 + 1 小时
+        let lat = (1i32 << 30).to_le_bytes().to_vec(); // 2^30 semicircles = 90°
+        let lon = (1i32 << 29).to_le_bytes().to_vec(); // 2^29 semicircles = 45°
+        let bytes = fit_with_raw_records(
+            &[
+                (253, ts),
+                (0, lat),
+                (1, lon),
+                (5, 12345u32.to_le_bytes().to_vec()), // 12345 cm = 123.45 m
+                (73, 2800u32.to_le_bytes().to_vec()), // 2800 mm/s = 2.8 m/s
+                (78, 3000u32.to_le_bytes().to_vec()), // 3000/5 - 500 = 100 m
+            ],
+            &[
+                (5, vec![1]),                          // sport = running
+                (6, vec![4]),                          // sub_sport = trail → TrailRunning
+                (8, 605000u32.to_le_bytes().to_vec()), // 605 s
+                (9, 12345u32.to_le_bytes().to_vec()),  // 123.45 m
+            ],
+        );
+        let act = parse_bytes(&bytes, &PathBuf::from("raw.fit"))
+            .unwrap()
+            .remove(0);
+        let p = &act.points[0];
+        assert!(
+            (p.lat.unwrap() - 90.0).abs() < 1e-6,
+            "semicircles→度是 180/2^31"
+        );
+        assert!((p.lon.unwrap() - 45.0).abs() < 1e-6);
+        assert!(
+            (p.distance.unwrap() - 123.45).abs() < 0.01,
+            "距离字节是厘米"
+        );
+        assert!((p.speed.unwrap() - 2.8).abs() < 1e-6, "速度字节是 mm/s");
+        assert!(
+            (p.altitude.unwrap() - 100.0).abs() < 1e-6,
+            "高度是 raw/5-500"
+        );
+        assert_eq!(act.sport, Sport::TrailRunning, "running + sub 4 = 越野跑");
+        assert_eq!(act.duration_secs(), 605, "duration 字节是毫秒");
+    }
+
+    #[test]
+    fn crc16_符合标准向量() {
+        // CRC-16/ARC（多项式 0xA001 反射、初值 0）的标准校验向量：
+        // "123456789" -> 0xBB3D。写死标准值，算法内部改一位就红。
+        // 之前 crc16 的 ^= / >> / & 变异全漏网，因为 encode 和 parse 共用它。
+        assert_eq!(crc16(b"123456789"), 0xBB3D);
+        assert_eq!(crc16(b""), 0x0000);
+    }
+
+    #[test]
+    fn read_num_每个基础类型都按协议解码() {
+        // FIT 基础类型是协议硬规范（uint8=0x02, sint8=0x01, uint16=0x84,
+        // sint16=0x83, sint32=0x85, uint32=0x86/0x8C）。变异测试发现这几条
+        // match arm 删掉都没测试叫——它们负责读真实手表导出的 FIT，不能裸奔。
+        // 每种类型测正常值 + invalid 哨兵（各类型的 MAX）。
+        assert_eq!(read_num(&[42], 0x00), Some(42.0)); // enum
+        assert_eq!(read_num(&[0xFF], 0x00), None); // enum invalid
+        assert_eq!(read_num(&[42], 0x02), Some(42.0)); // uint8
+        assert_eq!(read_num(&[0xFF], 0x02), None); // uint8 invalid
+        assert_eq!(read_num(&[0xFE], 0x01), Some(-2.0)); // sint8 = -2
+        assert_eq!(read_num(&[0x7F], 0x01), None); // sint8 invalid
+        assert_eq!(read_num(&[0xFE, 0xFF], 0x83), Some(-2.0)); // sint16 = -2
+        assert_eq!(read_num(&[0xFF, 0x7F], 0x83), None); // sint16 invalid
+        assert_eq!(read_num(&[0x2A, 0x00], 0x84), Some(42.0)); // uint16
+        assert_eq!(read_num(&[0xFF, 0xFF], 0x84), None); // uint16 invalid
+        assert_eq!(read_num(&[0x2A, 0x00], 0x8B), Some(42.0)); // uint16z
+        assert_eq!(read_num(&[0xFF, 0xFF], 0x8B), None); // uint16z invalid
+        assert_eq!(read_num(&[0xFE, 0xFF, 0xFF, 0xFF], 0x85), Some(-2.0)); // sint32
+        assert_eq!(read_num(&[0xFF, 0xFF, 0xFF, 0x7F], 0x85), None); // sint32 invalid
+        assert_eq!(read_num(&[0x2A, 0, 0, 0], 0x86), Some(42.0)); // uint32
+        assert_eq!(read_num(&[0xFF, 0xFF, 0xFF, 0xFF], 0x86), None); // uint32 invalid
+        assert_eq!(read_num(&[0x2A, 0, 0, 0], 0x8C), Some(42.0)); // uint32z
+        assert_eq!(read_num(&[0xFF, 0xFF, 0xFF, 0xFF], 0x8C), None); // uint32z invalid
+        assert_eq!(read_num(&[0x00], 0x99), None); // 未知类型不猜
+    }
+
     #[test]
     fn treadmill_without_gps_still_encodes() {
         let start = Utc::now();
