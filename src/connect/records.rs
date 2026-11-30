@@ -166,10 +166,7 @@ pub(crate) fn confirm_uploaded(
         + chrono::Duration::days(1);
 
     let mut pending: Vec<usize> = (0..acts.len()).collect();
-    for attempt in 0..tries.max(1) {
-        if attempt > 0 && !pending.is_empty() {
-            std::thread::sleep(pause);
-        }
+    for _ in 0..tries.max(1) {
         let list = match crate::personal::fetch_activities(agent, base, token, from, to) {
             Ok(v) => v,
             Err(crate::personal::ReadError::Rejected(code)) => {
@@ -194,6 +191,9 @@ pub(crate) fn confirm_uploaded(
         if pending.is_empty() {
             break;
         }
+        // 还有没查到的，等一会儿再问一遍（佳明收下文件后要处理一阵才入库）。
+        // 只有「还有下一轮」才等——第一次请求前没什么可等的。
+        std::thread::sleep(pause);
     }
     out.missing = pending;
     Ok(out)

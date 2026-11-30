@@ -379,6 +379,150 @@ mod ledger_tests {
     }
 }
 
+/// 读详情、删记录：登录态失效和「编号找不到」给的下一步完全不同，
+/// 不能都甩一句「失败了」。
+mod records_tests {
+    use super::*;
+
+    /// 一个只回一次就收工的假服务器。
+    fn serve(status: u16, body: &str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = body.to_string();
+        std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut buf = [0_u8; 4096];
+                let _ = sock.read(&mut buf);
+                let reason = match status {
+                    401 => "Unauthorized",
+                    403 => "Forbidden",
+                    404 => "Not Found",
+                    _ => "OK",
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn 时刻要按小时分钟折成秒() {
+        assert_eq!(clock_secs("07:10"), Some(7 * 3600 + 10 * 60));
+        assert_eq!(clock_secs("00:00"), Some(0));
+        assert_eq!(clock_secs("23:59"), Some(23 * 3600 + 59 * 60));
+        assert_eq!(clock_secs("7:1"), Some(7 * 3600 + 60), "少写 0 也要认");
+        for bad in ["", "--:--", "07-10", "07:xx"] {
+            assert_eq!(clock_secs(bad), None, "看不懂的时刻不该硬算出个数：{bad}");
+        }
+    }
+
+    #[test]
+    fn 短记录不算真实跑步() {
+        let card = |dist: f64, dur: f64| ActivityCard {
+            id: 1,
+            name: "杭州市 跑步".into(),
+            start_local: "2026-11-29 07:10:00".into(),
+            distance_m: dist,
+            duration_secs: dur,
+            raw: serde_json::Value::Null,
+        };
+        assert!(
+            card(3000.0, 900.0).looks_like_real_run(),
+            "刚好 3 公里、15 分钟就算"
+        );
+        assert!(!card(2999.0, 900.0).looks_like_real_run(), "差 1 米也不算");
+        assert!(!card(3000.0, 899.0).looks_like_real_run(), "差 1 秒也不算");
+    }
+
+    #[test]
+    fn 读活动时登录态失效要说去重登() {
+        let base = serve(401, "");
+        let agent = ureq::AgentBuilder::new().build();
+        let e = fetch_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("401"), "要说清是登录态的问题：{e}");
+        assert!(e.contains("ferry run login"), "要给出下一条命令：{e}");
+    }
+
+    #[test]
+    fn 读活动时找不到就说编号抄错了() {
+        let base = serve(404, "");
+        let agent = ureq::AgentBuilder::new().build();
+        let e = fetch_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("找不到"), "{e}");
+        assert!(
+            !e.contains("ferry run login"),
+            "别把「编号错了」说成「登录过期」：{e}"
+        );
+    }
+
+    /// 403 也是「登录态不认」，和 401 一样要指向重登。
+    #[test]
+    fn 读活动时权限被拒也算登录态问题() {
+        let base = serve(403, "");
+        let agent = ureq::AgentBuilder::new().build();
+        let e = fetch_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("ferry run login"), "{e}");
+    }
+
+    /// 服务器 500 不是登录态的问题，别把人赶去重登。
+    #[test]
+    fn 读活动时服务器出错不要甩给登录态() {
+        let base = serve(500, "");
+        let agent = ureq::AgentBuilder::new().build();
+        let e = fetch_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("500"), "{e}");
+        assert!(!e.contains("登录态"), "500 和登录过期是两回事：{e}");
+    }
+
+    #[test]
+    fn 删活动时登录态失效要说去重登() {
+        let base = serve(403, "");
+        let agent = ureq::AgentBuilder::new().build();
+        let e = erase_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("403"), "{e}");
+        assert!(e.contains("ferry run login"), "{e}");
+    }
+
+    #[test]
+    fn 删活动时本来就不在要分开说() {
+        let base = serve(404, "");
+        let agent = ureq::AgentBuilder::new().build();
+        let e = erase_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("本来就不在"), "{e}");
+        assert!(!e.contains("ferry run login"), "{e}");
+    }
+
+    /// 服务器 500 不是登录态的问题——重登解决不了，只会让人白跑一趟。
+    #[test]
+    fn 删活动时服务器出错不要甩给登录态() {
+        let base = serve(500, "");
+        let agent = ureq::AgentBuilder::new().build();
+        let e = erase_activity(&agent, &base, "tok", 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("500"), "{e}");
+        assert!(!e.contains("登录态"), "{e}");
+    }
+}
+
 mod confirm_tests {
     use super::*;
     use crate::activity::{Activity, SourceKind, Sport};
@@ -420,6 +564,133 @@ mod confirm_tests {
         }
     }
 
+    /// 容差是闭区间：恰好卡在边界上还算同一场，多一秒就不算。
+    /// 这几个边界以前没有测试钉住，变异测试里「>` 改 `>=`」「2% 改 +2」全漏了。
+    #[test]
+    fn 容差边界是闭区间() {
+        let start = local_dt(2026, 11, 30, 6, 0);
+        let a = act(start, 3000.0, 1800);
+
+        // 开始时刻：差整 2 分钟还算（佳明只给到分钟，秒级不参与比较），差 3 分钟不算
+        let edge = db(local_dt(2026, 11, 30, 6, 2), 3000.0, 1800.0, 1);
+        assert!(same_run(&edge, &a), "差整 2 分钟应该算同一场");
+        let over = db(local_dt(2026, 11, 30, 6, 3), 3000.0, 1800.0, 2);
+        assert!(!same_run(&over, &a), "差 3 分钟就不能算了");
+
+        // 距离：3000 米时容差是 60 米，差 61 米不算
+        let far = db(start, 3061.0, 1800.0, 3);
+        assert!(!same_run(&far, &a), "超出 2% 就不能算");
+
+        // 时长：差 2 分钟整还算，多 1 秒不算
+        let dur_edge = db(start, 3000.0, 1920.0, 4);
+        assert!(same_run(&dur_edge, &a), "时长差整 2 分钟应该算同一场");
+        let dur_over = db(start, 3000.0, 1921.0, 5);
+        assert!(!same_run(&dur_over, &a), "时长差 2 分 1 秒就不能算了");
+    }
+
+    /// `startDate` 前后各留一天：佳明按日期筛列表，边界那天的活动
+    /// 容易落在窗口外。这里把请求里的日期抓下来钉住——改坏 `-`/`+`
+    /// 会去查一个空窗口，用户看到的却是「没查到」。
+    #[test]
+    fn 核对窗口前后各留一天() {
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(String::new()));
+        let sink = seen.clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 8192];
+            let n = sock.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            if let Some(line) = head.lines().next() {
+                *sink.lock().unwrap() = line.to_string();
+            }
+            let body = "[]";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+
+        let start = local_dt(2026, 11, 30, 6, 0);
+        let a = act(start, 5000.0, 1800);
+        let agent = ureq::AgentBuilder::new().build();
+        let base = format!("http://{addr}");
+        let _ = confirm_uploaded(&agent, &base, "tok", &[a], 1, std::time::Duration::ZERO);
+
+        let line = seen.lock().unwrap().clone();
+        assert!(
+            line.contains("startDate=2026-11-29"),
+            "窗口要往前留一天：{line}"
+        );
+        assert!(
+            line.contains("endDate=2026-12-01"),
+            "窗口要往后留一天：{line}"
+        );
+    }
+
+    /// 列表里混着一条不相干的活动时，不要「找到一条没用过的」就硬算成对上了。
+    /// 以前 `!used.contains && same_run` 里的 `&&` 改成 `||` 没有任何测试会叫。
+    #[test]
+    fn 不相干的活动不能顶替没查到的那一场() {
+        let start = local_dt(2026, 11, 30, 6, 0);
+        let mine = act(start, 5000.0, 1800);
+        let other = act(local_dt(2026, 11, 30, 18, 0), 4321.0, 1500);
+        let body = serde_json::json!([
+            {
+                "activityId": 667520585,
+                "activityName": "杭州市 跑步",
+                "distance": 5000.0,
+                "duration": 1800.0,
+                "startTimeLocal": start.format("%Y-%m-%d %H:%M:%S").to_string(),
+                "activityType": {"typeId": 1, "typeKey": "running"}
+            },
+            {
+                "activityId": 667618426,
+                "activityName": "杭州市 - 基础训练",
+                "distance": 4557.0,
+                "duration": 3269.0,
+                "startTimeLocal": "2026-11-30 10:30:00",
+                "activityType": {"typeId": 1, "typeKey": "running"}
+            }
+        ])
+        .to_string();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 8192];
+            let _ = sock.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+
+        let agent = ureq::AgentBuilder::new().build();
+        let base = format!("http://{addr}");
+        let conf = confirm_uploaded(
+            &agent,
+            &base,
+            "tok",
+            &[mine, other],
+            1,
+            std::time::Duration::ZERO,
+        )
+        .unwrap();
+
+        assert_eq!(conf.hits, vec![(0, 667520585)], "只该认到对上号的那一场");
+        assert_eq!(conf.missing, vec![1], "没查到的那场要老实说没查到");
+    }
+
+    /// 账本里那一笔要能认出账号里同一条（正反两个方向都验一遍）
     #[test]
     fn 三样都对上才算同一场() {
         let a = act(local_dt(2026, 11, 30, 6, 0), 1523.71, 480);
