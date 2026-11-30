@@ -26,6 +26,8 @@ deck_pptx := "Ferry-项目介绍.pptx"
 FILE := env_var_or_default("FILE", "")
 TEST_MP3 := env_var_or_default("TEST_MP3", "")
 DEST := env_var_or_default("DEST", "")
+# bench-fit 的点数（默认 5 万，N=200000 加量）
+N := env_var_or_default("N", "")
 
 # build: 编译出 target/debug/ferry
 build:
@@ -93,8 +95,13 @@ shortcut:
     @sh scripts/make-shortcut.sh "{{ DEST }}"
 
 # mutants: 变异测试——故意改坏源码，看测试抓不抓得住（慢；FILE=src/route.rs 只测一个文件）
+# 已判定等价的变异写在 .cargo/mutants.toml，跑完剩下的每一条都该有说法。
 mutants:
     cargo mutants --jobs 4 {{ if FILE == "" { "" } else { "--file " + FILE } }}
+
+# bench-fit: FIT 解码基准（默认 5 万点；N=200000 加量）。改解码逻辑前后各跑一次对比
+bench-fit:
+    cargo run --release --example fit_bench -- {{ if N == "" { "" } else { N } }}
 
 # probe: 真表对比两个 MTP 后端（只读，要插表且 PID 50a1；需 libmtp feature）
 probe:

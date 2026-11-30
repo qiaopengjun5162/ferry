@@ -257,6 +257,7 @@ just build        # 编译出 target/debug/ferry（纯 Rust，零系统依赖）
 just test         # 单测
 just verify       # 提交前跑这一条：默认 + libmtp 两条配置，各自编译/lint/测试
 just mutants      # 变异测试：故意改坏源码，看测试抓不抓得住（慢，别每次跑）
+just bench-fit    # FIT 解码基准：5 万点，输出中位/最快耗时（N=200000 加量）
 just deck         # 从 docs/deck 里的 slides/*.slide 重建那份 PPT
 just deck-check   # PPT 和 slides 还对得上吗（两分半）
 just clean-help   # 看全部命令
@@ -274,6 +275,13 @@ just clean-help   # 看全部命令
 `just FILE=src/route.rs mutants` 只测一个文件，几十秒到两分钟。
 注意 just 的赋值要写在配方名前；老的 `make mutants FILE=src/route.rs` 仍然能用
 （Makefile 只是转发到 justfile 的兼容壳）。
+
+已经判定为「改了行为也不变」的变异记在 `.cargo/mutants.toml`，每条都写了
+为什么等价、什么情况下这条不成立。所以跑完剩下的每一条都该有说法，
+不该出现「这个我上次看过，没事」这种跳过。
+
+`just bench-fit` 是给「这次改完更快了吗」用的：同一份 5 万点 FIT 反复解码，
+输出中位和最快耗时。**同一份代码连跑两次能差 8%**，差得比这小的改动就别报百分比了。
 
 libmtp 退路要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的
 pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编译根本不碰它们。

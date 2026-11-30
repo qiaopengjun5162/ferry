@@ -17,6 +17,10 @@
 ```
 src/
   lib.rs           模块入口（activity/cert/connect/…都在这层声明）
+  activity/fit.rs    FIT 的公共壳：纪元换算、crc16、`pub use encode/decode`
+  activity/fit/encode.rs  把活动写成 .fit（缺数据写 invalid，绝不补 0）
+  activity/fit/decode.rs  把 .fit 读成活动（不认识的记录宁可报错）
+  activity/fit/tests.rs   两侧的测试 + `data_messages()`（独立的第二解码器）
   cert.rs          成绩单：Line / Certificate / group_rows / extract
   cert/fields.rs     从文字里抠距离、成绩、赛事、日期（结构判据都在这）
   cert/ocr.rs        调 OCR 二进制、编译缓存
@@ -180,6 +184,17 @@ clone 下来一条 `just install` 就能装。**但退路不能因此腐化**：
   **承认这段代码是多余的、把它删掉**。不许「看一眼觉得没事」就放过。
   2026-11-29 第一次跑：`route.rs` 84 个变异体漏网 16 个，补测时顺手抓出一个真 bug——
   第 4 层目录里的文件被静默跳过（深度检查多算了一层）。
+- **等价变异是第三种，要写下来而不是每次重看一遍**（2026-11-30）。有些变异
+  改了程序行为真的不变：`0x40 | local` 改成 `^`（local 只有 0..15，没有重叠位）、
+  `wanted_field` 恒 true（多存几个永远查不到的字段）。这类你写不出会红的测试——
+  不是测试不够，是它真等价。写进 `.cargo/mutants.toml` 的 `exclude_re`，每条
+  注明「为什么等价」+「什么情况下这条不成立」（前提变了要删掉重判）。
+  不记的话，每次跑完看到几十行眼熟的漏网，慢慢就整段跳过了，
+  真漏洞混在里面也没人看——那才是变异测试真正失效的样子。
+- **说「快了」要能复现**（2026-11-30）。`just bench-fit` 拿 5 万点 FIT 反复解码，
+  输出中位和最快耗时。改解码逻辑前后各跑一次，别凭感觉报百分比。
+  注意噪声：同一份代码连跑两次能差 8%（5 万点在 5.5 / 6.0 ms 之间跳）。
+  差得比这更小的改动，就说「代码更简单了」，不要编一个提速数字出来。
 - 变异测试比覆盖率更能防自欺：覆盖率靠「这行被执行过」，变异测试要的是
   「这段逻辑改坏了，有测试会叫」。
 - **encode→parse 的 roundtrip 守不住换算常量**（2026-11-30 实测）：把 FIT 的
@@ -189,8 +204,20 @@ clone 下来一条 `just install` 就能装。**但退路不能因此腐化**：
   修法：① 字节级独立样本——手工按 FIT 协议写死字段字节，直接断言解出的
   具体数值（lat/lon/distance/speed/altitude），不经 encode；② 纯函数写死
   标准向量——crc16 用官方 `123456789→0xBB3D`，read_num 逐类型测 MAX 哨兵。
-  补完漏网 70→44。剩下的是 encode 侧换算和畸形文件边界，改坏了真表写入
-  才发现（已真表验过），别为凑数字硬补测试。
+  补完漏网 70→44。当时以为剩下的「只有真表能验」，是想岔了：真表验的是
+  「佳明读得懂」，字节断言验的是「我们写的值对不对」，两件事不冲突。
+  2026-11-30 又给 encode 补了第二把尺子——`tests.rs` 里的 `data_messages()`
+  只解结构（头 + 定义消息 + 字段字节）、不做任何换算，于是可以直接断言
+  `123.45 m → 12345`、`90° → 2^30`、缺数据 → 各类型 MAX 哨兵。
+  补完 195 个变异体只剩 2 个漏网：1 个补了测试（session 的
+  `total_elapsed_time` 和 `total_timer_time` 是两列，只断言了前一个），
+  1 个判定等价写进了 `.cargo/mutants.toml`。
+- **缺数据要写 invalid，不能写 0**（2026-11-30）。没有 GPS 的跑步机记录、
+  只有时间没有心率的轨迹点，`lat/lon/distance/speed/altitude` 必须写成
+  FIT 各类型的 MAX 哨兵。写 0 的后果不是「显示空白」：海拔 0 会被佳明读成
+  **-500 m**，速度 0 会被读成「站着不动」，坐标全挤到几内亚湾。
+  这类测试要断言**字节**，不能只断言「能 roundtrip」——encode 写 0、
+  decode 也读 0，roundtrip 一点事没有。
   **凡是"自己造数据自己读"的测试，都要问一句：常量改错了它会红吗？**
 
 ## 核对的两条通道（2026-11-29）
@@ -333,7 +360,7 @@ OCR 用 `swiftc -O` 编译后缓存在 `~/.ferry/cache/`，不要直接 `swift o
 
 对照佳明官方 [`fit-python-sdk`](https://github.com/garmin/fit-python-sdk) 核对过：
 
-- `fit.rs` 的 `parse_bytes` **必须校验头 CRC 和文件 CRC**：官方 `read()` 默认
+- `fit/decode.rs` 的 `parse_bytes` **必须校验头 CRC 和文件 CRC**：官方 `read()` 默认
   `enable_crc_check=True`，`check_integrity` 查头 CRC（前 12 字节）+ 整段
   （头 + data）CRC，并要求头 + 数据 + 2 字节 CRC 都在。之前 Ferry 只查 `.FIT`
   magic、用 `min` 截断就往下读，损坏文件会被静默读成活动。两条回归测试
@@ -355,6 +382,15 @@ FIT 的定义消息本来就把「字段顺序 + 每段多长」写在文件里�
 消息只切一次 slice 再按偏移取值：**20 000 点从 8.32 ms 降到 2.41 ms**。
 以后加要读的字段：在 `wanted_field` 和下面 `match def.global` 两处同时加，
 只加一处就会永远读出 `None`。
+
+定义表本身用 `[Option<MessageDef>; 16]` 而不是 `HashMap`：local 只有 4 bit，
+就是 16 个槽位，没必要为它算哈希。**这不是性能优化**——`just bench-fit` 实测
+两者差在噪声内（5 万点 5.5~6.0 ms 来回跳），理由是「只有 16 个槽位就不该用
+需要哈希的东西」，顺手少一个分配。
+
+改了这块就前后各跑一次 `just bench-fit`（5 万点、取中位）。**注意噪声：
+同一份代码连跑两次能差 8%**，差得比这小的改动就说「代码更简单了」，
+别编一个提速百分比出来。
 
 ### 坏文件只许报错，不许 panic（2026-11-30 测出来的真 bug）
 

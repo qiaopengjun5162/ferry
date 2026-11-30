@@ -2,7 +2,7 @@
     <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif", marginBottom: 34 }}>现在的真实状态</Text>
 
     <Box style={{ flexDirection: 'column', gap: 6 }}>
-        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.28 }}>241 条测试，全过。</Text>
+        <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.28 }}>245 条测试，全过。</Text>
         <Text style={{ fontSize: 62, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.28, paddingLeft: 72 }}>真账号，6 场全在。</Text>
     </Box>
 
