@@ -32,8 +32,8 @@ src/
   cmd/ship.rs        送东西：音乐、跑步记录、成绩单（含向导）
   cmd/util.rs        登录、提问、序列号哈希、读账号的通道选择这类小工具
   device/mod.rs      MusicDevice trait、后端选择、本地哈希
-  device/libmtp.rs   调系统 libmtp 后端（默认，要 brew install libmtp）
-  device/pure.rs     纯 Rust 后端（mtp-rs + nusb，cargo build 就能用）
+  device/libmtp.rs   调系统 libmtp 后端（显式退路，FERRY_MTP_BACKEND=libmtp）
+  device/pure.rs     纯 Rust 后端（mtp-rs + nusb，默认）
 ```
 
 `main.rs` 里的 `RunOptions` 是为了避开 `cli.command` 的部分移动：要传开关就
@@ -41,10 +41,17 @@ src/
 
 ### 设备层有两套实现，改一处就要改两处
 
-`MusicDevice` 底下有 `libmtp` 和 `pure` 两份。`FERRY_MTP_BACKEND=pure` 切到纯
-Rust，不设就是 libmtp。**给 trait 加方法时必须两边都实现**，否则 `pure` 那条路
-会在用户手里才炸。`examples/mtp_probe.rs` 让两条路读同一块表并排对比，用真表
-验新实现先跑它——两边读出来不一样就别切默认。
+`MusicDevice` 底下有 `pure`（默认）和 `libmtp`（显式退路）两份。
+2026-11-30 在真表（Forerunner 265）上把读、写两条都验过一致才切了默认：
+`examples/mtp_probe.rs` 并排读两边，`examples/pure_write_test.rs` 用默认后端
+传一首→逐字节读回校验→删掉，净效果为零。**给 trait 加方法必须两边都实现**，
+否则设 `FERRY_MTP_BACKEND=libmtp` 那条退路会在用户手里才炸。
+注意编译仍要 `brew install libmtp`（libmtp-rs 还在依赖树里），去掉这个约束是
+下一步，别把运行时默认切了就当已经不需要系统库。
+
+佳明表的 **PID 会变**：`091e:0003` 是充电态（MTP 起不来，libusb 报 pipe stalled），
+`091e:50a1` 才是 Forerunner 265 的 MTP 模式。判断表有没有进 MTP 看 PID，别看
+`bDeviceClass`（佳明自定义 MTP 是 255，标准 USB 类号判据在这里不成立，踩过）。
 
 纯 Rust 那份用 `pollster::block_on` 把 async 的 mtp-rs 桥成同步（上层是命令行，
 不需要并发），别为此引入 tokio。另外 mtp-rs 的 `upload` 要的是

@@ -5,9 +5,14 @@
 装一次，之后在任何目录都能直接敲 `ferry`：
 
 ```bash
-brew install libmtp     # 只有第一次要
+brew install libmtp     # 只有第一次要：编译时还要用到，见下方说明
 make install            # 在源码目录里跑，装到 ~/.cargo/bin
 ```
+
+送歌、写运动记录默认走纯 Rust 的 MTP 实现（不需要额外的后台程序，也不会往终端
+打英文日志）。`libmtp` 那套老实现已留作退路：万一某块表认不出来，运行时设
+`FERRY_MTP_BACKEND=libmtp` 就回去。注意**编译**目前仍需 `brew install libmtp`
+——把它从依赖里彻底摘掉是下一步，别以为装完就能省掉这一步。
 
 如果装完提示找不到命令，按它最后一行说的，把 `~/.cargo/bin` 加进 `PATH` 即可。
 

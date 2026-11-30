@@ -75,9 +75,14 @@ shortcut:
 mutants:
 	@cargo mutants --jobs 4 $(if $(FILE),--file $(FILE),)
 
-## probe: 真表上对比两个 MTP 后端（只读；手表要插着解锁并点「允许」）
+## probe: 真表上对比两个 MTP 后端（只读；手表要插着、处于 MTP 模式 PID 50a1）
 probe:
 	@cargo run $(CARGO_FLAGS) --example mtp_probe
+
+## probe-write: 真表上验默认后端的写入闭环（传一首→读回校验→删掉；要 TEST_MP3）
+probe-write:
+	@test -n "$(TEST_MP3)" || { echo "用法：make probe-write TEST_MP3=/path/to/test.mp3"; exit 2; }
+	@cargo run $(CARGO_FLAGS) --example pure_write_test -- "$(TEST_MP3)"
 
 ## deck: 从 slides/*.slide 重建演示稿（要 editor_sdk 在 localhost:39099；失败不动旧 pptx）
 deck:

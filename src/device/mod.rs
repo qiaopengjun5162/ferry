@@ -8,9 +8,10 @@
 //! - [`pure::PureDevice`]：纯 Rust（mtp-rs + nusb），`cargo build` 就能用，不再有
 //!   外部依赖，也不会往 stderr 乱写。选它是为了替掉上面那两个毛病。
 //!
-//! 用哪个由 `FERRY_MTP_BACKEND` 决定（`libmtp` / `pure`），没设就是 `libmtp`。
-//! 纯 Rust 那份在真表上验完之前不改成默认——它读不了表的时候，用户不该被连带
-//! 失去一条本来能用的路。
+//! 用哪个由 `FERRY_MTP_BACKEND` 决定（`pure` / `libmtp`），没设就是 `pure`。
+//! 2026-11-30 在真表（Forerunner 265）上把读、写两条都验过一致后切了默认：
+//! `pure` 不需要 `brew install libmtp`，也不往 stderr 打英文日志。
+//! `libmtp` 显式保留作退路——万一某个固件 pure 不认，设环境变量就回去。
 
 use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
@@ -148,13 +149,17 @@ enum Backend {
     Pure,
 }
 
-/// 把 `FERRY_MTP_BACKEND` 的值翻成后端。没设、拼错、或者写了个不认识的，
-/// 都退回 libmtp——一条已经能用的路，不该因为拼错一个词就走不了。
+/// 把 `FERRY_MTP_BACKEND` 的值翻成后端。默认 pure——2026-11-30 真表上读、写
+/// 两条都验过一致（见 examples/pure_write_test.rs），它不再依赖系统的 libmtp，
+/// 也不会往 stderr 打英文日志。
+///
+/// 显式写 `libmtp` 可以退回老路（万一某个固件 pure 不认）。没设、拼错、
+/// 写了不认识的值，都走默认的 pure——不该因为拼错一个词就走不了。
 /// 大小写不敏感：环境变量随手写成 `PURE` 也得认。
 fn backend_from(value: Option<&str>) -> Backend {
     match value {
-        Some(v) if v.eq_ignore_ascii_case("pure") => Backend::Pure,
-        _ => Backend::LibMtp,
+        Some(v) if v.eq_ignore_ascii_case("libmtp") => Backend::LibMtp,
+        _ => Backend::Pure,
     }
 }
 
@@ -297,9 +302,9 @@ mod tests {
     }
 
     #[test]
-    fn 不设环境变量就走老路() {
-        // 纯 Rust 那条没在真表上验过之前，默认必须是能用的那条。
-        assert_eq!(backend_from(None), Backend::LibMtp);
+    fn 不设环境变量就走纯rust() {
+        // 2026-11-30 真表读写都验过，pure 是默认；libmtp 只是显式退路。
+        assert_eq!(backend_from(None), Backend::Pure);
     }
 
     #[test]
@@ -307,16 +312,19 @@ mod tests {
         assert_eq!(backend_from(Some("pure")), Backend::Pure);
         assert_eq!(backend_from(Some("PURE")), Backend::Pure);
         assert_eq!(backend_from(Some("Pure")), Backend::Pure);
+        assert_eq!(backend_from(Some("libmtp")), Backend::LibMtp);
+        assert_eq!(backend_from(Some("LIBMTP")), Backend::LibMtp);
+        assert_eq!(backend_from(Some("LibMtp")), Backend::LibMtp);
     }
 
     #[test]
-    fn 拼错一个词退回老路而不是报错() {
-        // 少一个字母、多了个空格、写成别的东西——都当成没设置。
-        for v in ["pur", "pure ", " mtp", "libmtp", ""] {
+    fn 拼错一个词退回默认而不是报错() {
+        // 少一个字母、多了个空格、写了不认识的值——都当成没设置，走 pure。
+        for v in ["pur", "pure ", " mtp", "mtp", ""] {
             assert_eq!(
                 backend_from(Some(v)),
-                Backend::LibMtp,
-                "「{v}」该退回 libmtp，不该让用户因为拼错就走不了路"
+                Backend::Pure,
+                "「{v}」该退回默认的 pure，不该让用户因为拼错就走不了路"
             );
         }
     }
