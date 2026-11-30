@@ -336,15 +336,35 @@ pub fn parse_path(path: &Path) -> Result<Vec<Activity>> {
 }
 
 pub fn parse_bytes(bytes: &[u8], path: &Path) -> Result<Vec<Activity>> {
-    if bytes.len() < 14 || &bytes[8..12] != b".FIT" {
+    if bytes.len() < 14 || bytes.get(8..12) != Some(b".FIT".as_slice()) {
         return Err(anyhow!("不是 FIT 文件"));
     }
     let header_size = bytes[0] as usize;
-    if header_size < 12 || bytes.len() < header_size + 2 {
+    if (header_size != 12 && header_size != 14) || bytes.len() < header_size + 2 {
         return Err(anyhow!("FIT 文件头不完整"));
     }
     let data_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
-    let data_end = (header_size + data_size).min(bytes.len().saturating_sub(2));
+    let data_end = header_size + data_size;
+    // 和官方 check_integrity 一样：头 + 数据 + 2 字节 CRC 必须都在。
+    // 文件可以比这更长（串联的 FIT），但不能更短——截断文件不能静默读下去。
+    if data_end.saturating_add(2) > bytes.len() {
+        return Err(anyhow!("FIT 文件被截断"));
+    }
+    // 14 字节头的前 12 字节另有头 CRC。
+    if header_size == 14 {
+        let header_crc = crc16(&bytes[..12]);
+        let stored = u16::from_le_bytes([bytes[12], bytes[13]]);
+        if header_crc != stored {
+            return Err(anyhow!("FIT 文件头 CRC 不匹配"));
+        }
+    }
+    // 官方 read() 默认 enable_crc_check=True：整段（头 + 数据）算 CRC，
+    // 与紧随其后的 2 字节比对。不匹配说明文件坏了，不能当成活动读出来。
+    let file_crc = crc16(&bytes[..data_end]);
+    let stored_crc = u16::from_le_bytes([bytes[data_end], bytes[data_end + 1]]);
+    if file_crc != stored_crc {
+        return Err(anyhow!("FIT 文件 CRC 不匹配，文件可能已损坏"));
+    }
     let data = &bytes[header_size..data_end];
 
     // 本地区块号 -> (global 消息号, 字段定义)
@@ -571,6 +591,25 @@ mod tests {
         assert!((back.distance_m() - 1000.0).abs() < 1.0);
         assert!((back.points[0].lat.unwrap() - 39.9).abs() < 1e-6);
         assert_eq!(back.duration_secs(), 300);
+    }
+
+    #[test]
+    fn corrupted_file_crc_is_rejected() {
+        // 官方 SDK 默认 enable_crc_check=True，损坏的文件不该被静默读成活动。
+        let mut bytes = encode(&sample(), 1);
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x01; // 掀掉文件 CRC 的一个 bit
+        let dir = std::path::PathBuf::from("bad.fit");
+        assert!(parse_bytes(&bytes, &dir).is_err());
+    }
+
+    #[test]
+    fn truncated_fit_file_is_rejected() {
+        // 官方 check_integrity 要求 header + data + CRC 都在，截断文件不能当成功。
+        let bytes = encode(&sample(), 1);
+        let cut = bytes.len() - 10; // 砍掉尾部数据 + CRC
+        let dir = std::path::PathBuf::from("truncated.fit");
+        assert!(parse_bytes(&bytes[..cut], &dir).is_err());
     }
 
     #[test]

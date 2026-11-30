@@ -310,6 +310,24 @@ PATH="$(pwd)/scripts:$PATH"      # scripts/pkg-config 是给 libmtp 写的替身
 ```
 OCR 用 `swiftc -O` 编译后缓存在 `~/.ferry/cache/`，不要直接 `swift ocr.swift`（会被 SIGKILL）。
 
+## FIT 只读：对齐官方 SDK，但不越界（2026-11-30）
+
+对照佳明官方 [`fit-python-sdk`](https://github.com/garmin/fit-python-sdk) 核对过：
+
+- `fit.rs` 的 `parse_bytes` **必须校验头 CRC 和文件 CRC**：官方 `read()` 默认
+  `enable_crc_check=True`，`check_integrity` 查头 CRC（前 12 字节）+ 整段
+  （头 + data）CRC，并要求头 + 数据 + 2 字节 CRC 都在。之前 Ferry 只查 `.FIT`
+  magic、用 `min` 截断就往下读，损坏文件会被静默读成活动。两条回归测试
+  `corrupted_file_crc_is_rejected` / `truncated_fit_file_is_rejected` 守着。
+- **不要照着别的库"补"压缩时间戳**。官方 Python SDK 的
+  `__decode_compressed_timestamp_message` 直接 `raise_error("Unexpected ...")`，
+  它自己就不支持。没有真实 FIT 样本、没有官方实现依据时，凭文档猜协议就是
+  制造假数据，和「用真证书行序、不用自造图」是同一条纪律。要支持得先拿到真表
+  导出的 `.fit` 样本。
+- 不把通用 FIT SDK 塞进 Ferry：`rustyfit` / `fit-sdk-rust` 在 crates.io 上做得
+  很好，但 Ferry 只写「活动文件」这一小块，599 行窄实现已在真表验过。
+  通用库是另一个项目，不是 Ferry 的依赖。
+
 ## 边界（不做）
 
 - 不伪造 FIT 文件冒充真实跑步——会污染 PR 和训练负荷。成绩单走「手动添加活动」。
