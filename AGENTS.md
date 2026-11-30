@@ -344,3 +344,18 @@ OCR 用 `swiftc -O` 编译后缓存在 `~/.ferry/cache/`，不要直接 `swift o
   2026-11-30 实测：`cp` 恢复备份后有 2 条测试其实是红的，`touch` 才跑出来。
   同一个坑会让 `cargo mutants` 的 MISSED 数字失去意义（构建 0-1 秒的，
   基本就是没重编译）。
+
+## 不抽 Personal API 客户端库（2026-11-30 查过）
+
+两次动过「把 `personal.rs` 抽成独立 crate」的念头，查完都否了，别再提第三次：
+
+- **crates.io 上已有 `garmin-rs`**（cameronpickham/garmin-rs，0.1.0，一个多月前
+  发布）：async client for Garmin Connect Personal API，27 个 endpoint（活动 /
+  睡眠 / HRV / 体重 / Body Battery…），MIT OR Apache-2.0。从头做是重复劳动。
+- **也别把 Ferry 换成 `garmin-rs`**：它是 async + tokio（Ferry CLI 刻意同步、
+  不引 tokio）；只有 12 次下载、0.1.0，没人验过；`DEFAULT_BASE_URL` 写死
+  `.com`，中国区 `.cn` 得手动 `base_url()`，而 Ferry 已经踩过这个坑。
+- Ferry 的 `personal.rs` 744 行只做活动搜索 + 核对，真账号跑通、0600 缓存、
+  1 小时余量都有测试守着，继续自己用。要睡眠 / HRV 那些 endpoint 是另一个
+  项目的事，不是 Ferry 的依赖。
+- 和 FIT SDK 那次是同一个教训：**先 `cargo search` 再决定要不要造轮子**。
