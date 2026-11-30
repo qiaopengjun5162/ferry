@@ -79,6 +79,19 @@ Rust，不设就是 libmtp。**给 trait 加方法时必须两边都实现**，�
   写文档里的规矩模型会忘，写成编译期的 deny 它忘不掉。
   ```
 
+## 演示稿：`slides/*.slide` 是真相，`.pptx` 是产物
+
+`docs/deck/Ferry-项目介绍/` 里那 11 个 `.slide` 是源文件，`Ferry-项目介绍.pptx`
+是从它们拼出来的。**别手改 pptx**：改了下次重建就没了，而且没人看得出来。
+
+- 改内容 → 改 `slides/NN.slide` → `make deck`（要 editor_sdk 在 `localhost:39099`）。
+  重建先写临时文件，成功才覆盖，中途失败旧 pptx 一个字节都不动。
+- 想确认两边还对得上 → `make deck-check`（两分半，逐页比文字和坐标）。
+- **别用 `git diff` 判断 pptx 有没有变**：每次重建内部 id/时间戳都不同，字节永远不一样，
+  但内容一致。要看差异就 `slidep inspect` 导出 markdown 再 diff。
+- 每页导出的 markdown 带元素坐标（`左上 60,60；右下 243,77`），所以 deck-check 连
+  排版挪位都抓得住，不用靠肉眼看截图。
+
 ## 测试
 
 分两层，缺一不可：

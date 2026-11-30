@@ -203,8 +203,13 @@ make build        # 编译出 target/debug/ferry
 make test         # 单测
 make verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 单测 + 端到端测试
 make mutants      # 变异测试：故意改坏源码，看测试抓不抓得住（慢，别每次跑）
+make deck         # 从 docs/deck 里的 slides/*.slide 重建那份 PPT
+make deck-check   # PPT 和 slides 还对得上吗（两分半）
 make clean-help   # 看全部命令
 ```
+
+那份项目介绍的 PPT 也是这么管的：`slides/*.slide` 是源文件，`.pptx` 是拼出来的产物。
+改内容改 `.slide` 再 `make deck`，别手改 pptx——手改的下次重建就没了。
 
 `make mutants` 值得单独说一句：它会往代码里塞小错误（把 `+` 改成 `-`、删掉一个 `!`），
 然后看测试会不会失败。**抓不住的，说明那段代码根本没有测试在验证。**

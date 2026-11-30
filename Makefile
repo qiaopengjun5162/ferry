@@ -15,7 +15,14 @@ else
 CARGO_FLAGS :=
 endif
 
-.PHONY: build test check lint fmt fmt-check verify clean-help release shortcut mutants probe
+# 演示稿：唯一真相是 slides/*.slide，pptx 是产物。
+# 注意每次重建内部 id/时间戳都不同，字节永远不会一致——判断有没有变要用 deck-check，
+# 别看 git diff。
+DECK_DIR := docs/deck/Ferry-项目介绍
+DECK_PPTX := Ferry-项目介绍.pptx
+
+.PHONY: build test check lint fmt fmt-check verify clean-help release shortcut mutants probe \
+        deck deck-check
 
 ## build: 编译出 target/debug/ferry
 build:
@@ -71,3 +78,33 @@ mutants:
 ## probe: 真表上对比两个 MTP 后端（只读；手表要插着解锁并点「允许」）
 probe:
 	@cargo run $(CARGO_FLAGS) --example mtp_probe
+
+## deck: 从 slides/*.slide 重建演示稿（要 editor_sdk 在 localhost:39099；失败不动旧 pptx）
+deck:
+	@tmp=$$(mktemp -d) && cd "$(DECK_DIR)" && \
+	  slidep create "$$tmp/out.pptx" >/dev/null && \
+	  for f in slides/*.slide; do \
+	    printf '  + %s\n' "$$f"; \
+	    slidep upsert-dsl "$$tmp/out.pptx" --dsl-file "$$f" --page-index -1 >/dev/null || \
+	      { echo "重建失败：$$f（旧 pptx 没动过）"; rm -rf "$$tmp"; exit 1; }; \
+	  done && \
+	  cp "$$tmp/out.pptx" "$(DECK_PPTX)" && rm -rf "$$tmp" && \
+	  echo "重建完成：$(DECK_DIR)/$(DECK_PPTX)"
+
+## deck-check: 现有 pptx 和 slides 是否还对得上（改了 .slide 忘了重建就会被抓）
+deck-check:
+	@tmp=$$(mktemp -d) && cd "$(DECK_DIR)" && \
+	  slidep create "$$tmp/re.pptx" >/dev/null && \
+	  for f in slides/*.slide; do \
+	    slidep upsert-dsl "$$tmp/re.pptx" --dsl-file "$$f" --page-index -1 >/dev/null || \
+	      { echo "重建失败：$$f"; rm -rf "$$tmp"; exit 1; }; \
+	  done && \
+	  slidep inspect "$$tmp/re.pptx" --out "$$tmp/re.md" >/dev/null && \
+	  slidep inspect "$(DECK_PPTX)" --out "$$tmp/now.md" >/dev/null && \
+	  tail -n +2 "$$tmp/re.md" > "$$tmp/a" && tail -n +2 "$$tmp/now.md" > "$$tmp/b" && \
+	  if diff -q "$$tmp/a" "$$tmp/b" >/dev/null; then \
+	    echo "一致：$(DECK_PPTX) 就是从 slides 出来的"; rm -rf "$$tmp"; \
+	  else \
+	    echo "对不上——slides 改了但 pptx 没重建（或者 pptx 被手改过）："; \
+	    diff "$$tmp/b" "$$tmp/a" | head -30; rm -rf "$$tmp"; exit 1; \
+	  fi

@@ -6,3 +6,5 @@ mutants.out/
 mutants.out.old/
 # 参考用的第三方仓库，不纳入版本管理
 tools/
+# slidep 的运行日志（每次跑 deck 都会长），不是源码
+.slidep/
