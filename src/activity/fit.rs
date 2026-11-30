@@ -330,6 +330,31 @@ fn crc16(data: &[u8]) -> u16 {
 
 // ---------------------------------------------------------------- 解码
 
+/// 一条定义消息的预处理结果。
+///
+/// FIT 的定义消息本来就把「字段顺序 + 每个字段多长」写清楚了。以前每条数据
+/// 消息都重建一个 HashMap 再往里塞，等于每秒钟的点都付一次哈希和分配。
+/// 这里在读到定义时就把偏移算好：数据消息只切一次 slice，按偏移取值。
+struct MessageDef {
+    global: u16,
+    /// 这条消息的字段总长度，用来跳过不认识的消息。
+    len: usize,
+    /// 只留我们真正要读的字段：(字段号, 消息内偏移, 长度, 基类型)。
+    wanted: Vec<(u8, usize, u8, u8)>,
+}
+
+/// 这些字段我们才要，其余一概不读。加新字段记得同时在这个表和下面的
+/// `match global` 里加，否则解析出来永远是 None。
+fn wanted_field(global: u16, num: u8) -> bool {
+    match global {
+        // record
+        20 => matches!(num, 0 | 1 | 3 | 4 | 5 | 73 | 78 | 253),
+        // session
+        18 => matches!(num, 2 | 5 | 6 | 8 | 9 | 11 | 16 | 17),
+        _ => false,
+    }
+}
+
 pub fn parse_path(path: &Path) -> Result<Vec<Activity>> {
     let bytes = std::fs::read(path)?;
     parse_bytes(&bytes, path)
@@ -367,9 +392,8 @@ pub fn parse_bytes(bytes: &[u8], path: &Path) -> Result<Vec<Activity>> {
     }
     let data = &bytes[header_size..data_end];
 
-    // 本地区块号 -> (global 消息号, 字段定义)
-    type Defs = std::collections::HashMap<u8, (u16, Vec<(u8, u8, u8)>)>;
-    let mut defs: Defs = Default::default();
+    // 本地区块号 -> 消息定义（偏移已算好）
+    let mut defs: std::collections::HashMap<u8, MessageDef> = Default::default();
     let mut points: Vec<TrackPoint> = Vec::new();
     let mut start: Option<DateTime<Utc>> = None;
     let mut sport = Sport::Other;
@@ -379,9 +403,14 @@ pub fn parse_bytes(bytes: &[u8], path: &Path) -> Result<Vec<Activity>> {
     while i < data.len() {
         let hdr = data[i];
         if hdr & 0x80 != 0 {
-            // 压缩时间戳记录，暂不支持（我们只写非压缩）
-            i += 1;
-            continue;
+            // 压缩时间戳记录：用手表在高频记录时省空间。官方 Python SDK 也是直接
+            // raise，不解这条。以前这里只跳 1 个字节，后面的字段数据会被当成下一条
+            // 消息的头继续读——那不是「跳过」，是静默读出一堆错数据。
+            // 宁可明确报错，也不能把错的轨迹当成一场跑步写进表里。
+            return Err(anyhow!(
+                "这个 FIT 用了压缩时间戳记录，Ferry 还不会读（佳明官方 SDK 同样不支持）。\
+                 去 Connect 网页把这场导出成 TCX，再导进来。"
+            ));
         }
         i += 1;
         if hdr & 0x40 != 0 {
@@ -392,69 +421,80 @@ pub fn parse_bytes(bytes: &[u8], path: &Path) -> Result<Vec<Activity>> {
             let global = u16::from_le_bytes([data[i + 2], data[i + 3]]);
             let n = data[i + 4] as usize;
             i += 5;
-            let mut fields = Vec::with_capacity(n);
+            // 所有定义都记下来（不只是我们关心的那几种）：
+            // 不认识的消息也要靠它算出字段总长度，否则后面的消息会错位。
+            let mut def = MessageDef {
+                global,
+                len: 0,
+                wanted: Vec::new(),
+            };
             for _ in 0..n {
                 if i + 3 > data.len() {
                     break;
                 }
-                fields.push((data[i], data[i + 1], data[i + 2]));
+                let (num, size, base) = (data[i], data[i + 1], data[i + 2]);
+                if wanted_field(global, num) {
+                    def.wanted.push((num, def.len, size, base));
+                }
+                def.len += usize::from(size);
                 i += 3;
             }
-            // 所有定义都记下来（不只是我们关心的那几种）：
-            // 不认识的消息也要靠它算出字段总长度，否则会错位。
-            defs.insert(hdr & 0x0F, (global, fields));
+            defs.insert(hdr & 0x0F, def);
             continue;
         }
-        let Some((global, fields)) = defs.get(&(hdr & 0x0F)).cloned() else {
+        let Some(def) = defs.get(&(hdr & 0x0F)) else {
             continue; // 没定义过就跳过
         };
-        let mut vals: std::collections::HashMap<u8, f64> = Default::default();
-        for (num, size, base) in &fields {
-            let size = *size as usize;
-            if i + size > data.len() {
-                break;
-            }
-            if let Some(v) = read_num(&data[i..i + size], *base) {
-                vals.insert(*num, v);
-            }
-            i += size;
+        // 定义说这条要 len 字节，剩下的不够就到此为止（CRC 已保证正常文件不会这样）。
+        if i + def.len > data.len() {
+            break;
         }
+        let body = &data[i..i + def.len];
+        i += def.len;
+        // 偏移是定义时算好的：最多 8 个字段线性扫一遍，不哈希、不分配。
+        let get = |num: u8| -> Option<f64> {
+            def.wanted
+                .iter()
+                .find(|(n, ..)| *n == num)
+                .and_then(|(_, off, size, base)| {
+                    read_num(body.get(*off..off + usize::from(*size))?, *base)
+                })
+        };
         // 只关心有定义的几种消息；其余（如 file_id）跳过
-        match global {
+        match def.global {
             20 => {
                 let p = TrackPoint {
-                    time: vals.get(&253).copied().and_then(|v| utc(v as u32)),
-                    lat: vals.get(&0).map(|v| *v * 180.0 / 2f64.powi(31)),
-                    lon: vals.get(&1).map(|v| *v * 180.0 / 2f64.powi(31)),
-                    altitude: vals.get(&78).map(|v| *v / 5.0 - 500.0),
-                    distance: vals.get(&5).map(|v| *v / 100.0),
-                    heart_rate: vals.get(&3).map(|v| *v as u8),
-                    cadence: vals.get(&4).map(|v| *v as u8),
-                    speed: vals.get(&73).map(|v| *v / 1000.0),
+                    time: get(253).map(|v| v as u32).and_then(utc),
+                    lat: get(0).map(|v| v * 180.0 / 2f64.powi(31)),
+                    lon: get(1).map(|v| v * 180.0 / 2f64.powi(31)),
+                    altitude: get(78).map(|v| v / 5.0 - 500.0),
+                    distance: get(5).map(|v| v / 100.0),
+                    heart_rate: get(3).map(|v| v as u8),
+                    cadence: get(4).map(|v| v as u8),
+                    speed: get(73).map(|v| v / 1000.0),
                 };
                 if p.time.is_some() {
                     points.push(p);
                 }
             }
             18 => {
-                let base = vals
-                    .get(&5)
-                    .map(|v| Sport::from_fit(*v as u8))
+                let base = get(5)
+                    .map(|v| Sport::from_fit(v as u8))
                     .unwrap_or(Sport::Other);
-                let sub = vals.get(&6).map(|v| *v as u8).unwrap_or(0);
+                let sub = get(6).map(|v| v as u8).unwrap_or(0);
                 sport = match (base, sub) {
                     (Sport::Running, 2) => Sport::TreadmillRunning,
                     (Sport::Running, 4) => Sport::TrailRunning,
                     _ => base,
                 };
-                if let Some(t) = vals.get(&2).and_then(|v| utc(*v as u32)) {
+                if let Some(t) = get(2).and_then(|v| utc(v as u32)) {
                     start = start.or(Some(t));
                 }
-                summary.duration_secs = vals.get(&8).map(|v| (*v / 1000.0).round() as u32);
-                summary.distance_m = vals.get(&9).map(|v| *v / 100.0);
-                summary.calories = vals.get(&11).map(|v| *v as u32);
-                summary.avg_heart_rate = vals.get(&16).map(|v| *v as u8);
-                summary.max_heart_rate = vals.get(&17).map(|v| *v as u8);
+                summary.duration_secs = get(8).map(|v| (v / 1000.0).round() as u32);
+                summary.distance_m = get(9).map(|v| v / 100.0);
+                summary.calories = get(11).map(|v| v as u32);
+                summary.avg_heart_rate = get(16).map(|v| v as u8);
+                summary.max_heart_rate = get(17).map(|v| v as u8);
             }
             _ => {}
         }
@@ -475,14 +515,19 @@ pub fn parse_bytes(bytes: &[u8], path: &Path) -> Result<Vec<Activity>> {
 }
 
 /// 基类型判个大概：只用来在解码时区分「压缩记录」之类，不做严格校验。
+///
+/// 注意：**长度以实际字节为准，不信定义里写的 base**。`size` 和 `base` 都是
+/// 文件自己写的，坏文件（或非标设备）完全可能给出「base 说 uint32、size 只给
+/// 1 字节」的组合。以前这里直接 `bytes[1]` / `bytes[3]`，这种文件会让 CLI
+/// panic（2026-11-30 用随机损坏的 FIT 测出来的）。取不到按无效值处理。
 fn read_num(bytes: &[u8], base: u8) -> Option<f64> {
     match base {
         0x00 | 0x02 | 0x0A => {
-            let v = bytes[0];
+            let v = take::<1>(bytes)?[0];
             if v == 0xFF { None } else { Some(f64::from(v)) }
         }
         0x01 => {
-            let v = bytes[0] as i8;
+            let v = take::<1>(bytes)?[0] as i8;
             if v == i8::MAX {
                 None
             } else {
@@ -490,7 +535,7 @@ fn read_num(bytes: &[u8], base: u8) -> Option<f64> {
             }
         }
         0x83 => {
-            let v = i16::from_le_bytes([bytes[0], bytes[1]]);
+            let v = i16::from_le_bytes(take::<2>(bytes)?);
             if v == i16::MAX {
                 None
             } else {
@@ -498,7 +543,7 @@ fn read_num(bytes: &[u8], base: u8) -> Option<f64> {
             }
         }
         0x84 | 0x8B => {
-            let v = u16::from_le_bytes([bytes[0], bytes[1]]);
+            let v = u16::from_le_bytes(take::<2>(bytes)?);
             if v == u16::MAX {
                 None
             } else {
@@ -506,7 +551,7 @@ fn read_num(bytes: &[u8], base: u8) -> Option<f64> {
             }
         }
         0x85 => {
-            let v = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            let v = i32::from_le_bytes(take::<4>(bytes)?);
             if v == i32::MAX {
                 None
             } else {
@@ -514,7 +559,7 @@ fn read_num(bytes: &[u8], base: u8) -> Option<f64> {
             }
         }
         0x86 | 0x8C => {
-            let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            let v = u32::from_le_bytes(take::<4>(bytes)?);
             if v == u32::MAX {
                 None
             } else {
@@ -523,6 +568,11 @@ fn read_num(bytes: &[u8], base: u8) -> Option<f64> {
         }
         _ => None,
     }
+}
+
+/// 取前 N 个字节；不够就是 None，绝不越界。
+fn take<const N: usize>(bytes: &[u8]) -> Option<[u8; N]> {
+    bytes.get(..N)?.try_into().ok()
 }
 
 #[cfg(test)]
@@ -663,6 +713,12 @@ mod tests {
         }
         push_data(&mut body, 1, &sb);
 
+        wrap_body(&body)
+    }
+
+    /// 给一段 FIT body 套上 14 字节文件头 + 两处 CRC。手工造样本的测试都走它，
+    /// 免得每个测试各写一遍头、漏了 CRC 校验又变成「自己人验自己人」。
+    fn wrap_body(body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.push(14);
         out.push(0x20);
@@ -671,10 +727,217 @@ mod tests {
         out.extend_from_slice(b".FIT");
         let hcrc = crc16(&out);
         out.extend_from_slice(&hcrc.to_le_bytes());
-        out.extend_from_slice(&body);
+        out.extend_from_slice(body);
         let fcrc = crc16(&out);
         out.extend_from_slice(&fcrc.to_le_bytes());
         out
+    }
+
+    #[test]
+    fn 不是fit和坏头要说清是哪一种() {
+        // 报错要能指向下一步：一个是「你给错文件了」，一个是「文件头坏了」。
+        // 以前这两个判断用 || 连在一起，改成 && 也照样「报错了」，但文案会跑偏。
+        let garbage = vec![0u8; 20];
+        let e1 = parse_bytes(&garbage, &PathBuf::from("g.fit"))
+            .unwrap_err()
+            .to_string();
+        assert!(e1.contains("不是 FIT"), "喂错文件要说不是 FIT：{e1}");
+
+        // magic 对、长度够，但 header_size 不是 12/14
+        let mut bad_header = vec![13u8, 0x10, 0, 0, 4, 0, 0, 0];
+        bad_header.extend_from_slice(b".FIT");
+        bad_header.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        let e2 = parse_bytes(&bad_header, &PathBuf::from("bad.fit"))
+            .unwrap_err()
+            .to_string();
+        assert!(e2.contains("文件头"), "头长度不合法要说文件头：{e2}");
+    }
+
+    #[test]
+    fn 从文件路径读也走同一套校验() {
+        // parse_path 是真正被 CLI 调用的入口（读盘 → 解析），以前一条测试都没有，
+        // 变异测试把它整个换成 `Ok(vec![])` 都没人叫——等于文件读坏了也报成功。
+        let mut body = Vec::new();
+        push_def(
+            &mut body,
+            &Def {
+                local: 0,
+                global: 20,
+                fields: vec![(253, 4, T_U32), (5, 4, T_U32)],
+            },
+        );
+        let mut rb = Vec::new();
+        rb.extend_from_slice(&3600u32.to_le_bytes());
+        rb.extend_from_slice(&100u32.to_le_bytes());
+        push_data(&mut body, 0, &rb);
+
+        let path = std::env::temp_dir().join(format!("ferry-fit-{}.fit", std::process::id()));
+        std::fs::write(&path, wrap_body(&body)).unwrap();
+        let act = parse_path(&path).unwrap().remove(0);
+        std::fs::remove_file(&path).ok();
+        assert_eq!(act.points.len(), 1, "读盘这条路不能悄悄返回空");
+
+        // 文件不存在要报错，不能当成「没有数据」混过去。
+        let missing = std::env::temp_dir().join("ferry-fit-不存在.fit");
+        assert!(parse_path(&missing).is_err());
+    }
+
+    #[test]
+    fn 只有session没有轨迹点也能读() {
+        // 有些导出只有概要（session），没有逐点 record。距离不是 0 就算有数据，
+        // 不能因为「点数 == 0」把它整份判成空的。
+        let mut body = Vec::new();
+        push_def(
+            &mut body,
+            &Def {
+                local: 0,
+                global: 18,
+                fields: vec![(5, 1, T_ENUM), (2, 4, T_U32), (8, 4, T_U32), (9, 4, T_U32)],
+            },
+        );
+        let mut sb = Vec::new();
+        sb.push(1); // sport = running
+        sb.extend_from_slice(&3600u32.to_le_bytes()); // 开始时间
+        sb.extend_from_slice(&605_000u32.to_le_bytes()); // 605 s
+        sb.extend_from_slice(&500_000u32.to_le_bytes()); // 5000 m
+        push_data(&mut body, 0, &sb);
+
+        let act = parse_bytes(&wrap_body(&body), &PathBuf::from("sessiononly.fit"))
+            .unwrap()
+            .remove(0);
+        assert!(act.points.is_empty());
+        assert_eq!(act.sport, Sport::Running);
+        assert!((act.summary.distance_m.unwrap() - 5000.0).abs() < 0.01);
+        assert_eq!(act.summary.duration_secs, Some(605));
+    }
+
+    #[test]
+    fn 十二字节头的fit也能读() {
+        // FIT 规范允许 12 或 14 字节文件头：12 字节版没有头 CRC，只有文件 CRC。
+        // 不少设备就写 12 字节头。以前所有样本都是 14 字节，这条分支等于没测过
+        //（变异测试里把 `header_size == 14` 取反、把 12/14 的白名单改坏都无人叫）。
+        let mut body = Vec::new();
+        push_def(
+            &mut body,
+            &Def {
+                local: 0,
+                global: 20,
+                fields: vec![(253, 4, T_U32), (5, 4, T_U32)],
+            },
+        );
+        let mut rb = Vec::new();
+        rb.extend_from_slice(&3600u32.to_le_bytes());
+        rb.extend_from_slice(&12345u32.to_le_bytes()); // 123.45 m
+        push_data(&mut body, 0, &rb);
+
+        let mut out = Vec::new();
+        out.push(12); // 头长 12：没有 header CRC 那两字节
+        out.push(0x10);
+        out.extend_from_slice(&PROFILE_VERSION.to_le_bytes());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(b".FIT");
+        out.extend_from_slice(&body);
+        let fcrc = crc16(&out);
+        out.extend_from_slice(&fcrc.to_le_bytes());
+
+        let act = parse_bytes(&out, &PathBuf::from("h12.fit"))
+            .unwrap()
+            .remove(0);
+        assert_eq!(act.points.len(), 1);
+        assert!(
+            (act.points[0].distance.unwrap() - 123.45).abs() < 0.01,
+            "12 字节头也要按同样的字段布局解码"
+        );
+    }
+
+    #[test]
+    fn 只有轨迹没有session也能读出来() {
+        // 记录中途断电、或者从别处裁出来的 FIT，常常只有 record 没有 session。
+        // 「没有摘要距离」不等于「没有数据」——不能把整份文件判成空的。
+        let mut body = Vec::new();
+        push_def(
+            &mut body,
+            &Def {
+                local: 0,
+                global: 20,
+                fields: vec![(253, 4, T_U32), (5, 4, T_U32)],
+            },
+        );
+        let mut rb = Vec::new();
+        rb.extend_from_slice(&3600u32.to_le_bytes());
+        rb.extend_from_slice(&100u32.to_le_bytes()); // 1.00 m
+        push_data(&mut body, 0, &rb);
+
+        let act = parse_bytes(&wrap_body(&body), &PathBuf::from("recordonly.fit"))
+            .unwrap()
+            .remove(0);
+        assert_eq!(act.points.len(), 1);
+        assert!((act.points[0].distance.unwrap() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn 压缩时间戳记录会明确报错而不是静默读错() {
+        // 以前这里只跳 1 个字节，后面的字段数据被当成下一条消息头继续读——
+        // 表面成功，实际轨迹是错的。指针只能停在「明确报错」上。
+        let mut body = Vec::new();
+        push_def(
+            &mut body,
+            &Def {
+                local: 0,
+                global: 20,
+                fields: vec![(253, 4, T_U32)],
+            },
+        );
+        body.push(0x80); // 压缩时间戳头：bit7 = 1，local = 0
+        body.extend_from_slice(&3600u32.to_le_bytes());
+        let bytes = wrap_body(&body);
+
+        let err = parse_bytes(&bytes, &PathBuf::from("compressed.fit"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("压缩时间戳"),
+            "应明确说不会读，而不是读出一堆错数据：{err}"
+        );
+    }
+
+    #[test]
+    fn 损坏的fit只会报错不会panic() {
+        // 从手表拷出来的 FIT 真会缺字节/写坏。CRC 挡掉一部分，但「内容坏了、
+        // CRC 对得上」的文件同样存在（比如设备自己算错）。这种输入必须只报错，
+        // 不能 index out of range 把 CLI 崩掉。固定 LCG，结果可复现。
+        let bytes = fit_with_raw_records(
+            &[
+                (253, 3600u32.to_le_bytes().to_vec()),
+                (0, (1i32 << 30).to_le_bytes().to_vec()),
+                (5, 12345u32.to_le_bytes().to_vec()),
+            ],
+            &[(5, vec![1]), (8, 605000u32.to_le_bytes().to_vec())],
+        );
+        let header_size = bytes[0] as usize;
+        let data_end =
+            header_size + u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        assert!(data_end + 2 <= bytes.len());
+        let span = data_end - header_size;
+        assert!(span > 0, "样本 body 不能是空的");
+
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        for _ in 0..3000 {
+            let mut b = bytes.clone();
+            let flips = (seed % 6 + 1) as usize;
+            for _ in 0..flips {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let pos = header_size + (seed as usize >> 33) % span;
+                b[pos] ^= 1 << ((seed >> 17) % 8);
+            }
+            // 补回 CRC：让「内容坏、CRC 对」这类文件也真正走到底，而不是被 CRC 提前挡住。
+            let fcrc = crc16(&b[..data_end]);
+            b[data_end..data_end + 2].copy_from_slice(&fcrc.to_le_bytes());
+            // 只要不 panic就行：Ok 或 Err 都算合理结果
+            let _ = parse_bytes(&b, &PathBuf::from("fuzz.fit"));
+        }
     }
 
     #[test]
