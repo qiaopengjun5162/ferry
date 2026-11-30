@@ -286,6 +286,99 @@ mod rm_tests {
 }
 
 #[cfg(test)]
+mod ledger_tests {
+    use super::*;
+    use crate::activity::RunRecord;
+    use chrono::{Local, TimeZone};
+
+    fn local_dt(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> chrono::NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(y, mo, d)
+            .unwrap()
+            .and_hms_opt(h, mi, 0)
+            .unwrap()
+    }
+
+    /// 账本里的那一笔（存的是 UTC 秒）
+    fn rec(local: chrono::NaiveDateTime, dist: u32, dur: u32) -> RunRecord {
+        RunRecord {
+            start: Local
+                .from_local_datetime(&local)
+                .single()
+                .unwrap()
+                .timestamp(),
+            duration: dur,
+            distance: dist,
+            channel: "connect".into(),
+            name: "run.tcx".into(),
+            at: 0,
+        }
+    }
+
+    /// 账号里那一条（佳明给的是本地时间字符串）
+    fn db(local: chrono::NaiveDateTime, dist: f64, dur: f64, id: i64) -> crate::personal::Activity {
+        crate::personal::Activity {
+            id,
+            name: "杭州市 跑步".into(),
+            distance_m: dist,
+            duration_secs: dur,
+            type_key: "running".into(),
+            start_local: local.format("%Y-%m-%d %H:%M:%S").to_string(),
+        }
+    }
+
+    /// 账本存 UTC 秒、佳明给本地时间字符串——两边折到同一个口径才谈得上比对。
+    #[test]
+    fn 账本里那一笔要能认出账号里同一条() {
+        let start = local_dt(2026, 11, 29, 7, 10);
+        // 表中 1111 米 / 600 秒，佳明给 1111.9 米 / 600 秒：同一条
+        assert!(ledger_matches(
+            &rec(start, 1111, 600),
+            &db(start, 1111.9, 600.0, 667520585)
+        ));
+
+        let other_hour = db(local_dt(2026, 11, 29, 9, 10), 1111.9, 600.0, 2);
+        assert!(
+            !ledger_matches(&rec(start, 1111, 600), &other_hour),
+            "差两小时不是同一趟"
+        );
+
+        let other_day = db(local_dt(2026, 11, 28, 7, 10), 1111.9, 600.0, 3);
+        assert!(
+            !ledger_matches(&rec(start, 1111, 600), &other_day),
+            "差一天不是同一趟"
+        );
+
+        let other_dist = db(start, 5111.9, 600.0, 4);
+        assert!(
+            !ledger_matches(&rec(start, 1111, 600), &other_dist),
+            "距离差 4 公里不能算"
+        );
+
+        let other_dur = db(start, 1111.9, 3600.0, 5);
+        assert!(
+            !ledger_matches(&rec(start, 1111, 600), &other_dur),
+            "时长差一小时不能算"
+        );
+    }
+
+    /// 佳明哪天换了时间格式，宁可说「账本里没有」，也不要瞎认一条出来。
+    #[test]
+    fn 读不懂的时间不硬猜() {
+        let rec = rec(local_dt(2026, 11, 29, 7, 10), 1111, 600);
+        for bad in ["", "??", "2026-11-29", "2026/11/29 07:10:00"] {
+            let a = crate::personal::Activity {
+                id: 9,
+                name: "x".into(),
+                distance_m: 1111.9,
+                duration_secs: 600.0,
+                type_key: "running".into(),
+                start_local: bad.to_string(),
+            };
+            assert!(!ledger_matches(&rec, &a), "读不懂的时间不该算对上：{bad}");
+        }
+    }
+}
+
 mod confirm_tests {
     use super::*;
     use crate::activity::{Activity, SourceKind, Sport};

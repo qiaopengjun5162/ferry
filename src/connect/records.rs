@@ -224,6 +224,40 @@ pub(crate) fn same_run(db: &crate::personal::Activity, act: &crate::activity::Ac
     (db.duration_secs - act.duration_secs() as f64).abs() <= 120.0
 }
 
+/// 账本里那一笔，是不是账号里这条活动。
+///
+/// 两边记的形态不同：账本存 UTC 秒，佳明给的是本地时间字符串
+/// （`2026-11-29 07:10:00`）。这里把本地时间折回时间戳，再交给
+/// `activity::model::same_run` 那一份指纹比（开始时刻 ±3 分钟、时长 ±1 分钟、
+/// 距离 2%）——判据只有一份，不给「看账号」另立一套算法。
+pub fn ledger_matches(rec: &crate::activity::RunRecord, a: &crate::personal::Activity) -> bool {
+    let Some(ts) = local_stamp(&a.start_local) else {
+        return false;
+    };
+    crate::activity::model::same_run(
+        rec.start,
+        rec.duration,
+        f64::from(rec.distance),
+        ts,
+        a.duration_secs.round().max(0.0) as u32,
+        a.distance_m,
+    )
+}
+
+/// `2026-11-29 07:10:00` / `2026-11-29T07:10:00.0` → UTC 时间戳。
+/// 认不出就返回 `None`：宁可说「账本里没有」，也不要瞎猜一条出来。
+fn local_stamp(start_local: &str) -> Option<i64> {
+    let head: String = start_local.chars().take(19).collect();
+    let head = head.replace('T', " ");
+    let naive = chrono::NaiveDateTime::parse_from_str(&head, "%Y-%m-%d %H:%M:%S").ok()?;
+    Some(
+        naive
+            .and_local_timezone(chrono::Local)
+            .single()?
+            .timestamp(),
+    )
+}
+
 pub(crate) fn clock_secs(hhmm: &str) -> Option<i64> {
     let (h, m) = hhmm.split_once(':')?;
     Some(h.trim().parse::<i64>().ok()? * 3600 + m.trim().parse::<i64>().ok()? * 60)

@@ -6,7 +6,9 @@
 use crate::RunCmd;
 use crate::RunOptions;
 use crate::cmd::ship::write_checklist;
-use crate::cmd::util::{ask_for_watch, client_or_login, report_prepare, serial_hash, short_name};
+use crate::cmd::util::{
+    ask_for_watch, client_or_login, read_activities, report_prepare, serial_hash, short_name,
+};
 use anyhow::{Context, Result};
 use ferry::MusicDevice;
 use ferry::activity::{self, RunLedger};
@@ -489,22 +491,7 @@ pub(crate) fn dispatch(
 
             // 两条通道：有官方只读密钥就走官方的（最稳）；没有就退回登录态
             // ——刚写完活动的人一定有登录态，不该为了核对再去配一把钥匙。
-            let (channel, acts) = if ferry::personal::has_key(state_dir) {
-                let mut client = ferry::personal::Client::open(state_dir)?;
-                let acts = client.activities(from_d, to_d)?;
-                ("佳明官方 Personal 接口（只读）", acts)
-            } else if ferry::connect::Client::token_path(state_dir).exists() {
-                let client = ferry::connect::Client::load(state_dir)?;
-                let acts = client.activities(from_d, to_d)?;
-                ("网页登录态（非官方，和写入同一条通道）", acts)
-            } else {
-                return Err(anyhow::anyhow!(
-                    "还没有一条能读 Connect 的通道。两条任选其一：\n  \
-                 · 跑 ferry run login 登录一次（写入和核对都用它）\n  \
-                 · 或者去 connect.garmin.cn → 设置 → Personal API Key 生成一个，\n    \
-                 再跑 ferry run key <密钥>（官方只读接口，最稳）"
-                ));
-            };
+            let (channel, acts) = read_activities(state_dir, from_d, to_d)?;
             let rows = ferry::personal::reconcile(&certs, &acts);
             println!(
                 "\n核对通道：{channel} · {} ~ {} · 这段时间共有 {} 条活动\n",
@@ -540,6 +527,57 @@ pub(crate) fn dispatch(
                     state_dir.join("runs/races-checklist.md").display()
                 );
             }
+        }
+        RunCmd::List { days } => {
+            let days = days.max(1);
+            let today = chrono::Local::now().date_naive();
+            let from_d = today - chrono::Duration::days(i64::from(days) - 1);
+            let (channel, mut acts) = read_activities(state_dir, from_d, today)?;
+            // 新的在前，和手机 App 里翻历史一个顺序
+            acts.sort_by(|a, b| b.start_local.cmp(&a.start_local));
+            println!(
+                "\n看的是 {} ~ {}（最近 {days} 天）· {channel}\n",
+                from_d.format("%Y-%m-%d"),
+                today.format("%Y-%m-%d")
+            );
+            if acts.is_empty() {
+                println!("这段时间账号里一条活动都没有。");
+                return Ok(());
+            }
+
+            // 手里只有两个答案：「这条是我导的（走哪条路）」和「不是我导的」。
+            // 用户问「这条哪来的」，ferry 能答的就这么多，别假装知道更多——
+            // 佳明的 isManualActivity 区分不出这两件事（ferry 自己传的马拉松也是 true）。
+            let ledger = RunLedger::load(RunLedger::default_path(state_dir));
+            let mut mine = 0usize;
+            for a in &acts {
+                println!("  {}", activity_line(a));
+                if let Some(r) = ledger
+                    .records()
+                    .iter()
+                    .find(|r| ferry::connect::ledger_matches(r, a))
+                {
+                    mine += 1;
+                    println!("      ↑ {}", origin(&r.channel));
+                }
+            }
+            println!("\n共 {} 条，ferry 导过 {mine} 条。", acts.len());
+            let others = acts.len() - mine;
+            if others > 0 {
+                if ledger.is_empty() {
+                    println!(
+                        "本地账本还是空的（这台机器没导过任何记录），所以「没标来源」的 {} 条\n\
+                         说明不了什么——可能都是手表自己记的，也可能是换过电脑之前的记录。",
+                        others
+                    );
+                } else {
+                    println!(
+                        "没标 ↑ 的那 {others} 条，账本里没有记录。多半是手表自己记的、\n\
+                         或者别的 App 写的；ferry 导过但你清过账本的话，也会落到这里。"
+                    );
+                }
+            }
+            println!("要删掉其中某一条：ferry run rm <编号>（先预览，加 --yes 才真删）");
         }
         RunCmd::Rm { ids, yes, backup } => {
             let client = ferry::connect::Client::load(state_dir)?;
@@ -649,4 +687,38 @@ pub(crate) fn dispatch(
         }
     }
     Ok(())
+}
+
+/// 账号里一条活动，压成一行：`2026-11-29 07:10 · 杭州市 跑步 · 1.1119 km · 08:24 · 编号 667520585`
+///
+/// 只留这几样——用户拿它去 App 里对得上、去 `run rm` 里能点名，就够了。
+fn activity_line(a: &ferry::personal::Activity) -> String {
+    let when = a
+        .date()
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "日期未知".to_string());
+    let name = a.name.trim();
+    let name = if name.is_empty() {
+        "（没有名字）"
+    } else {
+        name
+    };
+    format!(
+        "{when} {} · {name} · {} km · {} · 编号 {}",
+        a.clock(),
+        ferry::activity::model::km_number(a.km()),
+        ferry::activity::manual::format_duration(a.duration_secs.round().max(0.0) as u32),
+        a.id
+    )
+}
+
+/// 账本里的「送去哪儿」翻成人话。三种落点对应三种完全不同的处境：
+/// 直传的是 ferry 自己写的，手表那条是同步上来的，ready 那条还得人从网页传。
+fn origin(channel: &str) -> String {
+    match channel {
+        "connect" => "ferry 直传的".to_string(),
+        "watch" => "ferry 写进手表后同步上来的".to_string(),
+        "ready" => "ferry 整理过，从网页传上去的".to_string(),
+        other => format!("ferry 导过（记账方式：{other}）"),
+    }
 }

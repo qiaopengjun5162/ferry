@@ -30,7 +30,7 @@ src/
   main.rs          只有：参数定义、main、real_main、测试（331 行）
   cmd/run.rs         `ferry run …` 每个子命令干什么
   cmd/ship.rs        送东西：音乐、跑步记录、成绩单（含向导）
-  cmd/util.rs        登录、提问、序列号哈希这类小工具
+  cmd/util.rs        登录、提问、序列号哈希、读账号的通道选择这类小工具
 ```
 
 `main.rs` 里的 `RunOptions` 是为了避开 `cli.command` 的部分移动：要传开关就
@@ -118,6 +118,11 @@ src/
 
 - 判重只有 `personal::reconcile` 一处；翻页和解析只有 `personal::fetch_activities` 一份。
   不要给第二条通道另写一套——两套算法早晚对不上，而且对不上时没人看得出来。
+- 「用哪条通道读」也只有 `cmd::util::read_activities` 一处：`check` 和 `list` 都走它。
+  新加一个要读账号的命令，别自己再写一遍 if/else，否则哪天一个命令说「官方接口」、
+  另一个说「登录态」，用户不知道该信哪个。
+- `ferry run list` 只回答两件事：这条是 ferry 导的（走哪条路），或者账本里没有。
+  别拿 `isManualActivity` 或名字去推「这是谁录的」——见下一节。
 - 「被拒」和「网络坏了」必须分开（`ReadError::Rejected` vs `Other`），
   因为给的下一句建议完全不同：一个是重登、一个是稍后再试。
 - 登录过的人不该被「先去网页生成密钥」拦住。2026-11-29 实测撞到过：

@@ -562,8 +562,8 @@ mod upload;
 
 pub(crate) use auth::*;
 pub use manual::{ManualActivity, time_zone};
-pub use records::ActivityCard;
 pub(crate) use records::*;
+pub use records::{ActivityCard, ledger_matches};
 pub use upload::Uploaded;
 pub(crate) use upload::*;
 

@@ -158,6 +158,12 @@ enum RunCmd {
         #[arg(long, value_name = "日期")]
         to: Option<String>,
     },
+    /// 看账号里最近的活动：哪几条是 ferry 导的，哪几条不是
+    List {
+        /// 往回看几天（默认 30）
+        #[arg(long, value_name = "天数", default_value_t = 30)]
+        days: u32,
+    },
 }
 
 fn main() {

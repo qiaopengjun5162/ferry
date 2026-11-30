@@ -85,3 +85,33 @@ pub(crate) fn report_prepare(p: &ferry::activity::Prepared) -> String {
         p.skipped.len()
     )
 }
+
+/// 读账号里这段时间的活动，并说清走的是哪条通道。
+///
+/// 两条通道：有官方只读密钥就走官方的（最稳）；没有就退回登录态——刚写完
+/// 活动的人一定有登录态，不该为了看一眼再去配一把钥匙。
+///
+/// `ferry run check` 和 `ferry run list` 共用这一处：通道选择只写一遍，
+/// 否则两个命令迟早对「该用哪条路读」给出不同说法。
+pub(crate) fn read_activities(
+    state_dir: &Path,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<(&'static str, Vec<ferry::personal::Activity>)> {
+    if ferry::personal::has_key(state_dir) {
+        let mut client = ferry::personal::Client::open(state_dir)?;
+        let acts = client.activities(from, to)?;
+        Ok(("佳明官方 Personal 接口（只读）", acts))
+    } else if ferry::connect::Client::token_path(state_dir).exists() {
+        let client = ferry::connect::Client::load(state_dir)?;
+        let acts = client.activities(from, to)?;
+        Ok(("网页登录态（非官方，和写入同一条通道）", acts))
+    } else {
+        Err(anyhow::anyhow!(
+            "还没有一条能读 Connect 的通道。两条任选其一：\n  \
+             · 跑 ferry run login 登录一次（写入和核对都用它）\n  \
+             · 或者去 connect.garmin.cn → 设置 → Personal API Key 生成一个，\n    \
+             再跑 ferry run key <密钥>（官方只读接口，最稳）"
+        ))
+    }
+}

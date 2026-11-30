@@ -377,6 +377,147 @@ fn check_without_any_channel_names_both_ways() {
     assert!(t.contains("Personal API Key"), "第二条路是官方密钥：{t}");
 }
 
+/// 账号里冒出条没跑过的记录，用户想知道「这是不是我导的」。
+/// `list` 只敢答两件事：这条是 ferry 导的（走哪条路）、或者不是。
+#[test]
+fn list_marks_ferry_uploads_and_leaves_others_alone() {
+    let s = Sandbox::new("list");
+    let home = s.home();
+    std::fs::create_dir_all(home.join(".ferry/runs")).unwrap();
+    std::fs::write(
+        home.join(".ferry/connect.json"),
+        r#"{"region":"cn","access_token":"fake","expires_at":9999999999,
+            "display_name":"t","consumer_key":"k","consumer_secret":"s"}"#,
+    )
+    .unwrap();
+
+    // 用「今天」造数据，测试不会随日期过期。
+    let today = chrono::Local::now().date_naive();
+    let stamp = |h: u32, mi: u32| -> String {
+        today
+            .and_hms_opt(h, mi, 0)
+            .unwrap()
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    };
+    let ledger_ts = chrono::TimeZone::from_local_datetime(
+        &chrono::Local,
+        &today.and_hms_opt(7, 10, 0).unwrap(),
+    )
+    .single()
+    .unwrap()
+    .timestamp();
+    std::fs::write(
+        home.join(".ferry/runs.jsonl"),
+        format!(
+            r#"{{"start":{ledger_ts},"duration":600,"distance":1111,"channel":"connect","name":"run.tcx","at":0}}"#
+        ),
+    )
+    .unwrap();
+
+    let body = format!(
+        r#"[{{"activityId":667520585,"activityName":"杭州市 跑步","distance":1111.9,
+             "duration":600.0,"startTimeLocal":"{}","activityType":{{"typeKey":"running"}}}},
+            {{"activityId":667618426,"activityName":"杭州市 - 基础训练","distance":4557.0,
+             "duration":3269.0,"startTimeLocal":"{}","activityType":{{"typeKey":"running"}}}}]"#,
+        stamp(7, 10),
+        stamp(10, 30)
+    );
+    let base = fake_activity_server(body);
+
+    let o = Command::new(env!("CARGO_BIN_EXE_ferry"))
+        .env("HOME", &home)
+        .env("FERRY_CONNECT_BASE", &base)
+        .args(["run", "list", "--days", "7"])
+        .output()
+        .expect("ferry 跑不起来");
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("667520585"), "每条都要带编号，才能拿去删：{t}");
+    assert!(t.contains("667618426"), "{t}");
+    assert!(
+        t.contains("ferry 直传的"),
+        "账本里有的那条要说清是怎么进去的：{t}"
+    );
+    assert!(
+        t.contains("共 2 条，ferry 导过 1 条"),
+        "要给出总数，别让人自己数：{t}"
+    );
+    assert!(
+        t.contains("没标 ↑ 的那 1 条"),
+        "「不是 ferry 导的」要说清有几条，不然等于没说：{t}"
+    );
+    assert!(
+        t.contains("ferry run rm"),
+        "看完了想知道怎么删，得有一条能照抄的命令：{t}"
+    );
+}
+
+/// 账本是空的（换了电脑、或者刚清过）时，不能把「账本里没有」说成
+/// 「不是 ferry 导的」——那是在冤枉自己，也是在骗用户。
+#[test]
+fn list_with_empty_ledger_does_not_accuse_anyone() {
+    let s = Sandbox::new("list-empty");
+    let home = s.home();
+    std::fs::create_dir_all(home.join(".ferry/runs")).unwrap();
+    std::fs::write(
+        home.join(".ferry/connect.json"),
+        r#"{"region":"cn","access_token":"fake","expires_at":9999999999,
+            "display_name":"t","consumer_key":"k","consumer_secret":"s"}"#,
+    )
+    .unwrap();
+
+    let today = chrono::Local::now().date_naive();
+    let body = format!(
+        r#"[{{"activityId":667520585,"activityName":"杭州市 跑步","distance":1111.9,
+             "duration":600.0,"startTimeLocal":"{} 07:10:00","activityType":{{"typeKey":"running"}}}}]"#,
+        today.format("%Y-%m-%d")
+    );
+    let base = fake_activity_server(body);
+
+    let o = Command::new(env!("CARGO_BIN_EXE_ferry"))
+        .env("HOME", &home)
+        .env("FERRY_CONNECT_BASE", &base)
+        .args(["run", "list"])
+        .output()
+        .expect("ferry 跑不起来");
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("本地账本还是空的"), "账本空着要先说清：{t}");
+    assert!(
+        !t.contains("多半是手表自己记的"),
+        "账本空着时不能把「账本里没有」当成「不是我导的」：{t}"
+    );
+}
+
+/// 窗口里一条活动都没有：别打一张空表让人以为命令坏了。
+#[test]
+fn list_with_nothing_in_window_says_so() {
+    let s = Sandbox::new("list-none");
+    let home = s.home();
+    std::fs::create_dir_all(home.join(".ferry/runs")).unwrap();
+    std::fs::write(
+        home.join(".ferry/connect.json"),
+        r#"{"region":"cn","access_token":"fake","expires_at":9999999999,
+            "display_name":"t","consumer_key":"k","consumer_secret":"s"}"#,
+    )
+    .unwrap();
+    let base = fake_activity_server("[]".to_string());
+
+    let o = Command::new(env!("CARGO_BIN_EXE_ferry"))
+        .env("HOME", &home)
+        .env("FERRY_CONNECT_BASE", &base)
+        .args(["run", "list"])
+        .output()
+        .expect("ferry 跑不起来");
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("一条活动都没有"), "{t}");
+}
+
 /// 竖排标题的证书，识别器只拣得到碎片（「长城马拉松嘉峪关」这种顺序都乱的）。
 /// `--race` 给了就以人给的为准——名字错了比没认出来更难发现，因为
 /// Connect 里看着像真的，没人会再去核。
