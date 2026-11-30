@@ -128,12 +128,12 @@ fn parse_line(line: &str) -> Result<ManualRun, String> {
         if c.is_empty() || is_pace(c) {
             continue;
         }
-        if date.is_none() {
-            if let Some((d, t)) = parse_date(c) {
-                date = Some(d);
-                time = t;
-                continue;
-            }
+        if date.is_none()
+            && let Some((d, t)) = parse_date(c)
+        {
+            date = Some(d);
+            time = t;
+            continue;
         }
         if let Some((secs, strong)) = parse_duration(c) {
             if strong && dur_strong.is_none() {
@@ -195,19 +195,20 @@ fn split_chunks(line: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for piece in line.split([',', '\t', '|', ';', '；', '，']) {
         for word in piece.split_whitespace() {
-            if is_unit_word(word) {
-                if let Some(last) = out.last_mut() {
-                    last.push_str(word);
-                    continue;
-                }
+            if is_unit_word(word)
+                && let Some(last) = out.last_mut()
+            {
+                last.push_str(word);
+                continue;
             }
             // 「2026-11-14 06:30」这种日期和时间被空格拆开的，粘回去
-            if let Some(last) = out.last_mut() {
-                if looks_like_clock(word) && is_date_only(last) {
-                    last.push(' ');
-                    last.push_str(word);
-                    continue;
-                }
+            if let Some(last) = out.last_mut()
+                && looks_like_clock(word)
+                && is_date_only(last)
+            {
+                last.push(' ');
+                last.push_str(word);
+                continue;
             }
             out.push(word.to_string());
         }
@@ -284,10 +285,10 @@ fn numbers_in(s: &str) -> Vec<i64> {
             cur.clear();
         }
     }
-    if !cur.is_empty() {
-        if let Ok(v) = cur.parse::<i64>() {
-            out.push(v);
-        }
+    if !cur.is_empty()
+        && let Ok(v) = cur.parse::<i64>()
+    {
+        out.push(v);
     }
     out
 }

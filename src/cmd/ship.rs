@@ -452,10 +452,10 @@ pub(crate) fn ship_runs(
     let failed: std::collections::HashSet<String> =
         rep.failed.iter().map(|(n, _)| n.clone()).collect();
     for (act, f) in prep.kept.iter().zip(files.iter()) {
-        if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
-            if !failed.contains(n) {
-                ledger.record(act, "watch", n)?;
-            }
+        if let Some(n) = f.file_name().and_then(|x| x.to_str())
+            && !failed.contains(n)
+        {
+            ledger.record(act, "watch", n)?;
         }
     }
     println!("拔掉数据线，重启一次手表，在「历史 / 活动」里就能看到。");
@@ -553,15 +553,16 @@ pub(crate) fn ship_certs(
 
     let mut uploaded = 0usize;
     for c in &certs {
-        if let Some(b) = all.iter().find(|x| x.is_same_race(c)) {
-            if b.is_uploaded() && !force {
-                println!(
-                    "跳过（账号里已经有了，编号 {}）：{}",
-                    b.activity_id.as_deref().unwrap_or("-"),
-                    c.race
-                );
-                continue;
-            }
+        if let Some(b) = all.iter().find(|x| x.is_same_race(c))
+            && b.is_uploaded()
+            && !force
+        {
+            println!(
+                "跳过（账号里已经有了，编号 {}）：{}",
+                b.activity_id.as_deref().unwrap_or("-"),
+                c.race
+            );
+            continue;
         }
         let t = c.start_time.unwrap_or_else(ferry::util::default_start_time);
         let act = ferry::connect::ManualActivity {

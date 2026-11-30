@@ -15,7 +15,7 @@ else
 CARGO_FLAGS :=
 endif
 
-.PHONY: build test check lint fmt fmt-check verify clean-help release shortcut mutants
+.PHONY: build test check lint fmt fmt-check verify clean-help release shortcut mutants probe
 
 ## build: 编译出 target/debug/ferry
 build:
@@ -67,3 +67,7 @@ shortcut:
 ## mutants: 变异测试——故意改坏源码，看测试抓不抓得住（慢；FILE=src/route.rs 只测一个文件）
 mutants:
 	@cargo mutants --jobs 4 $(if $(FILE),--file $(FILE),)
+
+## probe: 真表上对比两个 MTP 后端（只读；手表要插着解锁并点「允许」）
+probe:
+	@cargo run $(CARGO_FLAGS) --example mtp_probe

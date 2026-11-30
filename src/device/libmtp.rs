@@ -1,5 +1,8 @@
-//! 手表设备层。MTP 操作被封装在 MusicDevice trait 后面，
-//! 当前用 libmtp-rs 实现；将来换 mtp-rs 只需新增一个实现，其余模块不用改。
+//! libmtp 后端：调系统的 libmtp 动态库（`brew install libmtp`）。
+//!
+//! 优点是老、什么设备都见过；缺点是每台机器都得先装那套 C 库，而且它会
+//! 直接往 stderr 打自己的英文日志（改不掉）。纯 Rust 的 `pure` 后端就是
+//! 为了替掉这两个毛病，那份实现验证通过之前，这里仍是默认。
 
 use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
@@ -19,6 +22,8 @@ use libmtp_rs::util::{CallbackReturn, HandlerReturn};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::File;
+
+use super::{MusicDevice, hash_local_file};
 
 /// 把扩展名映射成 MTP 文件类型
 fn filetype_for_ext(ext: &str) -> Filetype {
@@ -69,11 +74,6 @@ fn select_storage(device: &MtpDevice) -> Result<u32> {
     Ok(candidates[0].0)
 }
 
-/// 流式计算本地文件的 SHA-256（复用 scanner 的实现，保持口径一致）。
-fn hash_local_file(path: &std::path::Path) -> Option<[u8; 32]> {
-    crate::scanner::content_fingerprint(path)
-}
-
 /// 按对象 id 从手表把文件流式读回，算 SHA-256。
 /// 读回 0 字节视为异常（别把空文件当成一致），错误以字符串返回供上层降级处理。
 fn readback_hash(
@@ -104,40 +104,7 @@ fn readback_hash(
     }
 }
 
-/// 抽象的手表接口。UI 只依赖这个 trait，不关心底层是哪个 MTP 库。
-/// 实现必须是 Send + Sync：界面可以把传输放到后台线程，不卡住画面。
-pub trait MusicDevice: Send + Sync {
-    fn info(&self) -> Result<DeviceInfo>;
-
-    /// 把 items 传进指定目录。目录不存在会自动创建。
-    /// `on_progress(第几首, 共几首, 文件名)` 在每首开始前回调。
-    fn upload(
-        &self,
-        items: &[RemoteSong],
-        folder: TargetFolder,
-        on_progress: &mut dyn FnMut(usize, usize, &str),
-    ) -> Result<UploadReport>;
-
-    /// 删除指定目录里的若干文件（按名字，大小写不敏感），返回删掉的数量。
-    fn remove(&self, folder: TargetFolder, names: &[String]) -> Result<usize>;
-
-    /// 主动巡检：把账本里确认过的文件从手表逐个读回，重新算哈希和账本记录比对。
-    /// 用于回答"我传上去的歌，现在还好好的吗"——不依赖本地文件是否还在。
-    fn verify(
-        &self,
-        targets: &[(String, [u8; 32])],
-        on_progress: &mut dyn FnMut(usize, usize, &str),
-    ) -> Result<VerifyReport>;
-
-    /// 把已经写好的活动文件（.fit）塞进手表的运动记录目录。
-    /// 手表重启后会重新索引，历史里就能看到这些记录。
-    fn push_activities(
-        &self,
-        files: &[std::path::PathBuf],
-        on_progress: &mut dyn FnMut(usize, usize, &str),
-    ) -> Result<ActivityPushReport>;
-}
-
+/// libmtp 后端。同一块表上它和 `pure::PureDevice` 该给出一样的结果。
 pub struct LibMtpDevice;
 
 impl MusicDevice for LibMtpDevice {
@@ -624,9 +591,4 @@ fn ensure_activity_folder(storage: &Storage) -> Result<(u32, String)> {
         .create_folder("Activity", Parent::Root)
         .map_err(|e| anyhow::anyhow!("无法创建 Activity 目录: {e}"))?;
     Ok((id, name.to_string()))
-}
-
-/// 供界面使用的便捷函数：读手表状态，失败时给出可读信息而不是 panic。
-pub fn probe(device: &dyn MusicDevice) -> std::result::Result<DeviceInfo, String> {
-    device.info().map_err(|e| e.to_string())
 }

@@ -178,10 +178,10 @@ impl Activity {
     }
 
     pub fn duration_secs(&self) -> u32 {
-        if let Some(d) = self.summary.duration_secs {
-            if d > 0 {
-                return d;
-            }
+        if let Some(d) = self.summary.duration_secs
+            && d > 0
+        {
+            return d;
         }
         let times: Vec<DateTime<Utc>> = self.points.iter().filter_map(|p| p.time).collect();
         match (times.first(), times.last()) {
@@ -192,16 +192,16 @@ impl Activity {
 
     /// 距离优先用文件里写的；没有就把轨迹点按大圆距离加起来。
     pub fn distance_m(&self) -> f64 {
-        if let Some(d) = self.summary.distance_m {
-            if d > 0.0 {
-                return d;
-            }
+        if let Some(d) = self.summary.distance_m
+            && d > 0.0
+        {
+            return d;
         }
         // 轨迹点自带累计距离时，最后一个点就是总距离（比逐点累加准）
-        if let Some(d) = self.points.iter().rev().find_map(|p| p.distance) {
-            if d > 0.0 {
-                return d;
-            }
+        if let Some(d) = self.points.iter().rev().find_map(|p| p.distance)
+            && d > 0.0
+        {
+            return d;
         }
         let mut total = 0.0;
         let mut prev: Option<(f64, f64)> = None;
@@ -254,10 +254,10 @@ impl Activity {
     /// 卡路里没给就按体重 65kg 估一个：跑步约 1 kcal/kg/km，骑行约 0.35。
     /// 只影响 Connect 上的一个展示字段，不影响轨迹，报告里会注明是估算。
     pub fn calories_or_estimate(&self) -> (u32, bool) {
-        if let Some(c) = self.summary.calories {
-            if c > 0 {
-                return (c, false);
-            }
+        if let Some(c) = self.summary.calories
+            && c > 0
+        {
+            return (c, false);
         }
         let km = self.distance_m() / 1000.0;
         let factor = if self.sport == Sport::Cycling {

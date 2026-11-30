@@ -2,7 +2,7 @@
 name = "ferry"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.90"
 description = "Ferry · 把电脑上的东西送进佳明"
 license = "MIT"
 keywords = ["garmin", "mtp", "cli"]
@@ -28,6 +28,10 @@ hmac = "0.12"
 sha1 = "0.10"
 base64 = "0.22"
 rpassword = "7"
+mtp-rs = "0.38.1"
+pollster = "0.4"
+bytes = "1"
+futures = "0.3"
 
 [profile.release]
 lto = true

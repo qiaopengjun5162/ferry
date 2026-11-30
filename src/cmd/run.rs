@@ -73,10 +73,10 @@ pub(crate) fn dispatch(
             let failed: std::collections::HashSet<String> =
                 rep.failed.iter().map(|(n, _)| n.clone()).collect();
             for (act, f) in prep.kept.iter().zip(files.iter()) {
-                if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
-                    if !failed.contains(n) {
-                        ledger.record(act, "watch", n)?;
-                    }
+                if let Some(n) = f.file_name().and_then(|x| x.to_str())
+                    && !failed.contains(n)
+                {
+                    ledger.record(act, "watch", n)?;
                 }
             }
             println!("\n拔掉数据线，把手表重启一次，然后在「历史 / 活动」里就能看到这些记录了。");
@@ -377,17 +377,18 @@ pub(crate) fn dispatch(
                 let (mut done, mut skipped, mut failed) = (0usize, 0usize, 0usize);
                 for c in &certs {
                     let before = known.iter().find(|x| x.is_same_race(c));
-                    if let Some(b) = before {
-                        if b.is_uploaded() && !opts.force {
-                            let id = b.activity_id.as_deref().unwrap_or("-");
-                            println!(
-                                "跳过（已在 Connect 里，编号 {id}）：{} {}",
-                                c.date.format("%Y-%m-%d"),
-                                c.race
-                            );
-                            skipped += 1;
-                            continue;
-                        }
+                    if let Some(b) = before
+                        && b.is_uploaded()
+                        && !opts.force
+                    {
+                        let id = b.activity_id.as_deref().unwrap_or("-");
+                        println!(
+                            "跳过（已在 Connect 里，编号 {id}）：{} {}",
+                            c.date.format("%Y-%m-%d"),
+                            c.race
+                        );
+                        skipped += 1;
+                        continue;
                     }
 
                     let t = c.start_time.unwrap_or_else(ferry::util::default_start_time);

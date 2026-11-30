@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use ferry::device::LibMtpDevice;
+use ferry::device::open_device_backend;
 use ferry::{Config, MusicDevice, SentLog, TargetFolder};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -180,7 +180,7 @@ fn real_main() -> Result<()> {
     let folder = TargetFolder::Music;
     let cfg = Config::discover(Vec::new());
     let state_dir = cfg.home.join(ferry::config::APP_DIR_NAME);
-    let device: Arc<dyn MusicDevice> = Arc::new(LibMtpDevice);
+    let device: Arc<dyn MusicDevice> = Arc::from(open_device_backend());
     let sent = SentLog::load(SentLog::default_path(&cfg.home));
     if sent.bad_lines() > 0 {
         eprintln!(

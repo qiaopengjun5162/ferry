@@ -139,12 +139,11 @@ pub(crate) fn pick_distance(rows: &[String]) -> Option<f64> {
             // 后者不算比赛距离——宁可报「没认出距离」，也别把全马记成 5 公里。
             continue;
         }
-        if contains_any(row, &["公里", "km", "千米"]) {
-            if let Some(v) = manual::parse_distance_m(row) {
-                if (1000.0..=200_000.0).contains(&v) {
-                    return Some(v);
-                }
-            }
+        if contains_any(row, &["公里", "km", "千米"])
+            && let Some(v) = manual::parse_distance_m(row)
+            && (1000.0..=200_000.0).contains(&v)
+        {
+            return Some(v);
         }
     }
     // 2. 写了项目名（全程 / 半程优先，免得「全程」里也含「程」）
@@ -410,10 +409,9 @@ pub(crate) fn find_date(row: &str) -> Option<NaiveDate> {
         if parts.len() == 2
             && (5..=6).contains(&parts[0].len())
             && parts[0].chars().all(|c| c.is_ascii_digit())
+            && let Some(date) = date_from(&parts[0][..4], &parts[0][4..], parts[1])
         {
-            if let Some(date) = date_from(&parts[0][..4], &parts[0][4..], parts[1]) {
-                return Some(date);
-            }
+            return Some(date);
         }
     }
     None

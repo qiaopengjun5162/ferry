@@ -61,10 +61,10 @@ impl Client {
                         ),
                     };
                     // 建活动的接口不收描述，得单独补一次；失败不算写入失败
-                    if let (Some(id), false) = (id, act.description.trim().is_empty()) {
-                        if let Err(e) = self.set_description(&url, id, &act.description) {
-                            note.push_str(&format!("（备注没写上：{e}）"));
-                        }
+                    if let (Some(id), false) = (id, act.description.trim().is_empty())
+                        && let Err(e) = self.set_description(&url, id, &act.description)
+                    {
+                        note.push_str(&format!("（备注没写上：{e}）"));
                     }
                     return Ok(Uploaded { note, id });
                 }
@@ -153,40 +153,40 @@ pub(crate) enum UploadResult {
 /// 找不到才发现，那时早就没法归因了。现在只有明确看到 successes、或者
 /// 202 收下，才算过了这一关；真正进没进去，靠后面的活动列表核对。
 pub(crate) fn classify(status: u16, text: &str) -> UploadResult {
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
-        if let Some(result) = v.get("detailedImportResult") {
-            let ok = result
-                .get("successes")
-                .and_then(|s| s.as_array())
-                .map(|a| !a.is_empty())
-                .unwrap_or(false);
-            if ok {
-                return UploadResult::Ok;
-            }
-            let msg = result
-                .get("failures")
-                .and_then(|f| f.as_array())
-                .and_then(|a| a.first())
-                .and_then(|f| f.get("messages"))
-                .and_then(|m| m.as_array())
-                .and_then(|a| a.first())
-                .and_then(|m| m.get("content"))
-                .and_then(|c| c.as_str())
-                .unwrap_or("")
-                .to_lowercase();
-            if msg.contains("duplicate") || msg.contains("already") || msg.contains("exist") {
-                return UploadResult::Duplicate;
-            }
-            if !msg.is_empty() {
-                return UploadResult::Unknown(msg);
-            }
-            // 两个列表都空：202 就是「收下待处理」，别的状态码仍然当没看懂。
-            return if status == 202 {
-                UploadResult::Accepted
-            } else {
-                UploadResult::Unknown("佳明说没导进去，但没给原因".into())
-            };
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text)
+        && let Some(result) = v.get("detailedImportResult")
+    {
+        let ok = result
+            .get("successes")
+            .and_then(|s| s.as_array())
+            .map(|a| !a.is_empty())
+            .unwrap_or(false);
+        if ok {
+            return UploadResult::Ok;
         }
+        let msg = result
+            .get("failures")
+            .and_then(|f| f.as_array())
+            .and_then(|a| a.first())
+            .and_then(|f| f.get("messages"))
+            .and_then(|m| m.as_array())
+            .and_then(|a| a.first())
+            .and_then(|m| m.get("content"))
+            .and_then(|c| c.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if msg.contains("duplicate") || msg.contains("already") || msg.contains("exist") {
+            return UploadResult::Duplicate;
+        }
+        if !msg.is_empty() {
+            return UploadResult::Unknown(msg);
+        }
+        // 两个列表都空：202 就是「收下待处理」，别的状态码仍然当没看懂。
+        return if status == 202 {
+            UploadResult::Accepted
+        } else {
+            UploadResult::Unknown("佳明说没导进去，但没给原因".into())
+        };
     }
 
     let snippet: String = text.trim().chars().take(80).collect();
