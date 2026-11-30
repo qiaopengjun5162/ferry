@@ -3,10 +3,10 @@
 //! 这一层只负责「把人话参数变成一次次调用」，真正干活的在 lib 里。
 //! 每个失败都要给出下一条能照抄的命令，别让人卡在报错里。
 
-use crate::{
-    RunCmd, RunOptions, ask_for_watch, client_or_login, report_prepare, serial_hash, short_name,
-    write_checklist,
-};
+use crate::RunCmd;
+use crate::RunOptions;
+use crate::cmd::ship::write_checklist;
+use crate::cmd::util::{ask_for_watch, client_or_login, report_prepare, serial_hash, short_name};
 use anyhow::{Context, Result};
 use ferry::MusicDevice;
 use ferry::activity::{self, RunLedger};
