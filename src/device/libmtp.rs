@@ -17,13 +17,16 @@ use libmtp_rs::device::{MtpDevice, StorageSort};
 use libmtp_rs::object::Object;
 use libmtp_rs::object::filetypes::Filetype;
 use libmtp_rs::storage::files::FileMetadata;
-use libmtp_rs::storage::{Parent, Storage, StorageType};
+use libmtp_rs::storage::{AccessCapability, Parent, Storage, StorageType};
 use libmtp_rs::util::{CallbackReturn, HandlerReturn};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::File;
 
-use super::{MusicDevice, hash_local_file};
+use super::{
+    MusicDevice, StorageFacts, UsbId, describe_usb, find_garmin, hash_local_file,
+    pick_storage_index,
+};
 
 /// 把扩展名映射成 MTP 文件类型
 fn filetype_for_ext(ext: &str) -> Filetype {
@@ -40,9 +43,38 @@ fn filetype_for_ext(ext: &str) -> Filetype {
 
 fn open_device() -> Result<MtpDevice> {
     let raw = detect_raw_devices().context("探测设备失败（MTP 服务没起来？）")?;
-    raw.into_iter()
-        .find_map(|r| r.open_uncached())
-        .context("没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许")
+    let ids: Vec<UsbId> = raw
+        .iter()
+        .map(|r| {
+            let e = r.device_entry();
+            UsbId {
+                vendor_id: e.vendor_id,
+                product_id: e.product_id,
+                vendor: Some(e.vendor),
+                product: Some(e.product),
+            }
+        })
+        .collect();
+
+    // 认得出手表就先开手表：同时插着手机和表时，枚举到的第一台常常是手机，
+    // 打开它就会把歌传进手机。（另一半在 `pure` 里，挑的规矩只有 device::find_garmin 一份。）
+    if let Some(i) = find_garmin(&ids) {
+        if let Some(d) = raw[i].open_uncached() {
+            return Ok(d);
+        }
+        anyhow::bail!("认出手表了但打不开。拔掉数据线重插，屏幕上点「允许」再试");
+    }
+
+    // 认不出厂商、但 USB 上只有一台设备——那就是它，照旧打开。
+    // 宁可像以前一样能用，也不要因为「没认出厂商名」把唯一一台表挡在外面。
+    if let [only] = raw.as_slice()
+        && let Some(d) = only.open_uncached()
+    {
+        return Ok(d);
+    }
+
+    let extra = describe_usb(&ids).unwrap_or_default();
+    anyhow::bail!("没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}")
 }
 
 fn find_folder_id(storage: &Storage, name: &str) -> Option<u32> {
@@ -54,24 +86,30 @@ fn find_folder_id(storage: &Storage, name: &str) -> Option<u32> {
     None
 }
 
-/// 选一个最合适的存储 id：优先内部存储（FixedRam/RemovableRam），
-/// 其次剩余空间最大的。返回 id 而不是 &Storage，避免借用逃逸出 storage_pool 的生命周期。
+/// 选一个最合适的存储 id：可写优先，其次内部存储（FixedRam/RemovableRam），
+/// 再次剩余空间最大的。挑的规矩在 `device::pick_storage_index`，和 `pure` 共用一份。
+/// 返回 id 而不是 &Storage，避免借用逃逸出 storage_pool 的生命周期。
 fn select_storage(device: &MtpDevice) -> Result<u32> {
     let pool = device.storage_pool();
-    let mut candidates: Vec<(u32, StorageType, u64)> = pool
+    let entries: Vec<(u32, StorageFacts)> = pool
         .iter()
-        .map(|(id, s)| (id, s.storage_type(), s.free_space_in_bytes()))
+        .map(|(id, s)| {
+            (
+                id,
+                StorageFacts {
+                    writable: matches!(s.access_capability(), AccessCapability::ReadWrite),
+                    ram_like: matches!(
+                        s.storage_type(),
+                        StorageType::FixedRam | StorageType::RemovableRam
+                    ),
+                    free: s.free_space_in_bytes(),
+                },
+            )
+        })
         .collect();
-    if candidates.is_empty() {
-        anyhow::bail!("手表没有可用存储空间");
-    }
-    // 内部 RAM 存储优先，其次按剩余空间从大到小
-    let rank = |t: StorageType| match t {
-        StorageType::FixedRam | StorageType::RemovableRam => 1u8,
-        _ => 0u8,
-    };
-    candidates.sort_by(|a, b| rank(b.1).cmp(&rank(a.1)).then_with(|| b.2.cmp(&a.2)));
-    Ok(candidates[0].0)
+    let facts: Vec<StorageFacts> = entries.iter().map(|(_, f)| *f).collect();
+    let idx = pick_storage_index(&facts).context("手表没有可用存储空间")?;
+    Ok(entries[idx].0)
 }
 
 /// 按对象 id 从手表把文件流式读回，算 SHA-256。

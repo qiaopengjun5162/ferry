@@ -62,16 +62,287 @@ pub trait MusicDevice: Send + Sync {
     ) -> Result<ActivityPushReport>;
 }
 
-/// 按环境变量挑后端。没设、或者写了个不认识的值，都退回 libmtp——
-/// 一条已经能用的路，不该因为拼错一个词就走不了。
+/// 佳明的 USB 厂商号。接了好几台 MTP 设备时靠它认出手表——
+/// 不能「打开第一台」，那可能是一台手机。
+pub(crate) const GARMIN_VID: u16 = 0x091E;
+
+/// USB 上看到的一台设备，只留挑选要用的几项。
+/// 两个后端各自把自己的结构映射过来，挑的规矩只有这里一份。
+pub(crate) struct UsbId<'a> {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    /// 厂商名：libmtp 给的是内置表里的名字，mtp-rs 给的是 USB 描述符里的
+    pub vendor: Option<&'a str>,
+    pub product: Option<&'a str>,
+}
+
+/// 哪一台是手表。先按厂商号，再按厂商名，最后看产品名里有没有 garmin。
+/// 找不到就返回 `None`——宁可报「没找到」，也不猜。
+pub(crate) fn find_garmin(list: &[UsbId<'_>]) -> Option<usize> {
+    list.iter()
+        .position(|d| d.vendor_id == GARMIN_VID)
+        .or_else(|| {
+            list.iter()
+                .position(|d| d.vendor.is_some_and(|v| v.eq_ignore_ascii_case("garmin")))
+        })
+        .or_else(|| {
+            list.iter().position(|d| {
+                d.product
+                    .is_some_and(|p| p.to_ascii_lowercase().contains("garmin"))
+            })
+        })
+}
+
+/// 认不出手表时给用户看的清单。空列表返回 `None`——没插东西就别念一串空话。
+pub(crate) fn describe_usb(list: &[UsbId<'_>]) -> Option<String> {
+    if list.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = list
+        .iter()
+        .map(|d| {
+            format!(
+                "{:04x}:{:04x} {}",
+                d.vendor_id,
+                d.product_id,
+                d.product.unwrap_or("(没报型号)")
+            )
+        })
+        .collect();
+    Some(format!(
+        "\n现在 USB 上有这些设备，但没一个像手表：{}",
+        items.join("、")
+    ))
+}
+
+/// 挑存储时要看的几项事实。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StorageFacts {
+    pub writable: bool,
+    /// 内部存储或可移动存储（MTP 说的 RAM 类）。带 SD 卡的表上会同时出现两类。
+    pub ram_like: bool,
+    pub free: u64,
+}
+
+/// 挑存储的规矩，两个后端共用一份：可写优先，其次 RAM 类，最后比剩余空间。
+///
+/// 只读的**不当场排除**，只排在后面：真遇上「所有存储都报只读」的固件，
+/// 提前报「没有可写空间」和等写入时再失败没有区别，但后者给的错误更接近真因。
+/// 并列时取靠前那台，保证同一块表每次跑出来一样。
+pub(crate) fn pick_storage_index(facts: &[StorageFacts]) -> Option<usize> {
+    let key = |f: &StorageFacts| (f.writable, f.ram_like, f.free);
+    let mut best: Option<(usize, (bool, bool, u64))> = None;
+    for (i, f) in facts.iter().enumerate() {
+        let k = key(f);
+        if best.is_none_or(|(_, bk)| k > bk) {
+            best = Some((i, k));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// 后端的选择结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backend {
+    LibMtp,
+    Pure,
+}
+
+/// 把 `FERRY_MTP_BACKEND` 的值翻成后端。没设、拼错、或者写了个不认识的，
+/// 都退回 libmtp——一条已经能用的路，不该因为拼错一个词就走不了。
+/// 大小写不敏感：环境变量随手写成 `PURE` 也得认。
+fn backend_from(value: Option<&str>) -> Backend {
+    match value {
+        Some(v) if v.eq_ignore_ascii_case("pure") => Backend::Pure,
+        _ => Backend::LibMtp,
+    }
+}
+
+/// 按环境变量挑后端。
 pub fn open_device_backend() -> Box<dyn MusicDevice> {
-    match std::env::var("FERRY_MTP_BACKEND").as_deref() {
-        Ok("pure") => Box::new(PureDevice),
-        _ => Box::new(LibMtpDevice),
+    let value = std::env::var("FERRY_MTP_BACKEND").ok();
+    match backend_from(value.as_deref()) {
+        Backend::Pure => Box::new(PureDevice),
+        Backend::LibMtp => Box::new(LibMtpDevice),
     }
 }
 
 /// 供界面使用的便捷函数：读手表状态，失败时给出可读信息而不是 panic。
 pub fn probe(device: &dyn MusicDevice) -> std::result::Result<DeviceInfo, String> {
     device.info().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn usb<'a>(vid: u16, pid: u16, vendor: Option<&'a str>, product: Option<&'a str>) -> UsbId<'a> {
+        UsbId {
+            vendor_id: vid,
+            product_id: pid,
+            vendor,
+            product,
+        }
+    }
+
+    #[test]
+    fn 手机排在前面也不把歌传进手机() {
+        // 真事：Mac 上同时插着安卓手机和手表时，枚举到的第一台常常是手机。
+        let list = [
+            usb(0x04e8, 0x6860, Some("Samsung"), Some("Galaxy S21")),
+            usb(GARMIN_VID, 0x0003, Some("Garmin"), Some("Forerunner 955")),
+        ];
+        assert_eq!(find_garmin(&list), Some(1));
+    }
+
+    #[test]
+    fn 只报厂商号也认得出来() {
+        // 有些固件不给厂商名和型号，只有厂商号。
+        let list = [usb(GARMIN_VID, 0x0003, None, None)];
+        assert_eq!(find_garmin(&list), Some(0));
+    }
+
+    #[test]
+    fn 厂商名大小写不影响() {
+        let list = [usb(0x1234, 0x5678, Some("GARMIN"), Some("Venu 3"))];
+        assert_eq!(find_garmin(&list), Some(0));
+    }
+
+    #[test]
+    fn 型号名里带佳明也认() {
+        let list = [usb(0x1234, 0x5678, Some("Unknown"), Some("Garmin Fenix 7"))];
+        assert_eq!(find_garmin(&list), Some(0));
+    }
+
+    #[test]
+    fn 只有手机的时候不许瞎猜() {
+        let list = [usb(0x04e8, 0x6860, Some("Samsung"), Some("Galaxy S21"))];
+        assert_eq!(find_garmin(&list), None);
+    }
+
+    #[test]
+    fn 两台佳明取第一台保证结果稳定() {
+        let list = [
+            usb(GARMIN_VID, 0x0001, Some("Garmin"), Some("Fenix 7")),
+            usb(GARMIN_VID, 0x0002, Some("Garmin"), Some("Forerunner 955")),
+        ];
+        assert_eq!(find_garmin(&list), Some(0));
+    }
+
+    #[test]
+    fn 没插东西时既不挑人也不念空话() {
+        assert_eq!(find_garmin(&[]), None);
+        assert!(describe_usb(&[]).is_none(), "没插东西不该念一串空话");
+    }
+
+    #[test]
+    fn 认不出时把看到的设备说清楚() {
+        let list = [
+            usb(0x04e8, 0x6860, Some("Samsung"), Some("Galaxy S21")),
+            usb(0x05ac, 0x12a8, None, None),
+        ];
+        let s = describe_usb(&list).expect("有设备就该给清单");
+        assert!(s.contains("04e8:6860"), "{s}");
+        assert!(s.contains("Galaxy S21"), "{s}");
+        assert!(s.contains("没报型号"), "没型号也要说清楚，别留空：{s}");
+    }
+
+    fn facts(writable: bool, ram_like: bool, free: u64) -> StorageFacts {
+        StorageFacts {
+            writable,
+            ram_like,
+            free,
+        }
+    }
+
+    #[test]
+    fn 只读的空间再大也排在后面() {
+        let list = [facts(false, true, 1000), facts(true, true, 10)];
+        assert_eq!(pick_storage_index(&list), Some(1));
+    }
+
+    #[test]
+    fn 内部存储优先于外部卡片() {
+        // 卡片可能被拔掉、可能格式不对，能写内部就别赌卡片。
+        let list = [facts(true, false, 100_000), facts(true, true, 1_000)];
+        assert_eq!(pick_storage_index(&list), Some(1));
+    }
+
+    #[test]
+    fn 同类里挑剩余空间大的() {
+        let list = [facts(true, true, 10), facts(true, true, 900)];
+        assert_eq!(pick_storage_index(&list), Some(1));
+    }
+
+    #[test]
+    fn 全只读也要挑一台而不是当场说没空间() {
+        // 老路（libmtp）就是这个行为：挑一台，让写入那一步报真正的原因。
+        let list = [facts(false, true, 5), facts(false, true, 7)];
+        assert_eq!(pick_storage_index(&list), Some(1));
+    }
+
+    #[test]
+    fn 并列时取靠前那台() {
+        let list = [facts(true, true, 100), facts(true, true, 100)];
+        assert_eq!(
+            pick_storage_index(&list),
+            Some(0),
+            "同一块表每次跑要给出同一台"
+        );
+    }
+
+    #[test]
+    fn 一个存储都没有就老实说没有() {
+        assert_eq!(pick_storage_index(&[]), None);
+    }
+
+    #[test]
+    fn 不设环境变量就走老路() {
+        // 纯 Rust 那条没在真表上验过之前，默认必须是能用的那条。
+        assert_eq!(backend_from(None), Backend::LibMtp);
+    }
+
+    #[test]
+    fn 大小写都认() {
+        assert_eq!(backend_from(Some("pure")), Backend::Pure);
+        assert_eq!(backend_from(Some("PURE")), Backend::Pure);
+        assert_eq!(backend_from(Some("Pure")), Backend::Pure);
+    }
+
+    #[test]
+    fn 拼错一个词退回老路而不是报错() {
+        // 少一个字母、多了个空格、写成别的东西——都当成没设置。
+        for v in ["pur", "pure ", " mtp", "libmtp", ""] {
+            assert_eq!(
+                backend_from(Some(v)),
+                Backend::LibMtp,
+                "「{v}」该退回 libmtp，不该让用户因为拼错就走不了路"
+            );
+        }
+    }
+
+    #[test]
+    fn 同一份内容算出同一个哈希() {
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut tmp, b"ferry").unwrap();
+        let a = hash_local_file(tmp.path()).expect("文件在，该算得出来");
+        let b = hash_local_file(tmp.path()).expect("文件在，该算得出来");
+        assert_eq!(a, b, "同样的字节必须算出同样的哈希，否则读回校验永远对不上");
+    }
+
+    #[test]
+    fn 改一个字节哈希就变() {
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut tmp, b"ferry").unwrap();
+        let before = hash_local_file(tmp.path()).unwrap();
+        std::io::Write::write_all(&mut tmp, b"!").unwrap();
+        let after = hash_local_file(tmp.path()).unwrap();
+        assert_ne!(before, after, "内容变了哈希没变，等于校验形同虚设");
+    }
+
+    #[test]
+    fn 文件不在就返回空而不是瞎给一个() {
+        // 返回 Some 会让上传那层以为「本地这份是对的」，然后拿它当基准去比对。
+        assert!(hash_local_file(std::path::Path::new("/tmp/ferry-没有这个文件")).is_none());
+    }
 }

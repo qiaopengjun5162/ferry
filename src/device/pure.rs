@@ -11,7 +11,10 @@
 //! `mtp-rs` 是 async 的，而这个 trait 是同步的（上层是命令行，不需要并发）。桥接用
 //! `pollster::block_on`，每个方法体包一层 async 块，不引入运行时。
 
-use super::{MusicDevice, hash_local_file};
+use super::{
+    MusicDevice, StorageFacts, UsbId, describe_usb, find_garmin, hash_local_file,
+    pick_storage_index,
+};
 use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
 use crate::model::{
@@ -30,9 +33,6 @@ use std::fs::File;
 use std::io::Read;
 use std::ops::ControlFlow;
 use std::pin::Pin;
-
-/// 佳明的 USB 厂商号。接了好几个 MTP 设备时靠它认出手表。
-const GARMIN_VID: u16 = 0x091E;
 
 /// 分块大小。和 CLI 那边一致：太小 USB 来回次数多，太大了占内存。
 const CHUNK: usize = 256 * 1024;
@@ -432,45 +432,30 @@ impl MusicDevice for PureDevice {
     }
 }
 
-/// 打开手表。接了好几台 MTP 设备时按厂商号认，别把歌传进手机。
+/// 打开手表。接了好几台 MTP 设备时靠 `device::find_garmin` 认出手表，别把歌传进手机。
 fn open_device() -> Result<MtpDevice> {
     let devices = MtpDevice::list_devices().context("读不到 USB 上的设备列表")?;
-    let pick = devices
+    let ids: Vec<UsbId> = devices
         .iter()
-        .find(|d| d.vendor_id == GARMIN_VID)
-        .or_else(|| {
-            devices.iter().find(|d| {
-                d.manufacturer
-                    .as_deref()
-                    .is_some_and(|m| m.eq_ignore_ascii_case("garmin"))
-            })
+        .map(|d| UsbId {
+            vendor_id: d.vendor_id,
+            product_id: d.product_id,
+            vendor: d.manufacturer.as_deref(),
+            product: d.product.as_deref(),
         })
-        .or_else(|| {
-            devices.iter().find(|d| {
-                d.product
-                    .as_deref()
-                    .is_some_and(|p| p.to_ascii_lowercase().contains("garmin"))
-            })
-        });
+        .collect();
 
-    let Some(pick) = pick else {
-        let seen: Vec<String> = devices
-            .iter()
-            .map(|d| {
-                format!(
-                    "{:04x}:{:04x} {}",
-                    d.vendor_id,
-                    d.product_id,
-                    d.product.as_deref().unwrap_or("(没报型号)")
-                )
-            })
-            .collect();
-        let extra = if seen.is_empty() {
-            String::new()
-        } else {
-            format!("\n现在 USB 上这几个都不是手表：{}", seen.join("、"))
-        };
-        anyhow::bail!("没找到手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}");
+    let pick = match find_garmin(&ids) {
+        Some(i) => &devices[i],
+        // 认不出厂商、但 USB 上只有一台设备——那就是它。
+        // 两台以上又认不出来就报错：猜错会把歌传进手机。
+        None if devices.len() == 1 => &devices[0],
+        None => {
+            let extra = describe_usb(&ids).unwrap_or_default();
+            anyhow::bail!(
+                "没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}"
+            );
+        }
     };
 
     let opened = pollster::block_on(async {
@@ -482,19 +467,24 @@ fn open_device() -> Result<MtpDevice> {
     opened.map_err(|e| anyhow!(describe(&e)))
 }
 
-/// 选一个最合适的存储：先要可写，再优先内部 RAM，最后比剩余空间。
+/// 选一个最合适的存储。规矩在 `device::pick_storage_index`，和 `libmtp` 共用一份。
 fn pick_storage(storages: &[Storage]) -> Result<&Storage> {
-    storages
+    let facts: Vec<StorageFacts> = storages
         .iter()
-        .filter(|s| s.info().is_writable)
-        .max_by_key(|s| {
-            let rank = match s.info().storage_type {
-                StorageType::FixedRam | StorageType::RemovableRam => 1u8,
-                _ => 0u8,
-            };
-            (rank, s.info().free_space)
+        .map(|s| {
+            let si = s.info();
+            StorageFacts {
+                writable: si.is_writable,
+                ram_like: matches!(
+                    si.storage_type,
+                    StorageType::FixedRam | StorageType::RemovableRam
+                ),
+                free: si.free_space,
+            }
         })
-        .context("手表没有可写的存储空间")
+        .collect();
+    let idx = pick_storage_index(&facts).context("手表没有可用的存储空间")?;
+    Ok(&storages[idx])
 }
 
 /// 在某个目录下按名字找子目录（大小写不敏感）。`None` 表示存储根目录。
