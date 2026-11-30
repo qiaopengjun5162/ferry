@@ -3,24 +3,28 @@
 //!
 //! 两个后端：
 //!
-//! - [`LibMtpDevice`]：调系统的 libmtp C 库。老、见得多，但要 `brew install libmtp`，
-//!   而且它自己往 stderr 打英文日志。
-//! - [`pure::PureDevice`]：纯 Rust（mtp-rs + nusb），`cargo build` 就能用，不再有
-//!   外部依赖，也不会往 stderr 乱写。选它是为了替掉上面那两个毛病。
+//! - `pure::PureDevice`：纯 Rust（mtp-rs + nusb），`cargo build` 就能用，零系统依赖，
+//!   也不往 stderr 乱写。默认就是它。
+//! - `LibMtpDevice`：调系统的 libmtp C 库。老、见得多，但要 `brew install libmtp`，
+//!   而且它自己往 stderr 打英文日志。**只在 `libmtp` feature 下编译进来**，
+//!   作为显式退路——万一某块表 pure 不认，用 `just install-libmtp` 开。
 //!
 //! 用哪个由 `FERRY_MTP_BACKEND` 决定（`pure` / `libmtp`），没设就是 `pure`。
-//! 2026-11-30 在真表（Forerunner 265）上把读、写两条都验过一致后切了默认：
-//! `pure` 不需要 `brew install libmtp`，也不往 stderr 打英文日志。
-//! `libmtp` 显式保留作退路——万一某个固件 pure 不认，设环境变量就回去。
+//! 2026-11-30 在真表（Forerunner 265）上把读、写两条都验过一致后切了默认。
+//! 没开 `libmtp` feature 时，即便环境变量写了 `libmtp` 也安全退回 pure，
+//! 不让用户因为一个编不进来的后端卡住。
 
 use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
 use crate::model::{DeviceInfo, RemoteSong, UploadReport, VerifyReport};
 use anyhow::Result;
 
+// libmtp 后端默认不编：它是显式退路，不是默认路径。开 feature 才有。
+#[cfg(feature = "libmtp")]
 pub mod libmtp;
 pub mod pure;
 
+#[cfg(feature = "libmtp")]
 pub use libmtp::LibMtpDevice;
 pub use pure::PureDevice;
 
@@ -145,22 +149,26 @@ pub(crate) fn pick_storage_index(facts: &[StorageFacts]) -> Option<usize> {
 /// 后端的选择结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Backend {
+    #[cfg(feature = "libmtp")]
     LibMtp,
     Pure,
 }
 
 /// 把 `FERRY_MTP_BACKEND` 的值翻成后端。默认 pure——2026-11-30 真表上读、写
-/// 两条都验过一致（见 examples/pure_write_test.rs），它不再依赖系统的 libmtp，
+/// 两条都验过一致（见 examples/pure_write_test.rs），它零系统依赖，
 /// 也不会往 stderr 打英文日志。
 ///
-/// 显式写 `libmtp` 可以退回老路（万一某个固件 pure 不认）。没设、拼错、
-/// 写了不认识的值，都走默认的 pure——不该因为拼错一个词就走不了。
+/// 显式写 `libmtp` 可以退回老路（万一某个固件 pure 不认）——**前提是编进了
+/// `libmtp` feature**。没编进来时写了也安全退回 pure，不让用户卡住。
+/// 没设、拼错、写了不认识的值，都走默认的 pure——不该因为拼错一个词就走不了。
 /// 大小写不敏感：环境变量随手写成 `PURE` 也得认。
+#[cfg_attr(not(feature = "libmtp"), allow(unused_variables))]
 fn backend_from(value: Option<&str>) -> Backend {
-    match value {
-        Some(v) if v.eq_ignore_ascii_case("libmtp") => Backend::LibMtp,
-        _ => Backend::Pure,
+    #[cfg(feature = "libmtp")]
+    if matches!(value, Some(v) if v.eq_ignore_ascii_case("libmtp")) {
+        return Backend::LibMtp;
     }
+    Backend::Pure
 }
 
 /// 按环境变量挑后端。
@@ -168,6 +176,7 @@ pub fn open_device_backend() -> Box<dyn MusicDevice> {
     let value = std::env::var("FERRY_MTP_BACKEND").ok();
     match backend_from(value.as_deref()) {
         Backend::Pure => Box::new(PureDevice),
+        #[cfg(feature = "libmtp")]
         Backend::LibMtp => Box::new(LibMtpDevice),
     }
 }
@@ -312,9 +321,17 @@ mod tests {
         assert_eq!(backend_from(Some("pure")), Backend::Pure);
         assert_eq!(backend_from(Some("PURE")), Backend::Pure);
         assert_eq!(backend_from(Some("Pure")), Backend::Pure);
-        assert_eq!(backend_from(Some("libmtp")), Backend::LibMtp);
-        assert_eq!(backend_from(Some("LIBMTP")), Backend::LibMtp);
-        assert_eq!(backend_from(Some("LibMtp")), Backend::LibMtp);
+        #[cfg(feature = "libmtp")]
+        {
+            assert_eq!(backend_from(Some("libmtp")), Backend::LibMtp);
+            assert_eq!(backend_from(Some("LIBMTP")), Backend::LibMtp);
+            assert_eq!(backend_from(Some("LibMtp")), Backend::LibMtp);
+        }
+        #[cfg(not(feature = "libmtp"))]
+        {
+            // 没编进 libmtp 时，写了也安全退回 pure，不让用户卡住。
+            assert_eq!(backend_from(Some("libmtp")), Backend::Pure);
+        }
     }
 
     #[test]

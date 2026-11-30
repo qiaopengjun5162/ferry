@@ -9,8 +9,16 @@ keywords = ["garmin", "mtp", "cli"]
 categories = ["command-line-utilities"]
 readme = "README.md"
 
+[features]
+# 默认零系统依赖：只编纯 Rust 的 MTP 后端（mtp-rs + nusb）。
+# libmtp 是显式退路，万一某块表 pure 不认再开：
+#   just install-libmtp   /   cargo build --features libmtp
+# 开了之后要 brew install libmtp + clang，见 README。
+default = []
+libmtp = ["dep:libmtp-rs"]
+
 [dependencies]
-libmtp-rs = "0.7.7"
+libmtp-rs = { version = "0.7.7", optional = true }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
@@ -32,6 +40,11 @@ mtp-rs = "0.38.1"
 pollster = "0.4"
 bytes = "1"
 futures = "0.3"
+
+# 对比两个后端的探针直接引用 LibMtpDevice，只在开了 libmtp feature 时才有意义。
+[[example]]
+name = "mtp_probe"
+required-features = ["libmtp"]
 
 [profile.release]
 lto = true

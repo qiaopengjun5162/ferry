@@ -5,7 +5,8 @@
 //!   - 跑步记录 → 手表：activity 解析 GPX/TCX/ZIP 转 FIT，写进手表并读回校验
 //!   - 成绩单照片 → 账号：cert 本机 OCR 认日期/距离/成绩，connect 写入 Connect
 //!
-//! 设备层是 `MusicDevice` trait + libmtp 实现，将来换底层库不用动上面三层。
+//! 设备层是 `MusicDevice` trait + 纯 Rust MTP 实现（libmtp 是可选退路），
+//! 将来换底层库不用动上面三层。
 //! 产品边界与交互硬规矩见仓库根目录的 AGENTS.md、docs/positioning.md。
 
 // 生产代码里禁止 unwrap / expect / panic：写进 AGENTS.md 只是一句软话，
@@ -31,7 +32,9 @@ pub mod usb;
 pub mod util;
 
 pub use config::Config;
-pub use device::{LibMtpDevice, MusicDevice};
+#[cfg(feature = "libmtp")]
+pub use device::LibMtpDevice;
+pub use device::MusicDevice;
 pub use folder::TargetFolder;
 pub use ledger::{Ledger, LedgerEvent};
 pub use model::{

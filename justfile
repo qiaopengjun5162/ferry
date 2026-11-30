@@ -4,10 +4,11 @@
 # dotenv 不参与构建，行为跟原来的 Makefile 一致。
 set dotenv-load := false
 
-# libmtp 是 C 库，需要 libclang 生成绑定；brew 装在 /opt/homebrew。
+# 默认编译零系统依赖（纯 Rust MTP）。下面三个只是给 `libmtp` feature 用的：
+# 那条退路要 brew install libmtp + libclang 生成绑定，scripts/pkg-config 是替身。
+# 默认配置根本不碰它们，留着 export 不影响纯 Rust 那条路。
 export LIBCLANG_PATH := "/Library/Developer/CommandLineTools/usr/lib"
 export BINDGEN_EXTRA_CLANG_ARGS := "-I/opt/homebrew/include -F/opt/homebrew/Frameworks"
-# scripts/pkg-config 是我们给 libmtp 写的极简替身，必须排在 PATH 最前面。
 export PATH := justfile_directory() + "/scripts:" + env_var("PATH")
 
 # OFFLINE=0 可以临时放开网络；默认离线，跟原来的 make OFFLINE=0 一致。
@@ -50,19 +51,38 @@ fmt-check:
 fmt:
     cargo fmt --all
 
-# verify: 提交前跑这一条 = 格式 + 编译检查 + 严格 lint + 测试
-verify: fmt-check check lint test
-    @echo "全部通过。"
+# 下面三条只在开了 libmtp feature 时编译，verify 也要跑，防退路腐化。
+# check-libmtp: 检查退路能否编译（--features libmtp）
+check-libmtp:
+    cargo check {{ cargo_flags }} --features libmtp
+# lint-libmtp: 退路的严格 lint
+lint-libmtp:
+    cargo clippy --all-targets {{ cargo_flags }} --features libmtp -- -D warnings
+# test-libmtp: 退路的单元测试
+test-libmtp:
+    cargo test {{ cargo_flags }} --features libmtp
+
+# verify: 提交前跑这一条 = 格式 + 两条配置各自编译/lint/测试
+# 默认（纯 Rust，零系统依赖）+ libmtp（显式退路）。两条都绿才算绿。
+verify: fmt-check check lint test check-libmtp lint-libmtp test-libmtp
+    @echo "全部通过：默认 + libmtp 退路两条配置。"
 
 # release: 发布版编译
 release:
     cargo build --release {{ cargo_flags }}
 
-# install: 编 release 并装到 ~/.cargo/bin，之后任何目录都能直接敲 ferry
+# install: 装纯 Rust 版（默认，零系统依赖），任何目录都能敲 ferry
 install:
     cargo install --path . --locked --force {{ cargo_flags }}
     @echo ""
     @command -v ferry >/dev/null && echo "装好了：$(command -v ferry)" || echo '已安装，但 ~/.cargo/bin 不在 PATH 里。加一行到 ~/.zshrc：export PATH="$HOME/.cargo/bin:$PATH"'
+
+# install-libmtp: 逃生暗门——装带老后端的版本（先 brew install libmtp）
+install-libmtp:
+    cargo install --path . --locked --force {{ cargo_flags }} --features libmtp
+    @echo ""
+    @echo "装好了带 libmtp 退路的版本。要用老后端：FERRY_MTP_BACKEND=libmtp ferry ..."
+    @command -v ferry >/dev/null && echo "路径：$(command -v ferry)" || echo '~/.cargo/bin 不在 PATH 里，加：export PATH="$HOME/.cargo/bin:$PATH"'
 
 # clean-help: 显示所有可用命令
 clean-help:
@@ -76,9 +96,9 @@ shortcut:
 mutants:
     cargo mutants --jobs 4 {{ if FILE == "" { "" } else { "--file " + FILE } }}
 
-# probe: 真表上对比两个 MTP 后端（只读；手表要插着、处于 MTP 模式 PID 50a1）
+# probe: 真表对比两个 MTP 后端（只读，要插表且 PID 50a1；需 libmtp feature）
 probe:
-    cargo run {{ cargo_flags }} --example mtp_probe
+    cargo run {{ cargo_flags }} --features libmtp --example mtp_probe
 
 # probe-write: 真表上验默认后端的写入闭环（传一首→读回校验→删掉；要 TEST_MP3）
 probe-write:

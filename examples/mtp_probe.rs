@@ -6,9 +6,9 @@
 //! **只读，不写、不删、不建目录。** 跑法：
 //!
 //! ```text
-//! cargo run --example mtp_probe            # 两边都读，对比
-//! cargo run --example mtp_probe -- pure    # 只读纯 Rust 那条
-//! cargo run --example mtp_probe -- libmtp  # 只读现在那条
+//! 要先开 libmtp feature（这个探针本就是为对比两个后端而生）：
+//!   just probe              # 两边都读，对比
+//! 直接用 cargo：cargo run --features libmtp --example mtp_probe -- [pure|libmtp|both]
 //! ```
 //!
 //! 手表要插着、解锁、在屏幕上点了「允许」，并且关掉佳明 Express / 访达窗口
@@ -28,7 +28,7 @@ fn main() {
     // 两边都读的时候先读老路再读新路：万一某个库关不干净、把设备占住了，
     // 后面那个失败的原因就说不清。老路在前，出问题一眼能归因。
     let old = if run_libmtp {
-        Some(("libmtp（现在默认）", LibMtpDevice.info()))
+        Some(("libmtp（老后端）", LibMtpDevice.info()))
     } else {
         None
     };

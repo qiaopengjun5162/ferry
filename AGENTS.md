@@ -46,8 +46,15 @@ src/
 `examples/mtp_probe.rs` 并排读两边，`examples/pure_write_test.rs` 用默认后端
 传一首→逐字节读回校验→删掉，净效果为零。**给 trait 加方法必须两边都实现**，
 否则设 `FERRY_MTP_BACKEND=libmtp` 那条退路会在用户手里才炸。
-注意编译仍要 `brew install libmtp`（libmtp-rs 还在依赖树里），去掉这个约束是
-下一步，别把运行时默认切了就当已经不需要系统库。
+
+**默认编译零系统依赖**（2026-11-30 落地）：`libmtp-rs` 是 optional 依赖，
+只有 `libmtp` feature 才编进来（`Cargo.toml` 的 `[features]`）。默认 `just build`
+/ `just test` / `just install` 不碰 libmtp、libclang、pkg-config 替身，任何人
+clone 下来一条 `just install` 就能装。**但退路不能因此腐化**：`just verify`
+会跑两条配置——默认 + `--features libmtp`——两条都绿才算绿。给 trait 加方法
+只改了 `pure.rs` 就提交，会在 `verify` 的 libmtp 那条当场报出来。
+要装带退路的版本用 `just install-libmtp`（先 `brew install libmtp`），
+运行时照旧 `FERRY_MTP_BACKEND=libmtp`。没编退路却设了该变量会安全退回 pure。
 
 佳明表的 **PID 会变**：`091e:0003` 是充电态（MTP 起不来，libusb 报 pipe stalled），
 `091e:50a1` 才是 Forerunner 265 的 MTP 模式。判断表有没有进 MTP 看 PID，别看
@@ -302,7 +309,9 @@ refresh token 换一个新的，所以「登录一次，以后不用再登」是
 
 ## 构建环境（macOS）
 
-libmtp 是 C 库，需要这三个环境变量，justfile 已收好，直接 `just build`：
+默认 `just build` / `just test` / `just install` 零系统依赖，不需要下面任何东西。
+只有开 `libmtp` feature（`just verify` 的退路那条、`just probe`、`just install-libmtp`）
+才需要 libmtp 这个 C 库。这三个环境变量 justfile 已收好，不用手敲：
 ```
 LIBCLANG_PATH=/Library/Developer/CommandLineTools/usr/lib
 BINDGEN_EXTRA_CLANG_ARGS="-I/opt/homebrew/include -F/opt/homebrew/Frameworks"

@@ -7,14 +7,22 @@
 装一次，之后在任何目录都能直接敲 `ferry`：
 
 ```bash
-brew install libmtp     # 只有第一次要：编译时还要用到，见下方说明
 just install            # 在源码目录里跑，装到 ~/.cargo/bin
 ```
 
-送歌、写运动记录默认走纯 Rust 的 MTP 实现（不需要额外的后台程序，也不会往终端
-打英文日志）。`libmtp` 那套老实现已留作退路：万一某块表认不出来，运行时设
-`FERRY_MTP_BACKEND=libmtp` 就回去。注意**编译**目前仍需 `brew install libmtp`
-——把它从依赖里彻底摘掉是下一步，别以为装完就能省掉这一步。
+就这一条。**不需要先装 libmtp，也不需要 Homebrew 的 C 库**——送歌、写运动记录
+走的是纯 Rust 的 MTP 实现，零系统依赖，也不往终端打英文日志。
+
+`libmtp` 那套老实现留作退路，但**默认不编进来**（这也是为什么不用装 C 库）。
+万一碰到某块表 pure 认不出来，装带退路的版本再切过去：
+
+```bash
+brew install libmtp     # 只有走退路才需要
+just install-libmtp     # 装带老后端的版本
+FERRY_MTP_BACKEND=libmtp ferry 歌.mp3
+```
+
+没装退路却设了 `FERRY_MTP_BACKEND=libmtp` 也不会卡住——会自动退回 pure。
 
 如果装完提示找不到命令，按它最后一行说的，把 `~/.cargo/bin` 加进 `PATH` 即可。
 
@@ -245,15 +253,18 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 ## 开发者
 
 ```bash
-brew install libmtp
-just build        # 编译出 target/debug/ferry
+just build        # 编译出 target/debug/ferry（纯 Rust，零系统依赖）
 just test         # 单测
-just verify       # 提交前跑这一条：格式 + 编译 + 严格 lint + 单测 + 端到端测试
+just verify       # 提交前跑这一条：默认 + libmtp 两条配置，各自编译/lint/测试
 just mutants      # 变异测试：故意改坏源码，看测试抓不抓得住（慢，别每次跑）
 just deck         # 从 docs/deck 里的 slides/*.slide 重建那份 PPT
 just deck-check   # PPT 和 slides 还对得上吗（两分半）
 just clean-help   # 看全部命令
 ```
+
+**注意**：`just verify` 会连 libmtp 退路那条一起验，所以跑它仍需要
+`brew install libmtp`；但普通的 `just build` / `just test` / `just install`
+不需要——只有开那条 feature 才碰 C 库。
 
 那份项目介绍的 PPT 也是这么管的：`slides/*.slide` 是源文件，`.pptx` 是拼出来的产物。
 改内容改 `.slide` 再 `just deck`，别手改 pptx——手改的下次重建就没了。
@@ -264,8 +275,8 @@ just clean-help   # 看全部命令
 注意 just 的赋值要写在配方名前；老的 `make mutants FILE=src/route.rs` 仍然能用
 （Makefile 只是转发到 justfile 的兼容壳）。
 
-构建要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的 pkg-config 替身）
-已经收进 justfile，不用再手敲。
+libmtp 退路要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的
+pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编译根本不碰它们。
 
 命令行只有一个入口：参数丢给 `src/route.rs` 认类型，再分给 `ship_music` / `ship_runs` / `ship_certs`。
 `run login / key / check / cert / import / watch / connect / rm / manual` 是内部命令，从帮助里藏起来了，

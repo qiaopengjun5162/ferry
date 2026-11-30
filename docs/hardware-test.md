@@ -12,7 +12,9 @@
 - 手表：Garmin Forerunner 265 Music（其他支持本地音乐的佳明表同理）
 - 数据线：能传数据的那种（有些线只能充电）
 - Garmin Express / Garmin Connect 桌面版：**已退出**（否则会抢设备）
-- 本机已装 `libmtp`（`brew install libmtp`）、项目已 `just release`（旧版用 `./build.sh`，已并入 justfile）
+- 项目已 `just release`（旧版用 `./build.sh`，已并入 justfile）。
+  默认编译零系统依赖；只有要验 `libmtp` 退路那条时才 `brew install libmtp`
+  再 `just install-libmtp`（旧记录写"必装 libmtp"，2026-11-30 已改可选）。
 
 ## 步骤
 
