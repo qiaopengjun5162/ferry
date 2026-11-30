@@ -2,6 +2,8 @@
 
 **把电脑上的东西送进佳明。**
 
+源码：[github.com/qiaopengjun5162/ferry](https://github.com/qiaopengjun5162/ferry)
+
 装一次，之后在任何目录都能直接敲 `ferry`：
 
 ```bash
