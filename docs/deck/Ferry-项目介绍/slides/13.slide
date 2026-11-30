@@ -1,0 +1,10 @@
+<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
+    <Box style={{ flexDirection: 'column', gap: 10, alignItems: 'center' }}>
+        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.42, textAlign: 'center' }}>它做的事很小：把东西送进去。</Text>
+        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.42, textAlign: 'center' }}>小到不值得为它开一个 App。</Text>
+    </Box>
+
+    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 48, marginBottom: 26 }} />
+
+    <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>Ferry · 渡　｜　v0.2.0　｜　2026-11-30</Text>
+</Slide>

@@ -1,10 +1,48 @@
-<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
-    <Box style={{ flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.42, textAlign: 'center' }}>它做的事很小：把东西送进去。</Text>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.42, textAlign: 'center' }}>小到不值得为它开一个 App。</Text>
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 34, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>全绿之后，还得亲手点一遍</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
     </Box>
 
-    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 48, marginBottom: 26 }} />
+    <Text style={{ fontSize: 19, color: '#334EAC', fontFamily: "'思源黑体','PingFang SC',sans-serif", marginTop: 20, lineHeight: 1.6 }}>智能体把代码堆到全绿只要一晚，判断哪扇门真的开了，还是要人。</Text>
 
-    <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>Ferry · 渡　｜　v0.2.0　｜　2026-11-30</Text>
+    <Box style={{ flexDirection: 'column', marginTop: 26 }}>
+        <Box style={{ flexDirection: 'row', paddingBottom: 10 }}>
+            <Text style={{ flex: 3, fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.1em' }}>智能体交上来</Text>
+            <Text style={{ flex: 4, fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.1em' }}>人必须亲手过一遍</Text>
+            <Text style={{ flex: 5, fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.1em' }}>Ferry 的对应做法</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+
+        <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18 }}>
+            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>24 万行、单测全绿</Text>
+            <Text style={{ flex: 4, fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>登录页到底有没有</Text>
+            <Text style={{ flex: 5, fontSize: 15, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>上传 202 不算数，回 run list 真找到那场才算</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#E4E6EE' }} />
+
+        <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18 }}>
+            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>审批页写着「没有变更」</Text>
+            <Text style={{ flex: 4, fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>服务端算出的真实 Diff</Text>
+            <Text style={{ flex: 5, fontSize: 15, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>slidep inspect 逐页比文字和坐标，别拿 git diff 看 pptx 字节</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#E4E6EE' }} />
+
+        <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18 }}>
+            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>切走旧登录通道</Text>
+            <Text style={{ flex: 4, fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>先留一条逃生暗门</Text>
+            <Text style={{ flex: 5, fontSize: 15, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>pure 切默认仍留 libmtp；网页导入没验通就不劝人关</Text>
+        </Box>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
+    </Box>
+
+    <Box style={{ flexDirection: 'row', alignItems: 'center', marginTop: 26, paddingLeft: 24, paddingRight: 24, paddingTop: 18, paddingBottom: 18, background: '#E8EDF7' }}>
+        <Text style={{ fontSize: 15, color: '#334EAC', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>验收单</Text>
+        <Text style={{ fontSize: 20, color: '#081F5C', fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", marginLeft: 28 }}>真入口、真实 Diff、退路——三样都要人眼过一遍。</Text>
+    </Box>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>对照：程序人生《无服务器统一身份实战》· 2026-11-21</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>12</Text>
+    </Box>
 </Slide>
