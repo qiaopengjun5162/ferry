@@ -212,6 +212,13 @@ src/
 - **结论**：`check` / `list` 用官方只读；`upload` / `rm` 只能走非官方通道。
   不要去 Personal API 里找 POST/PUT/DELETE 写活动——没有。`personal.rs` 已经按
   「无 refresh、token 24h」实现，别再加一套刷新逻辑。
+- 官方还开源了 [`connect-personal-api-python`](https://github.com/garmin/connect-personal-api-python)
+  （2026-11-30 对照过），两条已对齐的实现细节别改回去：
+  - 令牌缓存和密钥一样按 **0600** 落盘——里面是明文 bearer token，
+    漏掉 restrict 就等于把凭据摊在磁盘上（`write_cache` 里有测试守着）。
+  - 缓存复用留 **1 小时**余量，不是 5 分钟（`TOKEN_REUSE_MARGIN_SECS`）：
+    官方只复用「距过期超过一小时」的令牌，避免翻页/下载途中过期。
+  - 401 不重试；清掉缓存让下次重换即可。官方也没有 refresh token。
 
 ## 别拿 `isManualActivity` 判断数据来源（2026-11-30 踩过）
 

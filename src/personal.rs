@@ -305,11 +305,14 @@ fn exchange(agent: &ureq::Agent, key: &str) -> Result<String> {
     Ok(token)
 }
 
+/// 缓存令牌至少要剩这么多秒才复用。官方 Python 客户端用一小时：
+/// 令牌 24 小时有效，最后一小时内可能刚好撞上翻页/下载，宁可提前重换。
+const TOKEN_REUSE_MARGIN_SECS: i64 = 3600;
+
 fn read_cache(home: &Path) -> Option<String> {
     let text = std::fs::read_to_string(cache_path(home)).ok()?;
     let c: Cached = serde_json::from_str(&text).ok()?;
-    // 留 5 分钟余量，别在请求途中过期
-    if c.expires_at - 300 > Utc::now().timestamp() {
+    if c.expires_at - TOKEN_REUSE_MARGIN_SECS > Utc::now().timestamp() {
         Some(c.token)
     } else {
         None
@@ -317,13 +320,18 @@ fn read_cache(home: &Path) -> Option<String> {
 }
 
 fn write_cache(home: &Path, token: &str) -> Result<()> {
-    let expires_at = jwt_exp(token).unwrap_or_else(|| Utc::now().timestamp() + 3600);
+    // 解不出 exp 时给的兜底有效期要大于复用余量，否则缓存一写进去就当过期。
+    let expires_at =
+        jwt_exp(token).unwrap_or_else(|| Utc::now().timestamp() + TOKEN_REUSE_MARGIN_SECS * 2);
     let c = Cached {
         token: token.to_string(),
         expires_at,
     };
     std::fs::create_dir_all(home)?;
-    std::fs::write(cache_path(home), serde_json::to_string(&c)?)?;
+    let path = cache_path(home);
+    std::fs::write(&path, serde_json::to_string(&c)?)?;
+    // 明文令牌，权限对齐密钥文件：只有当前用户能读。
+    restrict(&path)?;
     Ok(())
 }
 
@@ -506,6 +514,51 @@ mod tests {
         };
         std::fs::write(cache_path(home), serde_json::to_string(&c).unwrap()).unwrap();
         assert!(read_cache(home).is_none());
+    }
+
+    #[test]
+    fn 令牌缓存文件只有自己能读() {
+        // 官方 Python 客户端把 bearer-token 缓存按 0600 创建：里面是明文令牌。
+        // 密钥文件早就 restrict 了，缓存漏掉就等于把令牌摊在磁盘上。
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        write_cache(home, "a.b.c").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(cache_path(home))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "令牌缓存含明文凭据，必须只有自己能读");
+        }
+    }
+
+    #[test]
+    fn 令牌剩不到一小时就重新换() {
+        // 官方规则：缓存令牌要「距离过期超过一小时」才复用，避免请求途中过期。
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let now = Utc::now().timestamp();
+
+        let soon = Cached {
+            token: "soon".into(),
+            expires_at: now + 59 * 60,
+        };
+        std::fs::write(cache_path(home), serde_json::to_string(&soon).unwrap()).unwrap();
+        assert!(read_cache(home).is_none(), "剩 59 分钟不该复用");
+
+        let later = Cached {
+            token: "later".into(),
+            expires_at: now + 61 * 60,
+        };
+        std::fs::write(cache_path(home), serde_json::to_string(&later).unwrap()).unwrap();
+        assert_eq!(
+            read_cache(home).as_deref(),
+            Some("later"),
+            "剩 61 分钟该复用"
+        );
     }
 
     // ---- 翻页与「被拒」的区分 ----
