@@ -1,6 +1,6 @@
 <Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
     <Box style={{ flexDirection: 'column', gap: 14 }}>
-        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>覆盖率 65.2%，缺口全在「没跑过」的地方</Text>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>覆盖率 67.2%，缺口在插线和登录那一段</Text>
         <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
     </Box>
 
@@ -9,12 +9,12 @@
             <Chart
                 style={{ width: 640, height: 400 }}
                 chartType='barChart'
-                barDirection='bar'
+                barDirection='column'
                 data={[
                     ['分组', '行覆盖率'],
                     ['纯逻辑 · 解析 / 去重 / 定名 / 渲染', 88],
-                    ['本机文件与标签写入', 51],
-                    ['网络与硬件 · Connect / MTP', 20],
+                    ['本机文件与标签写入', 66],
+                    ['网络与硬件 · Connect / MTP', 37],
                 ]}
                 colors={['#334EAC']}
                 showLegend={false}
@@ -27,8 +27,8 @@
 
         <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'space-between' }}>
             <Box style={{ flexDirection: 'column', gap: 8 }}>
-                <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.05 }}>65.2<span style={{ fontSize: 30 }}>%</span></Text>
-                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 8783 行里测到 5725 行</Text>
+                <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.05 }}>67.2<span style={{ fontSize: 30 }}>%</span></Text>
+                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 9680 行里测到 6509 行</Text>
             </Box>
 
             <Box style={{ flexDirection: 'column', gap: 12, borderTop: '1px solid #D4D7E0', paddingTop: 16 }}>
@@ -36,23 +36,23 @@
                     <span style={{ fontWeight: 'bold', color: '#081F5C' }}>纯逻辑层 88%</span>——解析、去重、定名这些不碰外界的东西，测得比较透。
                 </Text>
                 <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.7 }}>
-                    <span style={{ fontWeight: 'bold', color: '#081F5C' }}>网络与硬件 20%</span>——上传、登录、连手表，几乎没有自动化测试。
+                    <span style={{ fontWeight: 'bold', color: '#081F5C' }}>网络与硬件 37%</span>——能自动测的只有回执判读和错误分类，再往前就要插线、要密码。
                 </Text>
             </Box>
 
             <Box style={{ flexDirection: 'column', gap: 8, borderTop: '1px solid #D4D7E0', paddingTop: 12 }}>
                 <Text style={{ fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>
-                    覆盖率不是短板。<span style={{ color: '#334EAC', fontWeight: 'bold' }}>没被覆盖的那 36 个点，正好是从没跑过的那部分。</span>
+                    剩下的缺口不是「没跑过」。<span style={{ color: '#334EAC', fontWeight: 'bold' }}>是跑一次得插线、得登录——用假服务器验到边界，用真账号验到结果。</span>
                 </Text>
                 <Text style={{ fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.55 }}>
-                    变异测试（把源码故意改坏，看测试抓不抓得住）：route 79 个变异体全被抓，cert 的判重与摘要 11 个也全被抓。
+                    变异测试（把源码故意改坏，看测试抓不抓得住）：connect/records.rs 的 62 个变异体，补完测试后 0 个漏网。
                 </Text>
             </Box>
         </Box>
     </Box>
 
     <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>数据：cargo llvm-cov + cargo mutants · 2026-11-29</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>数据：cargo llvm-cov + cargo mutants · 2026-11-30</Text>
         <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>09</Text>
     </Box>
 </Slide>
