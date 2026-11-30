@@ -265,7 +265,12 @@ pub fn write_tcx(act: &Activity) -> String {
     s.push_str("      </Lap>\n");
     s.push_str("    </Activity>\n");
     s.push_str("  </Activities>\n");
-    s.push_str("  <Author xsi:type=\"Device_t\"><Name>Ferry</Name><UnitId>0</UnitId><ProductID>0</ProductID><Version><VersionMajor>1</VersionMajor><VersionMinor>0</VersionMinor></Version></Author>\n");
+    s.push_str("  <Author xsi:type=\"Application_t\">\n");
+    s.push_str("    <Name>Ferry</Name>\n");
+    s.push_str("    <Build><Version><VersionMajor>0</VersionMajor><VersionMinor>2</VersionMinor><BuildMajor>0</BuildMajor><BuildMinor>0</BuildMinor></Version></Build>\n");
+    s.push_str("    <LangID>en</LangID>\n");
+    s.push_str("    <PartNumber>000-00000-00</PartNumber>\n");
+    s.push_str("  </Author>\n");
     s.push_str("</TrainingCenterDatabase>\n");
     s
 }
@@ -346,6 +351,30 @@ mod tests {
         assert!((back.distance_m() - a.distance_m()).abs() < 1.0);
         assert_eq!(back.points.len(), a.points.len());
         assert_eq!(back.points[0].heart_rate, a.points[0].heart_rate);
+    }
+
+    #[test]
+    fn 作者要写成application_t不然佳明拒收() {
+        // 2026-11-30 实测：`<Author xsi:type="Device_t">` 的文件，佳明上传接口
+        // 一律回 500「An unexpected error occurred while processing the file.」，
+        // 换成 Application_t（带 Build / LangID / PartNumber）就收下了（202）。
+        // 这个字段错了不会在本地报任何错，只在真账号上传时炸——
+        // 之前 `ferry run connect` 就是这么 100% 失败的。
+        let a = parse_str(SAMPLE, &PathBuf::from("t.tcx"))
+            .unwrap()
+            .remove(0);
+        let xml = write_tcx(&a);
+        assert!(
+            xml.contains(r#"<Author xsi:type="Application_t">"#),
+            "Author 必须是 Application_t：\n{xml}"
+        );
+        assert!(
+            !xml.contains(r#"Author xsi:type="Device_t""#),
+            "Device_t 是「录这条活动的设备」，不是作者"
+        );
+        for tag in ["<LangID>", "<PartNumber>", "<Build>"] {
+            assert!(xml.contains(tag), "Application_t 要求 {tag}：\n{xml}");
+        }
     }
 
     #[test]

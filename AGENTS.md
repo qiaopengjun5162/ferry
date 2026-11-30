@@ -126,6 +126,32 @@
 
 「认出个大概」是最坏的结果——用户不会去核，错日期就悄悄进了账号。
 
+## 上传接口的三条实测结论（2026-11-30 真账号验证）
+
+`ferry run connect` 直到这天之前**从没在真账号上跑通过**——单测和假服务器全绿，
+真号上传 100% 失败。三个坑，一个比一个隐蔽：
+
+1. **TCX 的 `<Author>` 必须是 `xsi:type="Application_t"`。** 写成 `Device_t`
+   （Device_t 是「录这条活动的设备」，不是作者）时，佳明一律回
+   `500 An unexpected error occurred while processing the file.`，
+   不带任何字段级提示。加上 `Build` / `LangID` / `PartNumber` 就收了。
+   A/B 实证：只改这一个元素，500 → 202。回归测试 `作者要写成application_t不然佳明拒收`。
+2. **路径。** `connectapi.<域>/upload-service/upload/.tcx` 和 `/upload-service/upload`
+   都收；老的 `connect.<域>/upload-service/upload` 现在回 404。按这个顺序试。
+3. **202 只代表「收下了」。** 这时 `successes` 和 `failures` 都是空数组，
+   后台还在处理。以前 `classify` 把这种当成「没看懂佳明的回复」，等于把成功报成失败；
+   现在单独算 `Accepted`，然后**回活动列表核对**：本地那场（开始时刻容差 2 分钟 +
+   距离容差 2% + 时长容差 2 分钟）在列表里查到了才算到了，账本也只记查到的。
+   没查到的不记账本，下次还会重传——重复上传佳明会回 409 `Duplicate Activity.`，
+   自然收敛，不会堆出两三条。
+
+核对走 `Client::confirm()`，读的就是 `run check` 那条登录态通道（`FERRY_CONNECT_BASE`
+可替换基址），所以假服务器能测到「查到了哪一条、编号多少」。
+
+**删测试记录也别手软**：验证完用 `ferry run rm <编号> --yes` 删干净，顺手看看
+`~/.ferry/runs.jsonl` 有没有留下测试条目。注意活动的**搜索接口有延迟**——
+刚删完还能在列表里看到，按编号取详情是 404 才算真没了。
+
 ## 登录态会自己续（2026-11-29 实测）
 
 佳明给的 access token 只有 18 小时左右。`Client::load` 在快过期时会用

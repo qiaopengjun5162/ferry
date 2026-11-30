@@ -66,7 +66,10 @@ pub struct Tokens {
 }
 
 pub struct UploadOutcome {
+    /// 佳明明确说「进去了」的
     pub ok: usize,
+    /// 佳明收下了、但还在后台处理的（202，成功/失败两个列表都是空的）
+    pub accepted: usize,
     pub skipped: usize,
     pub failed: Vec<(String, String)>,
 }
@@ -75,10 +78,23 @@ impl UploadOutcome {
     fn new() -> Self {
         Self {
             ok: 0,
+            accepted: 0,
             skipped: 0,
             failed: Vec::new(),
         }
     }
+}
+
+/// 传完之后回活动列表里查到的那几条。
+///
+/// 「佳明回 202」只代表收下了，不代表账号里真有一条。所以这里给出的是
+/// 硬证据：第几场活动、对上了哪个活动编号。
+#[derive(Debug, Default)]
+pub struct ConfirmResult {
+    /// (第几场, 佳明活动编号)
+    pub hits: Vec<(usize, i64)>,
+    /// 没查到的第几场
+    pub missing: Vec<usize>,
 }
 
 pub struct Client {
@@ -391,6 +407,7 @@ impl Client {
             };
             match self.upload_bytes(&name, &bytes) {
                 Ok(UploadResult::Ok) => out.ok += 1,
+                Ok(UploadResult::Accepted) => out.accepted += 1,
                 Ok(UploadResult::Duplicate) => out.skipped += 1,
                 Ok(UploadResult::Unknown(why)) => out
                     .failed
@@ -416,12 +433,23 @@ impl Client {
         body.extend_from_slice(bytes);
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
+        // 上传服务的历史路径有几套，按 2026-11-30 实测的顺序排：
+        // connectapi 的 `/upload-service/upload/.tcx` 和 `/upload-service/upload` 都收，
+        // 老的 `connect.<domain>/upload-service/upload` 现在是 404（网页站不吃这条）。
         let domain = self.region.domain();
-        // 上传服务两个域名都试一下：国际区和国区历史路径不完全一样
-        let urls = [
-            format!("https://connect.{domain}/upload-service/upload"),
-            format!("https://connectapi.{domain}/upload-service/upload"),
-        ];
+        let urls = match std::env::var("FERRY_CONNECT_BASE") {
+            Ok(b) if !b.trim().is_empty() => {
+                vec![format!(
+                    "{}/upload-service/upload/.tcx",
+                    b.trim().trim_end_matches('/')
+                )]
+            }
+            _ => vec![
+                format!("https://connectapi.{domain}/upload-service/upload/.tcx"),
+                format!("https://connectapi.{domain}/upload-service/upload"),
+                format!("https://connect.{domain}/upload-service/upload"),
+            ],
+        };
         let mut last_err = String::new();
         for url in urls {
             let r = self
@@ -438,7 +466,10 @@ impl Client {
                 )
                 .send_bytes(&body);
             match r {
-                Ok(resp) => return Ok(classify(&resp.into_string().unwrap_or_default())),
+                Ok(resp) => {
+                    let status = resp.status();
+                    return Ok(classify(status, &resp.into_string().unwrap_or_default()));
+                }
                 Err(ureq::Error::Status(code, resp)) => {
                     let text = resp.into_string().unwrap_or_default();
                     if code == 401 || code == 403 {
@@ -446,9 +477,9 @@ impl Client {
                     }
                     if code == 404 {
                         last_err = format!("{code} {text}");
-                        continue; // 换另一个域名
+                        continue; // 换下一个路径
                     }
-                    return Ok(classify(&text));
+                    return Ok(classify(code, &text));
                 }
                 Err(e) => last_err = describe(e),
             }
@@ -472,10 +503,7 @@ impl Client {
         from: chrono::NaiveDate,
         to: chrono::NaiveDate,
     ) -> Result<Vec<crate::personal::Activity>> {
-        let base = match std::env::var("FERRY_CONNECT_BASE") {
-            Ok(b) if !b.trim().is_empty() => b.trim().to_string(),
-            _ => format!("https://connectapi.{}", self.region.domain()),
-        };
+        let base = self.api_base();
         match crate::personal::fetch_activities(
             &self.agent,
             &base,
@@ -489,6 +517,22 @@ impl Client {
             ),
             Err(crate::personal::ReadError::Other(e)) => Err(e),
         }
+    }
+
+    /// 传完不算完：回活动列表里查一遍，确认真的进了账号。
+    ///
+    /// 佳明回 202 只是「收下了，后台还在处理」。这个项目有条硬规矩：
+    /// 屏幕上说成功不算数，得在列表里真看见那一条。所以这里按本地每一场
+    /// 去列表里对，对上了才算到了。
+    pub fn confirm(&self, acts: &[crate::activity::Activity]) -> Result<ConfirmResult> {
+        confirm_uploaded(
+            &self.agent,
+            &self.api_base(),
+            &self.tokens.access_token,
+            acts,
+            4,
+            std::time::Duration::from_secs(2),
+        )
     }
 
     /// 读一条活动的详情。删之前必须先读——它是「我要删的到底是不是你以为的那条」
@@ -633,6 +677,101 @@ fn erase_activity(agent: &ureq::Agent, base: &str, token: &str, id: i64) -> Resu
         }
         Err(e) => anyhow::bail!("删除失败：{}", describe(e)),
     }
+}
+
+/// 回活动列表里核对：本地这几场，到底哪几场真的进了账号。
+///
+/// 佳明收下文件（202）之后还要处理一会儿，所以这里会隔两秒再问一遍。
+/// `tries` / `pause` 是为了测试：测试里只问一次、不睡。
+fn confirm_uploaded(
+    agent: &ureq::Agent,
+    base: &str,
+    token: &str,
+    acts: &[crate::activity::Activity],
+    tries: usize,
+    pause: std::time::Duration,
+) -> Result<ConfirmResult> {
+    let mut out = ConfirmResult::default();
+    if acts.is_empty() {
+        return Ok(out);
+    }
+    let days: Vec<chrono::NaiveDate> = acts
+        .iter()
+        .map(|a| a.start.with_timezone(&chrono::Local).date_naive())
+        .collect();
+    let from = *days
+        .iter()
+        .min()
+        .unwrap_or(&chrono::Local::now().date_naive())
+        - chrono::Duration::days(1);
+    let to = *days
+        .iter()
+        .max()
+        .unwrap_or(&chrono::Local::now().date_naive())
+        + chrono::Duration::days(1);
+
+    let mut pending: Vec<usize> = (0..acts.len()).collect();
+    for attempt in 0..tries.max(1) {
+        if attempt > 0 && !pending.is_empty() {
+            std::thread::sleep(pause);
+        }
+        let list = match crate::personal::fetch_activities(agent, base, token, from, to) {
+            Ok(v) => v,
+            Err(crate::personal::ReadError::Rejected(code)) => {
+                anyhow::bail!("登录态失效了（HTTP {code}）。重跑 ferry run login 再试")
+            }
+            Err(crate::personal::ReadError::Other(e)) => return Err(e),
+        };
+        let mut used: std::collections::HashSet<i64> = out.hits.iter().map(|(_, id)| *id).collect();
+        pending.retain(|&i| {
+            match list
+                .iter()
+                .find(|db| !used.contains(&db.id) && same_run(db, &acts[i]))
+            {
+                Some(db) => {
+                    used.insert(db.id);
+                    out.hits.push((i, db.id));
+                    false
+                }
+                None => true,
+            }
+        });
+        if pending.is_empty() {
+            break;
+        }
+    }
+    out.missing = pending;
+    Ok(out)
+}
+
+/// 列表里那条是不是「本地这一场」。
+///
+/// 开始时刻（本地时区，容差 2 分钟）+ 距离（容差 2%，至少 50 米）+ 时长（容差 2 分钟）
+/// 三样一起认。只比距离会认错——同一个账号里同一天跑两趟 5 公里有的是。
+fn same_run(db: &crate::personal::Activity, act: &crate::activity::Activity) -> bool {
+    let local = act.start.with_timezone(&chrono::Local).naive_local();
+    if db.date() != Some(local.date()) {
+        return false;
+    }
+    let (Some(got), Some(want)) = (
+        clock_secs(db.start_local.get(11..16).unwrap_or("")),
+        clock_secs(&local.format("%H:%M").to_string()),
+    ) else {
+        return false;
+    };
+    if (got - want).abs() > 120 {
+        return false;
+    }
+    let tol = (act.distance_m() * 0.02).max(50.0);
+    if (db.distance_m - act.distance_m()).abs() > tol {
+        return false;
+    }
+    (db.duration_secs - act.duration_secs() as f64).abs() <= 120.0
+}
+
+fn clock_secs(hhmm: &str) -> Option<i64> {
+    let (h, m) = hhmm.split_once(':')?;
+    Some(h.trim().parse::<i64>().ok()? * 3600 + m.trim().parse::<i64>().ok()? * 60)
 }
 
 /// 手动添加活动用的数据。佳明的「手动添加」就是这几样：类型、开始时间、距离、时长。
@@ -831,6 +970,9 @@ fn id_from(text: &str) -> Option<i64> {
 #[derive(Debug)]
 enum UploadResult {
     Ok,
+    /// 佳明收下了、正在后台处理（HTTP 202，成功和失败两个列表都是空的）。
+    /// 这不算「已经在账号里了」，得回活动列表里查到才算数。
+    Accepted,
     Duplicate,
     /// 佳明的回复既不说成功、也不说重复：空回复、HTML 错误页、
     /// 结构看不懂的 JSON 都算这一类。只能当「没验上」——报喜比报错更坏。
@@ -841,8 +983,9 @@ enum UploadResult {
 ///
 /// 关键是**看不懂的时候算作什么**。以前这里默认算成功，于是佳明回一页 HTML
 /// 错误页也会被记成「上传成功」——用户以为进去了，其实没有，等到去网页上
-/// 找不到才发现，那时早就没法归因了。现在只有明确看到 successes 才算成功。
-fn classify(text: &str) -> UploadResult {
+/// 找不到才发现，那时早就没法归因了。现在只有明确看到 successes、或者
+/// 202 收下，才算过了这一关；真正进没进去，靠后面的活动列表核对。
+fn classify(status: u16, text: &str) -> UploadResult {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
         if let Some(result) = v.get("detailedImportResult") {
             let ok = result
@@ -867,10 +1010,14 @@ fn classify(text: &str) -> UploadResult {
             if msg.contains("duplicate") || msg.contains("already") || msg.contains("exist") {
                 return UploadResult::Duplicate;
             }
-            return if msg.is_empty() {
-                UploadResult::Unknown("佳明说没导进去，但没给原因".into())
+            if !msg.is_empty() {
+                return UploadResult::Unknown(msg);
+            }
+            // 两个列表都空：202 就是「收下待处理」，别的状态码仍然当没看懂。
+            return if status == 202 {
+                UploadResult::Accepted
             } else {
-                UploadResult::Unknown(msg)
+                UploadResult::Unknown("佳明说没导进去，但没给原因".into())
             };
         }
     }
@@ -880,7 +1027,11 @@ fn classify(text: &str) -> UploadResult {
         return UploadResult::Duplicate;
     }
     if snippet.is_empty() {
-        return UploadResult::Unknown("回复是空的".into());
+        return if status == 202 {
+            UploadResult::Accepted
+        } else {
+            UploadResult::Unknown("回复是空的".into())
+        };
     }
     UploadResult::Unknown(snippet)
 }
@@ -1341,12 +1492,12 @@ mod tests {
                 r#"{{"detailedImportResult":{{"failures":[{{"messages":[{{"content":"{word}"}}]}}]}}}}"#
             );
             assert!(
-                matches!(classify(&body), UploadResult::Duplicate),
+                matches!(classify(409, &body), UploadResult::Duplicate),
                 "重复上传该判成跳过：{word}"
             );
         }
         let ok = r#"{"detailedImportResult":{"successes":[{"internalId":1}]}}"#;
-        assert!(matches!(classify(ok), UploadResult::Ok));
+        assert!(matches!(classify(200, ok), UploadResult::Ok));
     }
 
     #[test]
@@ -1362,7 +1513,7 @@ mod tests {
             "Service Unavailable",
         ] {
             assert!(
-                matches!(classify(body), UploadResult::Unknown(_)),
+                matches!(classify(500, body), UploadResult::Unknown(_)),
                 "这段回复不该算成功：{body}"
             );
         }
@@ -1371,7 +1522,7 @@ mod tests {
     #[test]
     fn 没导进去的时候要带上佳明给的原因() {
         let body = r#"{"detailedImportResult":{"failures":[{"messages":[{"content":"Activity is too large"}]}]}}"#;
-        match classify(body) {
+        match classify(400, body) {
             UploadResult::Unknown(why) => assert!(why.contains("too large"), "原因要带出来：{why}"),
             other => panic!("该判成没导进去：{other:?}"),
         }
@@ -1566,5 +1717,123 @@ mod rm_tests {
             card.line(),
             "2026-08-30 07:30 · 兰州新区马拉松 · 42.195 km · 3:43:01 · 编号 1"
         );
+    }
+}
+
+#[cfg(test)]
+mod confirm_tests {
+    use super::*;
+    use crate::activity::{Activity, SourceKind, Sport};
+    use chrono::{Local, TimeZone, Utc};
+    use std::path::PathBuf;
+
+    fn local_dt(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> chrono::NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(y, mo, d)
+            .unwrap()
+            .and_hms_opt(h, mi, 0)
+            .unwrap()
+    }
+
+    fn act(local: chrono::NaiveDateTime, dist: f64, dur: u32) -> Activity {
+        let start = Local
+            .from_local_datetime(&local)
+            .single()
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut a = Activity::new(
+            start,
+            Sport::Running,
+            SourceKind::Gpx,
+            PathBuf::from("x.gpx"),
+        );
+        a.summary.distance_m = Some(dist);
+        a.summary.duration_secs = Some(dur);
+        a
+    }
+
+    fn db(local: chrono::NaiveDateTime, dist: f64, dur: f64, id: i64) -> crate::personal::Activity {
+        crate::personal::Activity {
+            id,
+            name: "西安市 跑步".into(),
+            distance_m: dist,
+            duration_secs: dur,
+            type_key: "running".into(),
+            start_local: local.format("%Y-%m-%d %H:%M:%S").to_string(),
+        }
+    }
+
+    #[test]
+    fn 三样都对上才算同一场() {
+        let a = act(local_dt(2026, 11, 30, 6, 0), 1523.71, 480);
+        let same = db(local_dt(2026, 11, 30, 6, 0), 1523.71, 480.0, 1);
+        assert!(same_run(&same, &a), "同时对上的才是同一场");
+
+        let other_day = db(local_dt(2026, 11, 29, 6, 0), 1523.71, 480.0, 2);
+        assert!(!same_run(&other_day, &a), "差一天不能算");
+
+        let other_hour = db(local_dt(2026, 11, 30, 8, 0), 1523.71, 480.0, 3);
+        assert!(
+            !same_run(&other_hour, &a),
+            "同一天跑两趟，时刻不同不能算同一场"
+        );
+
+        let other_dist = db(local_dt(2026, 11, 30, 6, 0), 4000.0, 480.0, 4);
+        assert!(!same_run(&other_dist, &a), "距离差太多不能算");
+
+        let other_dur = db(local_dt(2026, 11, 30, 6, 0), 1523.71, 1800.0, 5);
+        assert!(!same_run(&other_dur, &a), "距离对了但时长差太多，是另一趟");
+    }
+
+    #[test]
+    fn 收下了但还在处理不算没看懂() {
+        // 2026-11-30 实测：佳明收下文件时回 202，successes 和 failures 都是空的。
+        // 以前这种被当成「没看懂佳明的回复」，等于把成功报成了失败。
+        let queued = r#"{"detailedImportResult":{"successes":[],"failures":[]}}"#;
+        assert!(matches!(classify(202, queued), UploadResult::Accepted));
+        assert!(matches!(classify(202, ""), UploadResult::Accepted));
+        // 同样的空回复，状态码是 500 时仍然是「没验上」。
+        assert!(matches!(classify(500, queued), UploadResult::Unknown(_)));
+        assert!(matches!(classify(200, ""), UploadResult::Unknown(_)));
+    }
+
+    #[test]
+    fn 核对时要在列表里真找到才算数() {
+        let start = local_dt(2026, 11, 30, 6, 0);
+        let a = act(start, 1523.71, 480);
+        let listed = db(start, 1523.71, 480.0, 667625975);
+        let body = serde_json::json!([{
+            "activityId": listed.id,
+            "activityName": listed.name,
+            "distance": listed.distance_m,
+            "duration": listed.duration_secs,
+            "startTimeLocal": listed.start_local,
+            "activityType": {"typeId": 1, "typeKey": "running"}
+        }])
+        .to_string();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 8192];
+            let _ = sock.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+        });
+
+        let agent = ureq::AgentBuilder::new().build();
+        let base = format!("http://{addr}");
+        let conf =
+            confirm_uploaded(&agent, &base, "tok", &[a], 1, std::time::Duration::ZERO).unwrap();
+        assert_eq!(
+            conf.hits,
+            vec![(0, 667625975)],
+            "查到了要说清是哪一场、编号多少"
+        );
+        assert!(conf.missing.is_empty());
     }
 }

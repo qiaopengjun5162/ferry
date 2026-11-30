@@ -369,16 +369,61 @@ fn real_main() -> Result<()> {
                     rep.failed.len(),
                     rep.skipped
                 );
+                if rep.accepted > 0 {
+                    println!(
+                        "  其中 {} 个佳明只说「收下了，在后台处理」——接着去列表里核对",
+                        rep.accepted
+                    );
+                }
                 for (name, why) in &rep.failed {
                     println!("  失败  {name} —— {why}");
                 }
-                if rep.failed.is_empty() {
-                    for (act, f) in prep.kept.iter().zip(written.iter()) {
-                        if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
-                            ledger.record(act, "connect", n)?;
-                        }
+
+                // 没报错的那些才值得核对。核对是硬证据：列表里真出现了、
+                // 编号是多少；光看接口回话不算数。
+                let failed_names: std::collections::HashSet<&str> =
+                    rep.failed.iter().map(|(n, _)| n.as_str()).collect();
+                let sent: Vec<(activity::Activity, std::path::PathBuf)> = prep
+                    .kept
+                    .iter()
+                    .zip(written.iter())
+                    .filter(|(_, f)| {
+                        f.file_name()
+                            .and_then(|x| x.to_str())
+                            .map(|n| !failed_names.contains(n))
+                            .unwrap_or(false)
+                    })
+                    .map(|(a, f)| (a.clone(), f.clone()))
+                    .collect();
+                if sent.is_empty() {
+                    return Ok(());
+                }
+                let acts: Vec<activity::Activity> = sent.iter().map(|(a, _)| a.clone()).collect();
+                let conf = client.confirm(&acts)?;
+                for (i, id) in &conf.hits {
+                    println!("  已确认  {}  · 编号 {id}", acts[*i].brief());
+                }
+                if conf.missing.is_empty() {
+                    println!("核对通过：{} 场都已在 Connect 里查到", conf.hits.len());
+                } else {
+                    println!(
+                        "\n还有 {} 场没在 Connect 里查到（佳明可能还在处理）：",
+                        conf.missing.len()
+                    );
+                    for i in &conf.missing {
+                        println!("  {}", acts[*i].brief());
                     }
-                    println!("已记进账本，下次不会重复上传。");
+                    println!("过几分钟跑 ferry run check 再看一眼。");
+                }
+                // 账本只记「真的查到了」的，没查到的不记，下次还会重传。
+                for (i, _) in &conf.hits {
+                    let (act, f) = &sent[*i];
+                    if let Some(n) = f.file_name().and_then(|x| x.to_str()) {
+                        ledger.record(act, "connect", n)?;
+                    }
+                }
+                if !conf.hits.is_empty() {
+                    println!("已记进账本（只记查到的那些），下次不会重复上传。");
                 }
             }
             RunCmd::Login {
