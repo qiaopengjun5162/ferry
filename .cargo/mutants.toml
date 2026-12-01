@@ -72,4 +72,21 @@ exclude_re = [
   "src/cert/fields\\.rs:458:[0-9]+: replace && with \\|\\| in find_hms",
   "src/cert/fields\\.rs:278:[0-9]+: replace < with <= in pick_race",
   "src/cert/fields\\.rs:137:[0-9]+: replace > with >= in pick_distance",
+
+  # ------------------------------------------------------ 手工录入（activity/manual.rs）
+  # parse_date 里「日期后面的时刻」两道界：`rest[0] < 24` / `rest[1] < 60`。
+  # 放宽成 `<=` 时多放进来 24 点和 60 分，而紧跟的 NaiveTime::from_hms_opt(24, ..)
+  # 和 from_hms_opt(.., 60) 都返回 None——和提前判假的结果一样（time = None）。
+  # ⚠️ 这两道界**不是**多余的：它们真正挡的是 `rest[1] as u32` 的截断——
+  # 4294967296 截断后正好是 0 点，会把「2025-03-16 4294967296:30」读成 00:30。
+  # 所以宁可留一条等价变异，也不要删这两道界。
+  "replace < with <= in parse_date",
+
+  # parse_duration 里 `(has_hour && t.contains('m'))` 的 `&&`。能走到这一行，
+  # 说明上面 `!has_cn && !has_en && !has_hour` 的手闸已经放行，即三件事至少有一件：
+  #   has_cn  → m_is_minute 前两项已经为 true，第三项写什么都一样；
+  #   has_en  → 同上（contains("min")）；
+  #   has_hour→ 第三项在两种写法下都是 true。
+  # 结论一样：`52m`（52 米）在这里根本到不了，能被当分钟的一定带小时或分。
+  "replace && with \\|\\| in parse_duration",
 ]
