@@ -673,6 +673,45 @@ Swift 命令行工具。
 - **外部程序可能静默失败**（被杀、崩了、什么都不打印）。只留一个冒号
   （`这张图没读出来：`）等于什么都没说，要有「（没有错误输出）」兜底。
 
+## 命令层：数字和措辞要从 `println!` 里捞出来（2026-12-01 cmd/）
+
+`cmd/run.rs` 725 行、0 条测试，88 个变异体漏 **65**；`cmd/ship.rs` 93 个漏 **68**。
+原因不是「命令层测不了」，是两个具体的写法：
+
+1. **每个分支自己攒计数器。** `let (mut done, mut skipped, mut failed) = (0,0,0)` 之后
+   在三个 `match` 分支里各 `+= 1`，最后拼成一句「成功 N 条」。漏一个 `+=`、
+   或者把它写成 `*= 1`，屏幕上就少一个数字，而程序照样跑完——这是最不该出错的地方，
+   它决定用户要不要再手填一遍。
+2. **判断和打印长在一起。** `if plan.skip_count(X) > 0 || … { println!(…) }`，
+   `>` 改成 `>=`、`||` 改成 `&&`，只要不进那个分支就永远看不出来。
+
+做法：新建 `src/cmd/summary.rs`（「命令收尾说的那几句话」），每个判断一个返回
+`Option<String>` / `String` / `bool` 的纯函数，`dispatch` 只管 `if let Some(x) = … { println!("{x}") }`：
+
+| 原来 | 现在 |
+|---|---|
+| `done += 1` / `skipped += 1` | `Vec<CertUpload>` + `UploadTally::count(&results)` |
+| 三段 `confirmed += ok` | `ShipTally::done(confirmed, unverified)` |
+| `if failed > 0 {…} else if skipped > 0 \|\| done > 0 {…}` | `tally.next_step(&path) -> Option<String>` |
+| `channel_counts` 的 `*entry += 1` | `tally_channels(iter) -> BTreeMap` |
+
+**有些变异体不用测，改写法就没了**（比补测试更彻底）：
+
+- `if !report.verified.is_empty() { for … }` → 直接删掉这个 `if`：空循环本来就是空转，
+  `add_all` 没有新增也不落盘。删完就没有「删掉这个 `!`」可言。
+- `ok += 1` → `deleted.iter().filter(|d| **d).count()`；`missing += 1` →
+  `rows.iter().filter(|r| r.found.is_none()).count()`。
+- 参数用「空/没有」语义（`no_images: bool`）而不是「有」，调用点就不必写
+  `images.is_empty()` 取反——**少一个 `!` 就少一类变异体**。
+- 需要「有条件才问用户」时，把条件做成闭包参数：`login_offer(pending_empty, || ask_yes(…))`。
+  `&&` 短路靠不住（`!pending_empty && ask_yes(...)` 的 `!` 和 `&&` 都测不到），
+  闭包才能既延迟调用又落在被测函数里。
+
+**交互函数注入 reader 之后连「读失败」都能测。** `guide()` 原来直接读 `stdin`，
+`replace guide with Ok(())` 抓不住（它所有错误都是打印后继续，返回值恒为 Ok）。
+改成 `guide(&mut impl BufRead, …)`，传一个「一读就报错」的 reader，就能断言
+「终端没了要报错，不能当成用户选了退出」——那正是会被当成「用户按了 Ctrl-D」的 bug。
+
 ## 宽松的判据会吃掉邻居的字段（2026-12-01 手工录入）
 
 `activity/manual.rs` 的日期判据原来是「一个块里有两个数字就当日期，按 月.日 认」。

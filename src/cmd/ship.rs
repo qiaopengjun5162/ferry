@@ -15,12 +15,19 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::summary::{
+    CertUpload, ShipTally, UploadTally, is_eof, ledger_warning, login_hint_if_piped, login_offer,
+    may_offer_login, need_date_hint, no_songs_hint, not_enough_space, not_failed, nothing_read,
+    nothing_to_send, pending, progress_line, rename_arrow, sent_before_hint, should_skip_uploaded,
+    skip_details, skipped_overflow, survey_should_print, transcode_summary,
+};
 use super::util::{SendOpts, ask_for_watch, ask_yes, serial_hash, short_name};
 
 /// 裸跑时的向导：不要求记住任何参数，把东西拖进来就行。
 ///
 /// 只在真终端里进。管道、脚本里进不去——那会让 `ferry | cat` 卡在那儿等输入。
-pub(crate) fn guide(
+pub(crate) fn guide<R: std::io::BufRead>(
+    input: &mut R,
     home: &Path,
     state_dir: &Path,
     device: Arc<dyn MusicDevice>,
@@ -38,7 +45,7 @@ pub(crate) fn guide(
         std::io::stdout().flush()?;
         let mut line = String::new();
         // 读不到东西（Ctrl-D）也当退出，不报错——退出不是失败。
-        if std::io::stdin().read_line(&mut line)? == 0 {
+        if is_eof(input.read_line(&mut line)?) {
             return Ok(());
         }
         let things = ferry::route::parse_dropped(&line);
@@ -105,15 +112,7 @@ pub(crate) fn ship_music(
         let (songs, removed) = scan_songs(cfg);
         if songs.is_empty() {
             // 没歌就别去碰手表：报一句「没找到手表」会让人以为问题在硬件。
-            if seen_audio == 1 {
-                println!("这个音频文件小于 500KB——像铃声或片段，我没当成完整的歌。");
-            } else if seen_audio > 1 {
-                println!(
-                    "这里 {seen_audio} 个音频文件都小于 500KB——像铃声或片段，我没当成完整的歌。"
-                );
-            } else {
-                println!("这里没有歌。");
-            }
+            println!("{}", no_songs_hint(seen_audio));
             return Ok(Shipped::nothing());
         }
         println!("本地 {} 首（内容去重跳过 {removed} 首）", songs.len());
@@ -136,18 +135,14 @@ pub(crate) fn ship_music(
             plan.send.len(),
             human(plan.send_bytes())
         );
-        if plan.skip_count(SkipReason::OnWatch) > 0
-            || plan.skip_count(SkipReason::OnWatchOther) > 0
-            || plan.skip_count(SkipReason::SentBefore) > 0
-        {
-            println!(
-                "  跳过明细: 手表本目录已有 {} 首，其他目录已有 {} 首，已传过 {} 首",
-                plan.skip_count(SkipReason::OnWatch),
-                plan.skip_count(SkipReason::OnWatchOther),
-                plan.skip_count(SkipReason::SentBefore)
-            );
+        if let Some(details) = skip_details(
+            plan.skip_count(SkipReason::OnWatch),
+            plan.skip_count(SkipReason::OnWatchOther),
+            plan.skip_count(SkipReason::SentBefore),
+        ) {
+            println!("{details}");
         }
-        if plan.send_bytes() > info.free {
+        if not_enough_space(plan.send_bytes(), info.free) {
             println!(
                 "⚠ 手表剩余空间只有 {}，装不下这么多，建议分批传。",
                 human(info.free)
@@ -156,20 +151,16 @@ pub(crate) fn ship_music(
         for (name, reason) in plan.skipped.iter().take(5) {
             println!("  跳过[{}] {}", reason.label(), name);
         }
-        if plan.skipped.len() > 5 {
-            println!("  …… 还有 {} 首被跳过", plan.skipped.len() - 5);
+        if let Some(rest) = skipped_overflow(plan.skipped.len()) {
+            println!("{rest}");
         }
-        if plan.skip_count(SkipReason::SentBefore) > 0 && !force {
-            println!("提示: 想重传被记为「已传过」的歌，加 --force");
+        if let Some(hint) = sent_before_hint(plan.skip_count(SkipReason::SentBefore), force) {
+            println!("{hint}");
         }
 
         if dry_run {
             for item in &plan.send {
-                let rename = if item.remote_name != item.local_name {
-                    format!("  ->  {}", item.remote_name)
-                } else {
-                    String::new()
-                };
+                let rename = rename_arrow(&item.remote_name, &item.local_name);
                 let trans = if tag::needs_transcode(&item.ext) {
                     "  [无损，传前转 MP3]"
                 } else {
@@ -192,8 +183,8 @@ pub(crate) fn ship_music(
         // 无损 / 冷门格式先归一成 MP3：文件名和 MTP 文件类型都得按 mp3 算。
         // 必须在账本烧名之前做，否则会烧出「名字还是 .flac、内容已是 MP3」的怪文件。
         let transcoded = tag::normalize_extensions(&mut plan.send);
-        if transcoded > 0 {
-            println!("其中 {transcoded} 首是无损/冷门格式，会先转成 192k MP3 再传");
+        if let Some(note) = transcode_summary(transcoded) {
+            println!("{note}");
         }
 
         // 传输前先给每首歌烧一个永不复用的新名字（借鉴 pelican 的账本）。
@@ -204,8 +195,8 @@ pub(crate) fn ship_music(
         let total = plan.send.len();
         let mut last = 0usize;
         let report = device.upload(&plan.send, folder, &mut |cur, all, name| {
-            if cur != last {
-                println!("[{cur}/{all}] {name}");
+            if let Some(line) = progress_line(cur, all, name, last) {
+                println!("{line}");
                 last = cur;
             }
         })?;
@@ -215,12 +206,11 @@ pub(crate) fn ship_music(
         // 账本记「表上真实字节哈希」(content_hash) 供 verify 巡检比对；
         // sent.txt 记「原始文件指纹」(fingerprint) 供跨目录内容去重。两者不能混用。
         let mut sent = sent;
-        if !report.verified.is_empty() {
-            for v in &report.verified {
-                ledger.confirm(&v.name, v.content_hash)?;
-            }
-            sent.add_all(report.verified.iter().map(|v| v.fingerprint))?;
+        // 空的时候这两句都是空转（`add_all` 没有新增就不落盘），不必多一个判断
+        for v in &report.verified {
+            ledger.confirm(&v.name, v.content_hash)?;
         }
+        sent.add_all(report.verified.iter().map(|v| v.fingerprint))?;
         delivered_confirmed = report.hash_verified();
         delivered_unverified = report.unverified.len();
     }
@@ -258,26 +248,19 @@ pub(crate) fn send_things(
 
     let c = ferry::route::survey(things);
     // 空目录不必先说「什么都没有」再补一句「是空的」，一句话说完就够。
-    if c.has_work() || c.other > 0 {
+    if survey_should_print(c.has_work(), c.other) {
         println!("看了一眼：{}。", c.say());
     }
-    if !c.has_work() {
-        let hint = "我认三种：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）。";
-        if c.other > 0 {
-            anyhow::bail!("这里没有能送进佳明的东西。\n{hint}");
-        }
-        anyhow::bail!("这个文件夹是空的。\n{hint}");
+    let hint = "我认三种：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）。";
+    if let Some(why) = nothing_to_send(c.has_work(), c.other, hint) {
+        anyhow::bail!("{why}");
     }
 
-    let mut trouble: Vec<&str> = Vec::new();
-    let mut waiting_watch = false;
-    let mut waiting_login = false;
-    // 真正确认送进去的件数，和「接口说成功、但没能读回核对」的件数。
+    // 真正确认送进去的件数、和「接口说成功、但没能读回核对」的件数。
     // 收尾那一句必须照着这两个数说，不能凭感觉报喜。
-    let mut confirmed = 0usize;
-    let mut unverified = 0usize;
+    let mut tally = ShipTally::default();
 
-    if c.music > 0 {
+    if pending(c.music) {
         println!("\n— 歌 —");
         // 只扫给的那几个地方，不顺手把整个家目录翻一遍
         let music_cfg = Config::discover(things.to_vec());
@@ -291,52 +274,43 @@ pub(crate) fn send_things(
             c.music,
         ) {
             Ok(Shipped::Done {
-                confirmed: ok,
-                unverified: bad,
-            }) => {
-                confirmed += ok;
-                unverified += bad;
-            }
-            Ok(_) => waiting_watch = true,
+                confirmed,
+                unverified,
+            }) => tally.done(confirmed, unverified),
+            Ok(_) => tally.waiting(false),
             Err(e) => {
                 println!("没送成：{e:#}");
-                trouble.push("歌");
+                tally.failed("歌");
             }
         }
     }
 
-    if c.runs > 0 {
+    if pending(c.runs) {
         println!("\n— 跑步记录 —");
         match ship_runs(things, state_dir, device.clone(), force) {
             Ok(Shipped::Done {
-                confirmed: ok,
-                unverified: bad,
-            }) => {
-                confirmed += ok;
-                unverified += bad;
-            }
-            Ok(_) => waiting_watch = true,
+                confirmed,
+                unverified,
+            }) => tally.done(confirmed, unverified),
+            Ok(_) => tally.waiting(false),
             Err(e) => {
                 println!("没弄成：{e:#}");
-                trouble.push("跑步记录");
+                tally.failed("跑步记录");
             }
         }
     }
 
-    if c.images > 0 {
+    if pending(c.images) {
         println!("\n— 成绩单 —");
         match ship_certs(things, state_dir, force, opts.date, opts.start) {
             Ok(Shipped::Done {
-                confirmed: ok,
-                unverified: bad,
-            }) => {
-                confirmed += ok;
-                unverified += bad;
-            }
-            Ok(_) => waiting_login = true,
+                confirmed,
+                unverified,
+            }) => tally.done(confirmed, unverified),
+            Ok(_) => tally.waiting(true),
             Err(e) => {
                 println!("没认出来：{e:#}");
-                trouble.push("成绩单");
+                tally.failed("成绩单");
             }
         }
     }
@@ -344,11 +318,11 @@ pub(crate) fn send_things(
     println!(
         "\n{}",
         closing_line(
-            &trouble,
-            waiting_watch,
-            waiting_login,
-            confirmed,
-            unverified
+            &tally.trouble,
+            tally.waiting_watch,
+            tally.waiting_login,
+            tally.confirmed,
+            tally.unverified
         )
     );
     Ok(())
@@ -418,12 +392,12 @@ pub(crate) fn ship_runs(
 ) -> Result<Shipped> {
     let out_dir = state_dir.join("runs").join("ready");
     let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
-    if ledger.bad_lines() > 0 {
-        eprintln!("提示：运动账本里有 {} 行损坏已忽略", ledger.bad_lines());
+    if let Some(warning) = ledger_warning(ledger.bad_lines()) {
+        eprintln!("{warning}");
     }
     let outcome = activity::import(paths, &out_dir, &mut ledger, "ready", force)?;
     print!("{}", ferry::util::import_report(&outcome));
-    if outcome.kept.is_empty() && outcome.already.is_empty() {
+    if nothing_read(outcome.kept.len(), outcome.already.len()) {
         anyhow::bail!("这些文件里读不出运动记录（没有时间、距离这样的内容）");
     }
 
@@ -453,7 +427,7 @@ pub(crate) fn ship_runs(
         rep.failed.iter().map(|(n, _)| n.clone()).collect();
     for (act, f) in prep.kept.iter().zip(files.iter()) {
         if let Some(n) = f.file_name().and_then(|x| x.to_str())
-            && !failed.contains(n)
+            && not_failed(n, &failed)
         {
             ledger.record(act, "watch", n)?;
         }
@@ -485,27 +459,32 @@ pub(crate) fn ship_certs(
     let mut certs = Vec::new();
     for img in &images {
         print!("认 {} … ", short_name(img));
-        match ferry::cert::ocr_image(state_dir, img) {
-            Ok(lines) if lines.is_empty() => println!("这张图里没读到字"),
-            Ok(lines) => {
-                let rows = ferry::cert::group_rows(&lines);
-                match ferry::cert::extract(&rows, &short_name(img), date, start) {
-                    Ok(one) => {
-                        println!("{}", one.summary());
-                        certs.push(one);
-                    }
-                    Err(e) => {
-                        let msg = format!("{e:#}");
-                        println!("没认出来（{msg}）");
-                        // 缺日期是唯一「补一个参数就能成」的情况，给一条能直接复制的命令。
-                        if msg.contains("没认出比赛日期") && date.is_none() {
-                            println!("  补个日期再跑一次（把 2026-10-25 换成比赛那天）：");
-                            println!("    ferry \"{}\" --date 2026-10-25", img.display());
-                        }
-                    }
+        let lines = match ferry::cert::ocr_image(state_dir, img) {
+            Ok(lines) => lines,
+            Err(e) => {
+                println!("打不开（{e:#}）");
+                continue;
+            }
+        };
+        if lines.is_empty() {
+            println!("这张图里没读到字");
+            continue;
+        }
+        let rows = ferry::cert::group_rows(&lines);
+        match ferry::cert::extract(&rows, &short_name(img), date, start) {
+            Ok(one) => {
+                println!("{}", one.summary());
+                certs.push(one);
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                println!("没认出来（{msg}）");
+                // 缺日期是唯一「补一个参数就能成」的情况，给一条能直接复制的命令。
+                if need_date_hint(&msg, date.is_some()) {
+                    println!("  补个日期再跑一次（把 2026-10-25 换成比赛那天）：");
+                    println!("    ferry \"{}\" --date 2026-10-25", img.display());
                 }
             }
-            Err(e) => println!("打不开（{e:#}）"),
         }
     }
     if certs.is_empty() {
@@ -517,11 +496,7 @@ pub(crate) fn ship_certs(
         ferry::cert::upsert(state_dir, c)?;
     }
     let all = ferry::cert::load_store(state_dir);
-    let path = state_dir.join("runs").join("races-checklist.md");
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(&path, ferry::cert::render_checklist(&all))?;
+    let path = write_checklist(state_dir, &all)?;
     println!(
         "记下了 {} 场，清单在 {}",
         all.len(),
@@ -530,14 +505,14 @@ pub(crate) fn ship_certs(
 
     // 认出来了但还没登录：在真终端里就问一句，别把「再跑一条命令」丢给用户。
     // 大多数人放弃的就是这一步。都已经在账号里了就不问，不拿登录烦人。
-    if client.is_none() && std::io::stdin().is_terminal() {
-        let pending = ferry::cert::render_fill_guide(&all);
-        if !pending.is_empty()
-            && ask_yes(
+    if may_offer_login(client.is_none(), std::io::stdin().is_terminal()) {
+        let fill_guide = ferry::cert::render_fill_guide(&all);
+        if login_offer(fill_guide.is_empty(), || {
+            ask_yes(
                 "要现在写进佳明账号吗？（输一次密码，只存在这台电脑）",
                 &mut std::io::stdin().lock(),
             )
-        {
+        }) {
             client = Some(ferry::connect::Client::login(state_dir, None, None, None)?);
         }
     }
@@ -549,23 +524,22 @@ pub(crate) fn ship_certs(
         } else {
             print!("{guide}");
         }
-        if !std::io::stdin().is_terminal() {
-            println!("\n（想让它自己写进账号，先登录一次：ferry run login）");
+        if let Some(hint) = login_hint_if_piped(std::io::stdin().is_terminal()) {
+            println!("\n{hint}");
         }
         return Ok(Shipped::WaitingLogin);
     };
 
-    let mut uploaded = 0usize;
+    let mut results: Vec<CertUpload> = Vec::new();
     for c in &certs {
-        if let Some(b) = all.iter().find(|x| x.is_same_race(c))
-            && b.is_uploaded()
-            && !force
-        {
+        let before = all.iter().find(|x| x.is_same_race(c));
+        if should_skip_uploaded(before.is_some_and(|b| b.is_uploaded()), force) {
             println!(
                 "跳过（账号里已经有了，编号 {}）：{}",
-                b.activity_id.as_deref().unwrap_or("-"),
+                before.and_then(|b| b.activity_id.as_deref()).unwrap_or("-"),
                 c.race
             );
+            results.push(CertUpload::Skipped);
             continue;
         }
         let t = c.start_time.unwrap_or_else(ferry::util::default_start_time);
@@ -587,13 +561,88 @@ pub(crate) fn ship_certs(
                 println!("{}", r.note);
                 let id = r.id.map(|v| v.to_string());
                 ferry::cert::mark_uploaded(state_dir, c.date, c.distance_m, id.as_deref())?;
-                uploaded += 1;
+                results.push(CertUpload::Done);
             }
-            Err(e) => println!("没成（{e:#}），照着清单在网页填一次就行"),
+            Err(e) => {
+                println!("没成（{e:#}），照着清单在网页填一次就行");
+                results.push(CertUpload::Failed);
+            }
         }
     }
+    // 成绩单没有读回哈希那道关，写进去就算；失败的已经在上面逐条点名了。
+    let tally = UploadTally::count(&results);
     Ok(Shipped::Done {
-        confirmed: uploaded,
+        confirmed: tally.done,
         unverified: 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 收尾那句先报没成的再报还差的() {
+        // 四个组合都要各说各的：`&&` 写成 `||` 时，「只差一步」会被说成「差两步」
+        assert!(
+            closing_line(&[], true, true, 0, 0).contains("就差两步"),
+            "两件都缺才说两步"
+        );
+        assert_eq!(
+            closing_line(&[], true, false, 0, 0),
+            "整理好了，只差插上手表再跑一次。"
+        );
+        assert_eq!(
+            closing_line(&[], false, true, 0, 0),
+            "成绩单存好了。",
+            "缺登录时上面已经把怎么填讲全了，这里只确认结果"
+        );
+        // 有没成的那些就先说没成的，别的一概不提
+        let bad = closing_line(&["歌", "成绩单"], true, true, 3, 0);
+        assert!(bad.contains("没成的是：歌、成绩单"), "{bad}");
+        assert!(!bad.contains("就差两步"), "{bad}");
+    }
+
+    #[test]
+    fn 向导读输入失败要报错而不是当成退出() {
+        /// 一读就错的输入：模拟终端被关掉、管道断了。
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("终端没了"))
+            }
+        }
+        impl std::io::BufRead for Broken {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                Err(std::io::Error::other("终端没了"))
+            }
+            fn consume(&mut self, _: usize) {}
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let err = guide(
+            &mut Broken,
+            home.path(),
+            home.path(),
+            Arc::new(ferry::device::PureDevice),
+            TargetFolder::Music,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("终端没了"), "{err}");
+    }
+
+    #[test]
+    fn 向导读到空行就干净退出() {
+        // 空行 = 「什么都不拖」，退出不算失败
+        let home = tempfile::tempdir().unwrap();
+        let mut input = std::io::Cursor::new(b"\n".to_vec());
+        guide(
+            &mut input,
+            home.path(),
+            home.path(),
+            Arc::new(ferry::device::PureDevice),
+            TargetFolder::Music,
+        )
+        .unwrap();
+    }
 }

@@ -6,6 +6,12 @@
 use crate::RunCmd;
 use crate::RunOptions;
 use crate::cmd::ship::write_checklist;
+use crate::cmd::summary::{
+    CertUpload, UploadTally, accepted_note, bad_lines_report, check_tally, check_window, days_ago,
+    hits_note, ledger_warning, need_date_hint, not_failed, others_note, rm_left, rm_preview,
+    sent_ok, should_login, should_rewrite_checklist, should_skip_uploaded, since_days_inclusive,
+    store_only_run, tally_channels, wants_upload_only,
+};
 use crate::cmd::util::{
     ask_for_watch, client_or_login, read_activities, report_prepare, serial_hash, short_name,
 };
@@ -30,8 +36,8 @@ pub(crate) fn dispatch(
             }
             let out_dir = out.unwrap_or_else(|| state_dir.join("runs").join("ready"));
             let mut ledger = RunLedger::load(RunLedger::default_path(state_dir));
-            if ledger.bad_lines() > 0 {
-                eprintln!("提示：运动账本里有 {} 行损坏已忽略", ledger.bad_lines());
+            if let Some(warning) = ledger_warning(ledger.bad_lines()) {
+                eprintln!("{warning}");
             }
             let outcome = activity::import(&paths, &out_dir, &mut ledger, "ready", opts.force)?;
             print!("{}", ferry::util::import_report(&outcome));
@@ -74,7 +80,7 @@ pub(crate) fn dispatch(
                 rep.failed.iter().map(|(n, _)| n.clone()).collect();
             for (act, f) in prep.kept.iter().zip(files.iter()) {
                 if let Some(n) = f.file_name().and_then(|x| x.to_str())
-                    && !failed.contains(n)
+                    && not_failed(n, &failed)
                 {
                     ledger.record(act, "watch", n)?;
                 }
@@ -114,11 +120,8 @@ pub(crate) fn dispatch(
                 rep.failed.len(),
                 rep.skipped
             );
-            if rep.accepted > 0 {
-                println!(
-                    "  其中 {} 个佳明只说「收下了，在后台处理」——接着去列表里核对",
-                    rep.accepted
-                );
+            if let Some(note) = accepted_note(rep.accepted) {
+                println!("{note}");
             }
             for (name, why) in &rep.failed {
                 println!("  失败  {name} —— {why}");
@@ -132,12 +135,7 @@ pub(crate) fn dispatch(
                 .kept
                 .iter()
                 .zip(written.iter())
-                .filter(|(_, f)| {
-                    f.file_name()
-                        .and_then(|x| x.to_str())
-                        .map(|n| !failed_names.contains(n))
-                        .unwrap_or(false)
-                })
+                .filter(|(_, f)| sent_ok(f, &failed_names))
                 .map(|(a, f)| (a.clone(), f.clone()))
                 .collect();
             if sent.is_empty() {
@@ -167,8 +165,8 @@ pub(crate) fn dispatch(
                     ledger.record(act, "connect", n)?;
                 }
             }
-            if !conf.hits.is_empty() {
-                println!("已记进账本（只记查到的那些），下次不会重复上传。");
+            if let Some(note) = hits_note(conf.hits.len()) {
+                println!("{note}");
             }
         }
         RunCmd::Login {
@@ -208,15 +206,8 @@ pub(crate) fn dispatch(
             };
 
             let parsed = ferry::activity::manual::parse(&text);
-            if !parsed.bad.is_empty() {
-                println!("这些行没看懂，已跳过（缺日期/距离/时长的会列在这里）：");
-                for (line, why) in parsed.bad.iter().take(10) {
-                    println!("  - {why}：{line}");
-                }
-                if parsed.bad.len() > 10 {
-                    println!("  …… 还有 {} 行", parsed.bad.len() - 10);
-                }
-                println!();
+            if let Some(report) = bad_lines_report(&parsed.bad) {
+                print!("{report}");
             }
             if parsed.runs.is_empty() {
                 return Err(anyhow::anyhow!(
@@ -265,15 +256,15 @@ pub(crate) fn dispatch(
 
             // 只上传、不给图时先把清单刷一遍：清单是本地的，用不着登录。
             // 把「先登录」挡在前面，会让人打开清单看到的还是上一次的填表路径。
-            if upload && !dry_run && images.is_empty() && text.is_none() {
+            if wants_upload_only(upload, dry_run, images.is_empty(), text.is_none()) {
                 let stored = ferry::cert::load_store(state_dir);
-                if !stored.is_empty() {
+                if should_rewrite_checklist(&stored) {
                     write_checklist(state_dir, &stored)?;
                 }
             }
 
             // 先确认登录态：不然认完一堆图、清单都写好了才发现没登录，白等一场
-            let client = if upload && !dry_run {
+            let client = if should_login(upload, dry_run) {
                 Some(client_or_login(state_dir)?)
             } else {
                 None
@@ -291,7 +282,7 @@ pub(crate) fn dispatch(
                     Ok(v) => v,
                     Err(e) => {
                         let msg = format!("{e:#}");
-                        if msg.contains("没认出比赛日期") && date.is_none() {
+                        if need_date_hint(&msg, date.is_some()) {
                             anyhow::bail!(
                                 "{msg}\n\n补个日期再跑一次（把 2026-10-25 换成比赛那天）：\n  ferry run cert --text \"{}\" --date 2026-10-25",
                                 t.display()
@@ -324,7 +315,7 @@ pub(crate) fn dispatch(
                         println!("  ✗ {} —— {msg}", img.display());
                         // 证书爱把日期盖在红章底下，红字 OCR 读不出来。认不出日期
                         // 时得当场告诉人怎么办，不然只知道「没日期」，不知道下一步。
-                        if msg.contains("没认出比赛日期") && date.is_none() {
+                        if need_date_hint(&msg, date.is_some()) {
                             println!(
                                 "      很多证书把日期盖在红章里，机器读不出来。\
                              查一下官方赛期，补上再跑一次：\n  \
@@ -338,7 +329,7 @@ pub(crate) fn dispatch(
 
             if certs.is_empty() {
                 // `ferry run cert --upload`：不给图片，就是把之前认出来的那几场写进去
-                if upload && images.is_empty() && text.is_none() {
+                if store_only_run(upload, images.is_empty(), text.is_none()) {
                     certs = ferry::cert::load_store(state_dir);
                     if certs.is_empty() {
                         return Err(anyhow::anyhow!(
@@ -374,20 +365,17 @@ pub(crate) fn dispatch(
                 // 以磁盘上的状态为准：这次刚识别的记录里没有「已写入」，
                 // 但同一场上次可能已经传过了，不能再传一遍。
                 let known = ferry::cert::load_store(state_dir);
-                let (mut done, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+                let mut results: Vec<CertUpload> = Vec::new();
                 for c in &certs {
                     let before = known.iter().find(|x| x.is_same_race(c));
-                    if let Some(b) = before
-                        && b.is_uploaded()
-                        && !opts.force
-                    {
-                        let id = b.activity_id.as_deref().unwrap_or("-");
+                    if should_skip_uploaded(before.is_some_and(|b| b.is_uploaded()), opts.force) {
+                        let id = before.and_then(|b| b.activity_id.as_deref()).unwrap_or("-");
                         println!(
                             "跳过（已在 Connect 里，编号 {id}）：{} {}",
                             c.date.format("%Y-%m-%d"),
                             c.race
                         );
-                        skipped += 1;
+                        results.push(CertUpload::Skipped);
                         continue;
                     }
 
@@ -415,27 +403,23 @@ pub(crate) fn dispatch(
                                 c.distance_m,
                                 id.as_deref(),
                             )?;
-                            done += 1;
+                            results.push(CertUpload::Done);
                         }
                         Err(e) => {
                             println!("失败（{e:#}）");
-                            failed += 1;
+                            results.push(CertUpload::Failed);
                         }
                     }
                 }
 
-                if done > 0 {
+                let tally = UploadTally::count(&results);
+                if tally.rewrite_checklist() {
                     let fresh = ferry::cert::load_store(state_dir);
                     std::fs::write(&path, ferry::cert::render_checklist(&fresh))?;
                 }
-                println!("\n写入结果：成功 {done} 条，已有跳过 {skipped} 条，失败 {failed} 条。");
-                if failed > 0 {
-                    println!(
-                        "失败的照着清单在网页上填一次就行：{}",
-                        ferry::util::pretty_path(&path)
-                    );
-                } else if skipped > 0 || done > 0 {
-                    println!("想核对一下：ferry run check（看这几场到底在不在）");
+                println!("\n{}", tally.line());
+                if let Some(next) = tally.next_step(&ferry::util::pretty_path(&path)) {
+                    println!("{next}");
                 }
             } else {
                 println!("想直接写进 Connect：加 --upload（需先 ferry run login）");
@@ -455,7 +439,7 @@ pub(crate) fn dispatch(
 
             let mut client = ferry::personal::Client::open(state_dir)?;
             let today = chrono::Local::now().date_naive();
-            let since = today - chrono::Duration::days(30);
+            let since = days_ago(today, 30);
             let acts = client.activities(since, today)?;
             println!("验证通过：近 30 天读到 {} 条活动。", acts.len());
             println!("\n下一步可以跑：ferry run check（核对成绩单里的比赛是否已录入）");
@@ -467,7 +451,6 @@ pub(crate) fn dispatch(
                     "还没有成绩单记录。先跑 ferry run cert <成绩单图片>，再来核对"
                 ));
             }
-            let parse = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d");
             let earliest = certs
                 .iter()
                 .map(|c| c.date)
@@ -478,17 +461,7 @@ pub(crate) fn dispatch(
                 .map(|c| c.date)
                 .max()
                 .context("成绩单里没有可用日期")?;
-            let from_d = match from.as_deref() {
-                Some(s) => parse(s).map_err(|_| anyhow::anyhow!("--from 要写成 2026-09-01"))?,
-                None => earliest - chrono::Duration::days(1),
-            };
-            let to_d = match to.as_deref() {
-                Some(s) => parse(s).map_err(|_| anyhow::anyhow!("--to 要写成 2026-10-01"))?,
-                None => latest + chrono::Duration::days(1),
-            };
-            if from_d > to_d {
-                return Err(anyhow::anyhow!("--from 比 --to 还晚"));
-            }
+            let (from_d, to_d) = check_window(earliest, latest, from.as_deref(), to.as_deref())?;
 
             // 两条通道：有官方只读密钥就走官方的（最稳）；没有就退回登录态
             // ——刚写完活动的人一定有登录态，不该为了核对再去配一把钥匙。
@@ -500,7 +473,7 @@ pub(crate) fn dispatch(
                 to_d.format("%Y-%m-%d"),
                 acts.len()
             );
-            let mut missing = 0usize;
+            let missing = rows.iter().filter(|r| r.found.is_none()).count();
             for r in &rows {
                 let head = format!("{} {}", r.cert.date.format("%Y-%m-%d"), r.cert.race);
                 match &r.found {
@@ -511,16 +484,13 @@ pub(crate) fn dispatch(
                         ferry::activity::manual::format_duration(a.duration_secs as u32),
                         a.id
                     ),
-                    None => {
-                        missing += 1;
-                        println!("  ✗ {head}\n      还没录入");
-                    }
+                    None => println!("  ✗ {head}\n      还没录入"),
                 }
             }
 
-            let ok = rows.len() - missing;
+            let (ok, need_help) = check_tally(rows.len(), missing);
             println!("\n{ok}/{} 场已经在 Connect 里。", rows.len());
-            if missing > 0 {
+            if need_help {
                 println!(
                     "还差的这几场：{}，\n\
                  照 {} 里那张表填，填完再跑一次 ferry run check 确认。",
@@ -532,7 +502,7 @@ pub(crate) fn dispatch(
         RunCmd::List { days } => {
             let days = days.max(1);
             let today = chrono::Local::now().date_naive();
-            let from_d = today - chrono::Duration::days(i64::from(days) - 1);
+            let from_d = since_days_inclusive(today, days);
             let (channel, mut acts) = read_activities(state_dir, from_d, today)?;
             // 新的在前，和手机 App 里翻历史一个顺序
             acts.sort_by(|a, b| b.start_local.cmp(&a.start_local));
@@ -563,20 +533,8 @@ pub(crate) fn dispatch(
                 }
             }
             println!("\n共 {} 条，ferry 导过 {mine} 条。", acts.len());
-            let others = acts.len() - mine;
-            if others > 0 {
-                if ledger.is_empty() {
-                    println!(
-                        "本地账本还是空的（这台机器没导过任何记录），所以「没标来源」的 {} 条\n\
-                         说明不了什么——可能都是手表自己记的，也可能是换过电脑之前的记录。",
-                        others
-                    );
-                } else {
-                    println!(
-                        "没标 ↑ 的那 {others} 条，账本里没有记录。多半是手表自己记的、\n\
-                         或者别的 App 写的；ferry 导过但你清过账本的话，也会落到这里。"
-                    );
-                }
+            if let Some(note) = others_note(acts.len(), mine, ledger.is_empty()) {
+                println!("{note}");
             }
             println!("要删掉其中某一条：ferry run rm <编号>（先预览，加 --yes 才真删）");
         }
@@ -613,14 +571,12 @@ pub(crate) fn dispatch(
                 );
             }
 
-            if !yes {
-                println!("\n现在什么都没删。确认无误就加 --yes 再跑一次：");
-                let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" ");
-                println!("  ferry run rm {list} --yes");
+            if let Some(preview) = rm_preview(yes, &ids) {
+                println!("{preview}");
                 return Ok(());
             }
 
-            let mut ok = 0usize;
+            let mut deleted: Vec<bool> = Vec::new();
             for c in &cards {
                 // 先备份，再删。备份写不下来就不删——删是不可逆的，宁可留个原件。
                 let path = dir.join(format!("{}.json", c.id));
@@ -638,20 +594,25 @@ pub(crate) fn dispatch(
                     println!("  ✗ 编号 {}：{why}；没有删", c.id);
                     continue;
                 }
-                match client.delete_activity(c.id) {
+                let done = match client.delete_activity(c.id) {
                     Ok(()) => {
-                        ok += 1;
                         println!("  ✓ 已删 {}", c.line());
+                        true
                     }
-                    Err(e) => println!("  ✗ 编号 {}：{e}", c.id),
-                }
+                    Err(e) => {
+                        println!("  ✗ 编号 {}：{e}", c.id);
+                        false
+                    }
+                };
+                deleted.push(done);
             }
+            let ok = deleted.iter().filter(|done| **done).count();
             println!(
                 "\n删掉 {ok}/{} 条。详情备份在：{}",
                 cards.len(),
                 dir.display()
             );
-            if ok < cards.len() {
+            if rm_left(ok, cards.len()) {
                 println!("没删掉的那几条还在 Connect 里，可以再跑一次。");
             }
         }
@@ -662,11 +623,7 @@ pub(crate) fn dispatch(
                 return Ok(());
             }
             println!("运动账本：{} 条记录", ledger.len());
-            let mut by_channel: std::collections::BTreeMap<&str, usize> = Default::default();
-            for r in ledger.records() {
-                *by_channel.entry(r.channel.as_str()).or_default() += 1;
-            }
-            for (ch, n) in by_channel {
+            for (ch, n) in tally_channels(ledger.records().iter().map(|r| r.channel.as_str())) {
                 println!("  {ch:<8} {n} 次");
             }
             println!("\n最近 10 条：");

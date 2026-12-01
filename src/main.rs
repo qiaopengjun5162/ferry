@@ -211,7 +211,13 @@ fn real_main() -> Result<()> {
             // 真终端里就直接问，别让人先读懂用法再动手。
             // 管道/脚本里还是打印用法：那里问不了，也不能问。
             if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-                return guide(&cfg.home, &state_dir, device, folder);
+                return guide(
+                    &mut std::io::stdin().lock(),
+                    &cfg.home,
+                    &state_dir,
+                    device,
+                    folder,
+                );
             }
             // 先给人能照着敲的四条，别一上来就是 Usage/Arguments/Options。
             println!("Ferry · 把电脑上的东西送进佳明。\n");
