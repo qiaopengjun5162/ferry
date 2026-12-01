@@ -18,11 +18,8 @@ impl SentLog {
     pub fn load(path: PathBuf) -> Self {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let (fingerprints, bad_lines) = parse_fingerprints(&text);
-        if bad_lines > 0 {
-            eprintln!(
-                "提示：已传记录 {} 有 {bad_lines} 行格式不对，已忽略（不影响其他记录）",
-                path.display()
-            );
+        if let Some(msg) = bad_line_warning(&path, bad_lines) {
+            eprintln!("{msg}");
         }
         Self {
             path,
@@ -90,6 +87,18 @@ impl SentLog {
     pub fn default_path(home: &Path) -> PathBuf {
         home.join(crate::config::APP_DIR_NAME).join("sent.txt")
     }
+}
+
+/// 坏行提示的文案。没有坏行时返回 None——「要不要提示」和「提示什么」分开，
+/// 才能脱离 stdout 测：一行 `eprintln!` 的守卫改了，测试是看不见的。
+fn bad_line_warning(path: &Path, bad: usize) -> Option<String> {
+    if bad == 0 {
+        return None;
+    }
+    Some(format!(
+        "提示：已传记录 {} 有 {bad} 行格式不对，已忽略（不影响其他记录）",
+        path.display()
+    ))
 }
 
 /// 从文本解析指纹，返回（有效指纹集合，被忽略的旧格式/坏行数量）。
@@ -168,5 +177,51 @@ mod tests {
         assert!(!tmp.exists(), "rename 后不应残留临时文件");
         assert!(SentLog::load(path).contains(&fp(2)));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn 新记录是空的() {
+        let dir = std::env::temp_dir().join(format!("gm-sent-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = SentLog::load(dir.join("sent.txt"));
+        assert_eq!(log.len(), 0);
+        assert!(log.is_empty());
+        assert!(!log.contains(&fp(1)));
+        assert_eq!(log.bad_lines(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn 坏行提示只在真的坏行时给出() {
+        let p = Path::new("/tmp/sent.txt");
+        assert!(bad_line_warning(p, 0).is_none(), "0 行不该吓人");
+        let msg = bad_line_warning(p, 2).unwrap();
+        assert!(msg.contains("2 行"), "{msg}");
+        assert!(msg.contains("/tmp/sent.txt"), "要说是哪个文件：{msg}");
+    }
+
+    /// 加载完之后 bad_lines() 要如实报出被忽略的行数——调用方靠它提醒用户。
+    #[test]
+    fn 加载后能报出忽略了多少坏行() {
+        let dir = std::env::temp_dir().join(format!("gm-sent-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sent.txt");
+        std::fs::write(
+            &path,
+            format!("{}\nnot-hex!\nabcd\n", hex::encode(fp(0x11))),
+        )
+        .unwrap();
+        let log = SentLog::load(path.clone());
+        assert_eq!(log.bad_lines(), 2, "一行乱码 + 一行旧格式");
+        assert!(log.contains(&fp(0x11)), "好行照样认");
+        assert_eq!(log.len(), 1);
+        assert!(!log.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn 默认路径在配置目录下的sent点txt() {
+        let p = SentLog::default_path(Path::new("/home/me"));
+        assert_eq!(p, Path::new("/home/me/.ferry/sent.txt"));
     }
 }
