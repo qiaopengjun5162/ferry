@@ -3,10 +3,10 @@
 use crate::config::{AUDIO_EXTS, Config};
 use crate::model::Song;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const BUF_SIZE: usize = 64 * 1024;
 
@@ -51,6 +51,17 @@ fn source_of(path: &Path, home: &Path) -> String {
 
 /// 递归扫描一个根目录，收集符合要求的音乐文件。
 pub fn walk_dir(dir: &Path, cfg: &Config, out: &mut Vec<Song>) {
+    let mut seen = HashSet::new();
+    walk_inner(dir, cfg, out, &mut seen);
+}
+
+fn walk_inner(dir: &Path, cfg: &Config, out: &mut Vec<Song>, seen: &mut HashSet<PathBuf>) {
+    // 软链接可以把目录连成环（`~/Music/backup -> ~/Music`），一路跟下去会栈溢出。
+    // 走过的目录按规范化路径记一笔，同一个目录只进一次；规范化失败就按原路径算。
+    let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !seen.insert(canon) {
+        return;
+    }
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
@@ -62,7 +73,7 @@ pub fn walk_dir(dir: &Path, cfg: &Config, out: &mut Vec<Song>) {
             if cfg.should_skip(&name) {
                 continue;
             }
-            walk_dir(&p, cfg, out);
+            walk_inner(&p, cfg, out, seen);
         } else if let Some(ext) = is_audio(&p) {
             let size = match std::fs::metadata(&p).map(|m| m.len()) {
                 Ok(s) => s,
@@ -130,7 +141,9 @@ pub fn dedup_by_content(songs: Vec<Song>) -> (Vec<Song>, usize) {
         kept.push(members.remove(0));
         removed += members.len();
     }
-    kept.sort_by(|a, b| a.name.cmp(&b.name));
+    // 收尾按名字排，名字相同的再按路径排：groups 是 HashMap，遍历顺序本身不承诺
+    // 稳定，只按名字排的话两个同名文件的先后会随着进程变化。
+    kept.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
     (kept, removed)
 }
 
@@ -215,4 +228,162 @@ mod tests {
     }
 
     const MIN_TEST_SIZE: usize = 200 * 1024;
+
+    // ---------------------------------------------------------- 目录扫描
+
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("gm-scan-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn cfg_at(home: &Path, min_size: u64) -> Config {
+        Config {
+            home: home.to_path_buf(),
+            roots: vec![home.to_path_buf()],
+            skip_dirs: vec!["node_modules".to_string(), "Library".to_string()],
+            min_size,
+        }
+    }
+
+    fn write_file(p: &Path, content: &[u8]) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn song_at(path: &str, name: &str, seed: u8) -> Song {
+        let mut fp = [0u8; 32];
+        fp[0] = seed;
+        Song {
+            path: path.into(),
+            name: name.to_string(),
+            size: 8,
+            source: "t".into(),
+            ext: "mp3".into(),
+            fingerprint: fp,
+        }
+    }
+
+    #[test]
+    fn 只认音频扩展名且不分大小写() {
+        assert_eq!(is_audio(Path::new("/m/a.MP3")), Some("mp3".to_string()));
+        assert_eq!(is_audio(Path::new("/m/b.Flac")), Some("flac".to_string()));
+        assert_eq!(is_audio(Path::new("/m/c.txt")), None);
+        assert_eq!(is_audio(Path::new("/m/noext")), None);
+    }
+
+    #[test]
+    fn 歌的来路取家目录下的第一层() {
+        let home = Path::new("/Users/me");
+        assert_eq!(source_of(Path::new("/Users/me/Music/x.mp3"), home), "Music");
+        assert_eq!(
+            source_of(Path::new("/Users/me/Music/2024/x.mp3"), home),
+            "Music"
+        );
+        assert_eq!(source_of(Path::new("/Volumes/other/x.mp3"), home), "其他");
+    }
+
+    #[test]
+    fn 扫描跳过隐藏目录_依赖目录_小文件和非音频() {
+        let root = tmp("walk");
+        write_file(&root.join("big.mp3"), &[1u8; 8]);
+        write_file(&root.join("small.mp3"), &[1u8; 3]);
+        write_file(&root.join("readme.txt"), b"hello");
+        write_file(&root.join("sub/nested.FLAC"), &[2u8; 8]);
+        write_file(&root.join(".hidden/in-hidden.mp3"), &[3u8; 8]);
+        write_file(&root.join("node_modules/dep.mp3"), &[4u8; 8]);
+
+        let mut songs = Vec::new();
+        walk_dir(&root, &cfg_at(&root, 4), &mut songs);
+
+        let mut names: Vec<&str> = songs.iter().map(|s| s.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["big.mp3", "nested.FLAC"], "只留音频，且够大");
+        let nested = songs.iter().find(|s| s.name == "nested.FLAC").unwrap();
+        assert_eq!(nested.ext, "flac", "扩展名归一成小写");
+        assert_eq!(nested.source, "sub", "来路是家目录下的第一层");
+        assert_eq!(nested.size, 8);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// 最小大小是闭区间：正好等于就传，少一字节就不传。
+    #[test]
+    fn 最小大小是闭区间() {
+        let root = tmp("min");
+        write_file(&root.join("exact.mp3"), &[1u8; 4]);
+        write_file(&root.join("one-less.mp3"), &[1u8; 3]);
+        let mut songs = Vec::new();
+        walk_dir(&root, &cfg_at(&root, 4), &mut songs);
+        assert_eq!(songs.len(), 1, "{songs:?}");
+        assert_eq!(songs[0].name, "exact.mp3");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// 软链接可以把目录连成环（`~/Music/backup -> ~/Music`），一路跟下去会栈溢出。
+    #[cfg(unix)]
+    #[test]
+    fn 软链接成环不会无限递归() {
+        let root = tmp("loop");
+        write_file(&root.join("real/song.mp3"), &[1u8; 8]);
+        std::os::unix::fs::symlink(root.join("real"), root.join("real/back")).unwrap();
+
+        let mut songs = Vec::new();
+        walk_dir(&root, &cfg_at(&root, 4), &mut songs);
+        assert_eq!(songs.len(), 1, "绕回来的同一首不能算两遍：{songs:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn 多个根目录一起扫并跨目录去重() {
+        let root1 = tmp("roots-a");
+        let root2 = tmp("roots-b");
+        let data = vec![9u8; 8];
+        write_file(&root1.join("song.mp3"), &data);
+        write_file(&root2.join("copy.mp3"), &data);
+
+        let cfg = Config {
+            home: root1.clone(),
+            roots: vec![root1.clone(), root2.clone()],
+            skip_dirs: Vec::new(),
+            min_size: 4,
+        };
+        let (songs, removed) = scan_songs(&cfg);
+        assert_eq!(songs.len(), 1, "同内容跨目录只留一份");
+        assert_eq!(removed, 1);
+        std::fs::remove_dir_all(&root1).ok();
+        std::fs::remove_dir_all(&root2).ok();
+    }
+
+    // -------------------------------------------------------------- 去重
+
+    /// 数字前缀那条名字更短，光比长度会挑错；要数字前缀这一条判据说了算。
+    #[test]
+    fn 同名副本里保留不带数字编号的那份() {
+        let numbered = song_at("/x/1 a.mp3", "1 a.mp3", 42);
+        let clean = song_at("/x/bbbbbb.mp3", "bbbbbb.mp3", 42);
+        assert_eq!(numbered.fingerprint, clean.fingerprint);
+
+        let (kept, removed) = dedup_by_content(vec![numbered, clean]);
+        assert_eq!(removed, 1);
+        assert_eq!(kept[0].name, "bbbbbb.mp3", "带编号的那份该被淘汰");
+    }
+
+    /// groups 是 HashMap，遍历顺序不承诺稳定；最后只剩「按名字」一道排序时，
+    /// 两个同名的不同文件谁先谁后会随进程变化。
+    #[test]
+    fn 同名的不同内容按路径定序() {
+        let x = song_at("/x/a.mp3", "a.mp3", 1);
+        let y = song_at("/y/a.mp3", "a.mp3", 2);
+        let (kept, removed) = dedup_by_content(vec![y, x]);
+        assert_eq!(removed, 0, "内容不同，谁都不该被去掉");
+        let paths: Vec<String> = kept
+            .iter()
+            .map(|s| s.path.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(paths, ["/x/a.mp3", "/y/a.mp3"]);
+    }
 }
