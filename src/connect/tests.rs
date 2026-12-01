@@ -184,15 +184,32 @@ mod rm_tests {
 
     /// 极简假服务器：按顺序回几个固定响应，顺手把收到的请求行记下来。
     /// 够用来验证「删的是不是那一条」——这是这个功能唯一真正要紧的事。
+    ///
+    /// accept 用了非阻塞 + 截止时间：代码被改坏时可能一次请求都不发，
+    /// 傻等会让测试挂成 timeout（退出码 3），分不清「抓到了」还是「自己挂了」。
     fn fake_server(
         responses: Vec<(u16, String)>,
     ) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).ok();
         let handle = std::thread::spawn(move || {
             let mut seen = Vec::new();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
             for (status, body) in responses {
-                let (mut sock, _) = listener.accept().unwrap();
+                let mut sock = loop {
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            if std::time::Instant::now() > deadline {
+                                return seen;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        Err(_) => return seen,
+                    }
+                };
+                sock.set_nonblocking(false).ok();
                 let mut buf = [0_u8; 8192];
                 let n = sock.read(&mut buf).unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).to_string();
@@ -580,6 +597,14 @@ mod confirm_tests {
         // 距离：3000 米时容差是 60 米，差 61 米不算
         let far = db(start, 3061.0, 1800.0, 3);
         assert!(!same_run(&far, &a), "超出 2% 就不能算");
+
+        // 距离：1000 米时 2% 只有 20 米，兜底取 50 米——正好差 50 米还算，
+        // 差 51 米就不算。这条边界以前没人测，`>` 改成 `>=` 照样绿。
+        let small = act(start, 1000.0, 1800);
+        let small_edge = db(start, 1050.0, 1800.0, 6);
+        assert!(same_run(&small_edge, &small), "正好 50 米还算同一场");
+        let small_over = db(start, 1051.0, 1800.0, 7);
+        assert!(!same_run(&small_over, &small), "多 1 米就不算");
 
         // 时长：差 2 分钟整还算，多 1 秒不算
         let dur_edge = db(start, 3000.0, 1920.0, 4);
