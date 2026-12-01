@@ -5,39 +5,71 @@
 # 与其每次跑完再人工看一遍同样的几十行、慢慢就懒得看了，不如现在判定一次记下来。
 #
 # 维护约定：每条都写了「为什么等价」+「什么情况下这条就不成立」。前提一变
-# （字段号范围、local 位数、解析入口），先删掉对应那条再重跑。
+# 就先删掉对应那条再重跑。带行号的条目，行号漂了就会失效、变异体重新出现——
+# 那就重新判一次，别闭着眼补行号。
 #
-# 带行号是因为同名描述在同一个文件里出现多次（parse_bytes 里好几个 `<`）。
-# 行号漂了这条就会失效、变异体重新出现——那就重新判一次，别闭着眼补行号。
+# 也删过条目：2026-12-01 发现 `parse_bytes` 的两条排除是基于过时数据加的
+# （当时还没补测试确实是漏网，补完之后已经被抓住）。**排除多了等于放水**，
+# 每次动这个文件都要先问「这条现在还是漏网吗」。
 
 exclude_re = [
+  # ---------------------------------------------------------------- FIT 编码
   # push_def: `0x40 | local` → `0x40 ^ local`。
   # local 只取 0~5，bit6 恒为 0，`|` 和 `^` 结果相同。
   # 前提：local < 0x40（FIT 头只给 4 bit，永远成立）。
-  "src/activity/fit\\.rs:[0-9]+:[0-9]+: replace \\| with \\^ in push_def",
+  "src/activity/fit/encode\\.rs:[0-9]+:[0-9]+: replace \\| with \\^ in push_def",
 
+  # ---------------------------------------------------------------- FIT 解码
   # wanted_field → 恒 true。会把所有字段都塞进 def.wanted，但 get() 是按字段号
   # 查的，多出来的项取不到，读数结果一致（只是白存几份偏移）。
   # 前提：def.wanted 只被 get() 用线性 find 读，没有别处依赖它的长度。
   "replace wanted_field -> bool with true",
-
-  # parse_bytes 里两处「读之前够不够」的 `>` → `>=`：
-  #   i + 5 > len（定义消息 5 字节）和 i + 3 > len（字段描述 3 字节）。
-  # 正好贴边时，`>=` 会提前 break，但那时 i 已经走到数据末尾，循环本来也结束；
-  # 少读的定义字段不会被任何数据消息用到（后面没数据了）。
-  "src/activity/fit\\.rs:4[0-9]+:[0-9]+: replace > with >= in parse_bytes",
-
-  # `bytes.len() < 14` → `<=`。len 恰好 13 时：原版报「不是 FIT」，改后继续往下走，
-  # 而 bytes.get(8..12) 取不到 → 还是报「不是 FIT」，同一句话。
-  # （len == 14 的那半条 NOT 等价，已经被「只有文件头没有数据」那条测试守住。）
-  "src/activity/fit\\.rs:[0-9]+:[0-9]+: replace < with <= in parse_bytes",
 
   # `bytes.len() < header_size + 2` → `header_size - 2`。
   # 12 字节头时门槛从 14 降到 10，14 字节头时从 16 降到 12；可 len 只要能走到
   # 这一行，就至少是 header_size + 2，于是两种都放行。而放行之后紧跟的
   # `data_end + 2 > bytes.len()` 会用同样的理由报「FIT 文件被截断」——
   # 结论和文案都一样，只是换了一道闸。
-  # 这里必须带行号：同一个文件里还有 `i + 5`、`i + 3` 几处 `+`→`-`，
-  # 那些是**不等价**的（已由测试守住），泛化会把它们一起放过。
-  "src/activity/fit\\.rs:368:[0-9]+: replace \\+ with - in parse_bytes",
+  # 必须带行号：同文件里还有 `i + 5`、`i + 3` 几处 `+`→`-`，那些是不等价的。
+  "src/activity/fit/decode\\.rs:51:[0-9]+: replace \\+ with - in parse_bytes",
+
+  # ------------------------------------------------- 成绩单字段判据（cert/fields.rs）
+  # date_from 的前置校验全是「先拦一道」，后面还有 parse + 年份范围 1990..=2100
+  # + NaiveDate 三重兜底。四个 || 改成 && 只是把拦截和放行的顺序换了个位置，
+  # 结论一样：date_from("202","1","1") 两种写法都是 None。
+  "replace \\|\\| with && in date_from",
+
+  # `t.len() == 4 && 全数字` → `||`：多放进来的要么长度不对、要么不是数字，
+  # 紧接着被 parse 或 2000..=2100 挡回去。
+  "replace && with \\|\\| in find_year",
+
+  # 删掉 `'日' => ' '`：后面 split('-') 之后还会 trim 掉非数字字符，
+  # 「2026-10-25日」照样切得出 2026/10/25。
+  "delete match arm '日' in find_date",
+
+  # `num.is_empty() || !全数字` → `&&`：非数字的「5a公里」两种写法都会走到
+  # parse().unwrap_or(0.0) → 0.0，不在标准分段点里，结论一样。
+  "replace \\|\\| with && in is_bare_round_distance",
+
+  # `chars[i + 1..]` → `chars[i..]`：切片起点落在数字自己身上，而 find 会跳过
+  # 数字，所以「后面第一个非数字字符」完全相同。
+  "replace \\+ with \\* in looks_garbled",
+
+  # find_clock 的界：h<24 / m<60 放宽到 <=，或 && 改 ||，越界的时分秒都由
+  # NaiveTime::from_hms_opt 挡（24:10、07:60 都是 None）。
+  "src/cert/fields\\.rs:483:[0-9]+: replace < with <= in find_clock",
+  "src/cert/fields\\.rs:483:[0-9]+: replace && with \\|\\| in find_clock",
+
+  # 下面四条不是严格等价，是**真实证书触发不到**。真拿到这种样本时，
+  # 删掉对应那条、补一条测试——别让「样本稀缺」冒充「已经守住」。
+  #   find_clock:479  需要 token 是「两段、长度≤2、但含非数字」（"ab:cd"）
+  #   find_hms:458    需要 token 里出现空段（"03:45:"）
+  #   pick_race:278   score 恰好为 0，需要「6 个字、不含马拉松赛、不以赛/马拉松
+  #                   结尾」的标题；短名字有 5 分结尾分，长名字有长度分
+  #   pick_distance   `count_clocks(row) > 0` → `>= 0`，只在「有分段表 + 距离写成
+  #                   10.5 公里这种非标准分段点」时才不同，真实证书没有这种组合
+  "src/cert/fields\\.rs:479:[0-9]+: replace && with \\|\\| in find_clock",
+  "src/cert/fields\\.rs:458:[0-9]+: replace && with \\|\\| in find_hms",
+  "src/cert/fields\\.rs:278:[0-9]+: replace < with <= in pick_race",
+  "src/cert/fields\\.rs:137:[0-9]+: replace > with >= in pick_distance",
 ]

@@ -596,3 +596,300 @@ fn 时间戳即使不带标签也要丢掉() {
     let c = extract(&rows, "lzxq.jpg", None, None).unwrap();
     assert_eq!(c.race, "2026兰州新区马拉松", "时间混进名字：{}", c.race);
 }
+
+// ---------------------------------------------------------------- 字段判据的边界
+//
+// 上面几条是「整张证书」的端到端断言，下面这些是「一行字 → 一个字段」的判据。
+// 单看每个函数都很小，但判据被改坏时用户拿到的是**错的东西**，不是报错：
+//   速度行认不出 → 距离读成 11 公里（西马那次就是这个）
+//   分段行认不出 → 全马读成 5 公里（鄂尔多斯那次）
+//   成绩合法区间判错 → 账户里写下 4:00:00 这种假成绩
+// 变异测试在这组函数上漏了 69 个，绝大多数是「关键词列表里的 || 改成 &&」——
+// 只测一个关键词发现不了，得逐个写法都点一遍。
+
+#[test]
+fn 速度行的每种写法都要认出来() {
+    // 认不出任何一条，pick_distance 就会把那行的数字当成比赛距离。
+    // 每条只带**一个**关键词：带上「时速」「配速」这种通用词，别的关键词
+    // 被改坏了也会被它救回来，测试就白测了（上一轮就是这么漏掉的）。
+    for line in [
+        "11.24km/h",
+        "11.24km／h", // 全角斜杠，OCR 常见
+        "00:05:21/km",
+        "00:05:21／km",
+        "配速 5'30\"",
+        "时速 11.2",
+        "Speed 11.24",
+        "PACE 5:21",
+    ] {
+        assert!(
+            is_speed_or_pace(line),
+            "这行是速度/配速，不能被当成距离：{line}"
+        );
+    }
+    // 反例：写了 km 但不是速度行
+    assert!(!is_speed_or_pace("42.195公里"));
+    assert!(!is_speed_or_pace("全程马拉松"));
+}
+
+#[test]
+fn 分段行的每种写法都要认出来() {
+    for line in [
+        "分段成绩（净计时）",
+        "SPLIT 5km",
+        "终点 FINISH",
+        "finish 03:45:04",
+    ] {
+        assert!(is_split_row(line), "这行是分段表，不能当赛程：{line}");
+    }
+    assert!(!is_split_row("42.195公里"));
+}
+
+#[test]
+fn 全程半程的每种写法都要认出来() {
+    for line in ["全程", "全马", "full marathon"] {
+        assert!(is_full(line), "{line} 是全程");
+    }
+    for line in ["半程", "半马", "half marathon"] {
+        assert!(is_half(line), "{line} 是半程");
+    }
+    assert!(!is_full("半程"), "半程里也有「程」字");
+    assert!(!is_half("全程"));
+}
+
+#[test]
+fn 人名要挡掉表格抬头和长度不对的串() {
+    for good in ["乔鹏军", "张百忍", "李雷", "QIAO", "PENGJUN"] {
+        assert!(is_person_name(good), "{good} 是人名");
+    }
+    for bad in [
+        "分段", "成绩", "排名", "项目", "号码", "终点", "起点", "用时", "时间", "姓名", "选手",
+        "计时",
+    ] {
+        assert!(!is_person_name(bad), "{bad} 是表格抬头，不是人名");
+    }
+    assert!(!is_person_name("乔"), "一个汉字太短，多半是切出来的");
+    assert!(!is_person_name("欧阳娜娜娜娜娜"), "七个汉字太长");
+    assert!(!is_person_name("a"), "单字母不是名字");
+    assert!(!is_person_name("乔1"), "汉字里夹数字是 OCR 乱码");
+    assert!(
+        !is_person_name("1234567890123456789012345"),
+        "纯数字再长也不是名字"
+    );
+}
+
+#[test]
+fn 成绩要拒绝不可能的分秒() {
+    assert_eq!(
+        find_hms("净计时成绩 03:45:04"),
+        Some(3 * 3600 + 45 * 60 + 4)
+    );
+    // 03:60:00 是 OCR 把 03:00:00 认错了。当作 4 小时写进账户，比没认出来更坏。
+    assert_eq!(find_hms("03:60:00"), None, "60 分钟要拒绝");
+    assert_eq!(find_hms("03:45:60"), None, "60 秒要拒绝");
+    assert_eq!(find_hms("30:00:00"), None, "30 小时不是路跑成绩");
+    assert_eq!(find_hms("03:45"), None, "两段是时刻不是成绩");
+    assert_eq!(find_hms("3.45.04"), None, "点分隔不是 FIT 的时分秒");
+}
+
+#[test]
+fn 起跑时刻只认零到二十三点() {
+    assert_eq!(find_clock("起跑 07:30"), NaiveTime::from_hms_opt(7, 30, 0));
+    assert_eq!(find_clock("24:00"), None, "没有 24 点");
+    assert_eq!(find_clock("07:60"), None, "没有 60 分");
+    assert_eq!(find_clock("123:45"), None, "三位小时不是时刻");
+    assert_eq!(find_clock("03:45:04"), None, "三段是成绩不是时刻");
+}
+
+#[test]
+fn 三行带时间才算分段表() {
+    let two = rows("05km 00:24:38\n10km 00:49:17");
+    assert!(!has_split_table(&two), "两行可能只是起终点，不算分段表");
+
+    let three = rows("05km 00:24:38\n10km 00:49:17\n终点 03:45:04");
+    assert!(has_split_table(&three), "正好三行就是分段表");
+
+    let four = rows("05km 00:24:38\n10km 00:49:17\n15km 01:14:41\n终点 03:45:04");
+    assert!(has_split_table(&four), "四行更该算分段表");
+}
+
+#[test]
+fn 光秃秃的标准公里数才是分段点() {
+    for line in ["5公里", "10km", "15.0公里", "20 千米"] {
+        assert!(is_bare_round_distance(line), "{line} 是标准分段点");
+    }
+    assert!(!is_bare_round_distance("42公里"), "42 不在标准分段点里");
+    assert!(!is_bare_round_distance("5.5公里"), "5.5 不是标准点");
+    assert!(
+        !is_bare_round_distance("42.195公里"),
+        "带小数的全马距离不是分段点"
+    );
+}
+
+#[test]
+fn 赛事名打分_公章和乱码要垫底() {
+    // 「××马拉松赛」最像正名；结尾就是名字本身再加 5；9 个字给 9-6=3。
+    assert_eq!(race_score("度小满西安马拉松赛"), 18, "10 + 5 + (9-6)");
+    // 印章上的组委会不是标题
+    assert!(
+        race_score("西安马拉松赛组委会") < race_score("西安马拉松赛"),
+        "公章要扣分"
+    );
+    // OCR 把 logo 认成「田110合」这种汉字夹数字的串：10 + 0 - 20 + (12-6) = -4。
+    // 写死分数而不是只比大小——「扣 20 分」改成「除以 20」时，比大小照样成立
+    // （16/20=0 仍然小于 18），只有断言具体值才抓得住。
+    assert_eq!(race_score("西安马拉松赛 田110合"), -4, "乱码扣 20 分");
+}
+
+#[test]
+fn 公章行不当赛事名() {
+    // 写进 Connect 的名字错了比没认出来更难发现——没认出来至少有兜底。
+    let only_seal = rows("西安马拉松赛组委会");
+    assert!(
+        pick_race(&only_seal).is_none(),
+        "公章不是赛事名，宁可用兜底的「马拉松」"
+    );
+
+    let both = rows("西安马拉松赛组委会\n度小满西安马拉松赛");
+    assert_eq!(
+        pick_race(&both).as_deref(),
+        Some("度小满西安马拉松赛"),
+        "有正名时要挑正名"
+    );
+}
+
+#[test]
+fn 项目描述和证书抬头都不算赛事名() {
+    // 每行只触发**一条**排除规则：同时踩中「男子」「全程」「公里」的话，
+    // 改坏其中一条，另外两条会把它救回来。
+    for line in [
+        "男子马拉松",                  // 开头是性别
+        "女子马拉松",                  // 同上
+        "全程马拉松",                  // 开头是全程
+        "半程马拉松",                  // 开头是半程
+        "项目 马拉松",                 // 开头是「项目」
+        "马拉松完赛证书",              // 含「证书」
+        "马拉松 MARATHON CERTIFICATE", // 含 certificate
+        "马拉松 42.195公里",           // 含「公里」
+        "马拉松 42.195km",             // 含 km
+    ] {
+        let only = rows(line);
+        assert!(pick_race(&only).is_none(), "这行不是赛事名：{line}");
+    }
+
+    // 横排三列的证书会被 OCR 粘成一行，两个全角冒号说明这是「标签：值」拼起来的
+    let glued = rows("参赛号码：C23928 比赛项目：马拉松");
+    assert!(pick_race(&glued).is_none(), "拼起来的几列不是赛事名");
+}
+
+#[test]
+fn 乱码判别只看汉字夹数字() {
+    assert!(looks_garbled("田110合"));
+    assert!(!looks_garbled("2026兰州马拉松"), "年份在开头是正常写法");
+    assert!(!looks_garbled("a1b"), "纯英文夹数字不是中文乱码");
+}
+
+#[test]
+fn 清理赛事名时丢掉数字时间戳和符号() {
+    assert_eq!(clean_tokens("西安 2026 马拉松赛"), "西安马拉松赛");
+    assert_eq!(clean_tokens("西安 03:46:39 马拉松赛"), "西安马拉松赛");
+    assert_eq!(clean_tokens("| • 西安马拉松赛 —"), "西安马拉松赛");
+    assert_eq!(clean_tokens("2026 兰州 马拉松"), "兰州马拉松");
+}
+
+#[test]
+fn 带日期的成绩行不能被当成日期跳过() {
+    // 「2026年10月25日 净计时成绩 03:45:04」一行里既有日期又有成绩。
+    // pick_duration 要排除的是「只有日期」的行，不是「日期和成绩挨在一起」的行。
+    // 判断写成 `||` 或漏掉 `!`，整行会被跳过，成绩就没了。
+    let r = rows("2026年10月25日 净计时成绩 03:45:04");
+    assert_eq!(
+        pick_duration(&r),
+        Some(3 * 3600 + 45 * 60 + 4),
+        "日期和成绩在同一行也要取到成绩"
+    );
+}
+
+#[test]
+fn 项目行说的距离优先于旁边的零散公里数() {
+    // 有些证书不写「42.195 公里」，只在项目栏写「全程马拉松」。
+    // 「项目」那一行是最可靠的来源：旁边可能还印着段落字样「5公里」。
+    // 这行一旦被跳过，距离就退化成那个 5 公里——全马写成 5 公里。
+    let r = rows("项目：全程马拉松\n5公里\n净计时成绩 03:45:04\n2026年10月25日");
+    assert!(
+        (pick_distance(&r).unwrap_or(0.0) - 42_195.0).abs() < 1.0,
+        "项目栏写的全程才是赛程：{:?}",
+        pick_distance(&r)
+    );
+
+    // 10 公里比赛只写组别也要读得出来。
+    let ten = rows("项目：10公里组\n净计时成绩 00:50:00\n2026年9月19日");
+    assert!(
+        (pick_distance(&ten).unwrap_or(0.0) - 10_000.0).abs() < 1.0,
+        "项目栏里的 10 公里就是赛程：{:?}",
+        pick_distance(&ten)
+    );
+}
+
+#[test]
+fn 空行不算进分段表的行数() {
+    // has_split_table 数的是「带时间的行」，不是「总行数」。
+    // 空行、标题行都不能凑数，否则两行分段就会被当成完整分段表。
+    let with_blank = vec![
+        "分段成绩".to_string(),
+        "05km 00:24:38".to_string(),
+        "10km 00:49:17".to_string(),
+        String::new(),
+    ];
+    assert!(!has_split_table(&with_blank), "只有两行带时间，空行不算");
+}
+
+#[test]
+fn 时间被括号包住也要数得出来() {
+    // 证书上常写「净计时（03:45:04）」。修剪时只该削掉数字和冒号以外的东西。
+    assert_eq!(count_clocks("净计时（00:24:38）"), 1);
+    assert_eq!(count_clocks("00:24:38"), 1);
+    // 不是时间的冒号串不算
+    assert_eq!(count_clocks("ab:cd:ef"), 0, "字母不是时分秒");
+}
+
+#[test]
+fn 起跑时刻被括号包住也要认() {
+    assert_eq!(
+        find_clock("起跑时间（07:30）"),
+        NaiveTime::from_hms_opt(7, 30, 0),
+        "全角括号要削掉"
+    );
+}
+
+#[test]
+fn 清理赛事名时逐类丢掉没用的词() {
+    // 每一类单独一条：带在一起测的话，某条判据坏了会被别的救回来。
+    assert_eq!(clean_tokens("田110合"), "", "乱码整块丢掉");
+    assert_eq!(clean_tokens("2026"), "", "纯数字丢掉");
+    assert_eq!(clean_tokens("03:46:39"), "", "时间戳丢掉");
+    assert_eq!(clean_tokens("••"), "", "纯符号丢掉");
+    assert_eq!(clean_tokens("西安 马拉松"), "西安马拉松", "中文直接连起来");
+}
+
+#[test]
+fn 有分段表时非标准距离仍然要读出来() {
+    // 分段表里是 5/10/15 公里这些标准点，比赛本身可能写「42公里」这种非标准
+    // 距离（越野、超马常见，不一定是 42.195）。有分段表不等于「所有距离行都
+    // 作废」——只有「带时间」或「正好是标准分段点」的行才该跳过。
+    // 判断写成 `||` 就等于「有表就全跳过」，距离彻底没了。
+    let r = rows(
+        "2026 山地越野赛
+05公里 00:24:38
+10公里 00:49:17
+15公里 01:14:41
+42公里
+净计时成绩 03:45:04
+2026年5月1日",
+    );
+    assert!(
+        (pick_distance(&r).unwrap_or(0.0) - 42_000.0).abs() < 1.0,
+        "分段表旁边的 42 公里就是赛程：{:?}",
+        pick_distance(&r)
+    );
+}

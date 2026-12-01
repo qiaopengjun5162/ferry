@@ -272,6 +272,12 @@ pub(crate) fn pick_race(rows: &[String]) -> Option<String> {
             continue;
         }
         let score = race_score(row);
+        // 负分说明这行更像公章（-30）或 OCR 乱码（-20），不是标题。
+        // 宁可返回 None 让调用方兜底成「马拉松」，也别把「××马拉松赛组委会」
+        // 写进 Connect——名字错了比没认出来更难发现。
+        if score < 0 {
+            continue;
+        }
         match best {
             Some((_, b)) if b >= score => {}
             _ => best = Some((row, score)),
@@ -327,15 +333,22 @@ pub(crate) fn race_score(row: &str) -> i32 {
 }
 
 /// OCR 把 logo 认成文字时，常常是「田110合」这种「汉字-数字-汉字」的串。
-/// 注意「2026兰州马拉松」是正常的年份+名称，数字在开头，不算乱码。
+/// 注意「2026兰州马拉松」是正常的年份+名称，数字在开头，不算乱码；
+/// 「西安 5 公里」是排版，空格隔开的也不算。
+///
+/// 数字中间可以是一串（`田110合` 有两个数字），所以不能只看紧邻的三字符——
+/// 以前就是这么写的，注释举的例子自己都判不出来。
 pub(crate) fn looks_garbled(row: &str) -> bool {
+    let is_cjk = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
     let chars: Vec<char> = row.chars().collect();
-    chars.windows(3).any(|w| {
-        w[1].is_ascii_digit()
-            && !w[0].is_ascii()
-            && !w[2].is_ascii()
-            && !w[0].is_whitespace()
-            && !w[2].is_whitespace()
+    chars.iter().enumerate().any(|(i, c)| {
+        if !c.is_ascii_digit() {
+            return false;
+        }
+        // 数字两边最近的非数字字符都是汉字才算乱码。
+        let before = chars[..i].iter().rev().find(|c| !c.is_ascii_digit());
+        let after = chars[i + 1..].iter().find(|c| !c.is_ascii_digit());
+        matches!((before, after), (Some(b), Some(a)) if is_cjk(*b) && is_cjk(*a))
     })
 }
 
