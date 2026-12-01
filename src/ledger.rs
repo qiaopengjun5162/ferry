@@ -64,31 +64,39 @@ impl Ledger {
         let mut confirmed = Vec::new();
         let mut next_seq = 1u64;
 
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            for line in text.lines() {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
+        // 用 read + 有损转换，而不是 read_to_string：崩在写一半的时候，尾巴可能是
+        // 半个 UTF-8 字符，read_to_string 会整本读失败——那序号就退回 1、名字被
+        // 复用，正好是账本要防的事。坏尾巴当坏行跳过就行。
+        let raw = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(err) => {
+                return Err(err).with_context(|| format!("读不了账本 {}", path.display()));
+            }
+        };
+        for line in String::from_utf8_lossy(&raw).lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<LedgerEvent>(line) {
+                Ok(LedgerEvent::Reserve { name, .. }) => {
+                    taken.insert(name.to_lowercase());
+                    // 序号从名字里的 pl000123 恢复，保证重启后不倒退
+                    if let Some(seq) = parse_seq(&name) {
+                        next_seq = next_seq.max(seq.saturating_add(1));
+                    }
                 }
-                match serde_json::from_str::<LedgerEvent>(line) {
-                    Ok(LedgerEvent::Reserve { name, .. }) => {
-                        taken.insert(name.to_lowercase());
-                        // 序号从名字前缀 pl000123- 里恢复，保证重启后不倒退
-                        if let Some(seq) = parse_seq(&name) {
-                            next_seq = next_seq.max(seq + 1);
-                        }
+                Ok(LedgerEvent::Confirm { name, sha256, .. }) => {
+                    if let Some(seq) = parse_seq(&name) {
+                        next_seq = next_seq.max(seq.saturating_add(1));
                     }
-                    Ok(LedgerEvent::Confirm { name, sha256, .. }) => {
-                        if let Some(seq) = parse_seq(&name) {
-                            next_seq = next_seq.max(seq + 1);
-                        }
-                        taken.insert(name.to_lowercase());
-                        confirmed.push((name, sha256));
-                    }
-                    Err(_) => {
-                        // 坏行不致命：跳过并告警，不阻断传输
-                        eprintln!("提示：账本 {} 有一行无法解析，已跳过", path.display());
-                    }
+                    taken.insert(name.to_lowercase());
+                    confirmed.push((name, sha256));
+                }
+                Err(_) => {
+                    // 坏行不致命：跳过并告警，不阻断传输
+                    eprintln!("提示：账本 {} 有一行无法解析，已跳过", path.display());
                 }
             }
         }
@@ -114,18 +122,13 @@ impl Ledger {
         folder: &str,
     ) -> Result<String> {
         let seq = self.next_seq;
-        self.next_seq += 1;
+        self.next_seq = self.next_seq.saturating_add(1);
         let clean = sanitize_name(base);
         let ext = if ext.is_empty() { "mp3" } else { ext };
+        // 名字里带全局递增的序号，而序号在 open 时是从账本里所有行（reserve 和
+        // confirm）恢复出来的，所以这个名字一定没被用过——不需要再查 taken。
+        // 原来这里有个 `while taken.contains(..) { 换下一个序号 }`，永远进不去。
         let name = format!("{clean}-pl{seq:06}.{ext}");
-
-        // 极端情况下（同名清洗后撞车）继续往后找，绝不复用
-        let mut name = name;
-        while self.taken.contains(&name.to_lowercase()) {
-            let seq = self.next_seq;
-            self.next_seq += 1;
-            name = format!("{clean}-pl{seq:06}.{ext}");
-        }
 
         let event = LedgerEvent::Reserve {
             name: name.clone(),
@@ -476,5 +479,167 @@ mod tests {
         let ledger = Ledger::open(&home, "SER4").unwrap();
         assert_eq!(ledger.next_seq(), 6, "坏行被跳过，好行的序号仍生效");
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// 崩在写一半的时候，尾巴可能是半个 UTF-8 字符。整本读失败会悄悄把序号退回 1，
+    /// 于是名字被复用、佳明静默吞掉上传——正好是账本存在的意义所在。
+    #[test]
+    fn 崩在半行也不会把整本账本作废() {
+        let home = temp_home();
+        let dir = home.join(crate::config::APP_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut bytes =
+            b"{\"event\":\"reserve\",\"name\":\"\xe6\x99\xb4-pl000007.mp3\",\"sha256\":\"aa\",\"folder\":\"Music\",\"ts\":1}\n"
+                .to_vec();
+        bytes.extend_from_slice(&[0xe6, 0x99]); // 下一行只写了一半的字
+        std::fs::write(dir.join("ledger-SER9.jsonl"), &bytes).unwrap();
+
+        let ledger = Ledger::open(&home, "SER9").unwrap();
+        assert_eq!(ledger.next_seq(), 8, "前面那整行仍然生效，坏尾巴只丢一行");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// 只确认过、没留下 reserve 行的账本（比如 reserve 行被手删了）也要把序号推上去，
+    /// 否则重新分配时正好撞上已经 confirm 的名字。
+    #[test]
+    fn 只有确认行的账本也要把序号推上去() {
+        let home = temp_home();
+        let dir = home.join(crate::config::APP_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ledger-SER5.jsonl"),
+            format!(
+                "{{\"event\":\"confirm\",\"name\":\"晴天-pl000042.mp3\",\"sha256\":\"{}\",\"ts\":1}}\n",
+                hex::encode(fp(1))
+            ),
+        )
+        .unwrap();
+        let mut ledger = Ledger::open(&home, "SER5").unwrap();
+        assert_eq!(ledger.next_seq(), 43, "confirm 过的名字也占号");
+        let name = ledger.reserve("晴天", "mp3", fp(2), "Music").unwrap();
+        assert_eq!(name, "晴天-pl000043.mp3");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn 占用判断不分大小写() {
+        let home = temp_home();
+        let mut ledger = Ledger::open(&home, "SER6").unwrap();
+        let name = ledger.reserve("Song", "mp3", fp(1), "Music").unwrap();
+        assert!(ledger.is_name_taken(&name));
+        assert!(
+            ledger.is_name_taken(&name.to_uppercase()),
+            "手表文件系统不分大小写，大写同名也算占用"
+        );
+        assert!(!ledger.is_name_taken("别的名字-pl999999.mp3"));
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    fn song(local_name: &str, fingerprint: [u8; 32]) -> RemoteSong {
+        let ext = local_name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_string())
+            .unwrap_or_else(|| "mp3".into());
+        RemoteSong {
+            path: PathBuf::from(local_name),
+            local_name: local_name.to_string(),
+            remote_name: String::new(),
+            size: 1,
+            ext,
+            fingerprint,
+        }
+    }
+
+    #[test]
+    fn 批量烧名把新名字写回每个条目() {
+        let home = temp_home();
+        let mut ledger = Ledger::open(&home, "SER7").unwrap();
+        let mut items = vec![song("晴天.mp3", fp(1)), song("夜曲.flac", fp(2))];
+        let pending = reserve_names(&mut ledger, &mut items, "Music").unwrap();
+
+        assert_eq!(items[0].remote_name, "晴天-pl000001.mp3");
+        assert_eq!(items[1].remote_name, "夜曲-pl000002.flac");
+        assert_eq!(
+            pending,
+            vec![
+                ("晴天-pl000001.mp3".to_string(), fp(1)),
+                ("夜曲-pl000002.flac".to_string(), fp(2)),
+            ],
+            "要带回原始指纹，传完才能 confirm 这份内容"
+        );
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn 账本行里记的是毫秒时间戳() {
+        let home = temp_home();
+        let before = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let mut ledger = Ledger::open(&home, "SER8").unwrap();
+        ledger.reserve("Song", "mp3", fp(1), "Music").unwrap();
+
+        let text = std::fs::read_to_string(ledger.path()).unwrap();
+        let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        let ts = line["ts"].as_i64().unwrap();
+        assert!(ts >= before, "不能是写死的小数字：{ts} < {before}");
+        assert!(ts < before + 60_000, "得是毫秒，不是秒：{ts}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// 新格式（序号在结尾）判不出来时，还要能退回旧格式（序号在开头）。
+    /// `&&` 写成 `||` 会让它在第一段就返回 None，旧格式就永远走不到。
+    #[test]
+    fn 新格式判不出来时退回旧格式() {
+        assert_eq!(parse_seq("pl000007-plabc.mp3"), Some(7));
+        assert_eq!(
+            strip_seq_tag("pl000007-plabc.mp3").as_deref(),
+            Some("plabc.mp3")
+        );
+        // 只是以 pl 开头的名字，后面没跟 '-'，不是账本名
+        assert_eq!(parse_seq("pl000012abc.mp3"), None);
+        assert_eq!(strip_seq_tag("pl000012abc.mp3"), None);
+    }
+
+    /// 这四种都不算扩展名：空主干、空扩展名、超长、含非字母数字。
+    /// 保守不切——切了就会把 `song-pl000042.` 的序号认出来，等于认错名字。
+    #[test]
+    fn 不像扩展名就不切() {
+        assert_eq!(parse_seq("song-pl000042."), None);
+        assert_eq!(parse_seq("song-pl000042.m4a!"), None);
+        assert_eq!(parse_seq("song-pl000042.verylongext"), None);
+        assert_eq!(parse_seq(".mp3"), None);
+    }
+
+    /// 只有「文件不存在」可以当成空账本。读不了（权限、同名的目录）必须报错：
+    /// 当成空账本等于把序号退回 1，之后每个名字都可能撞上手表上已有的文件。
+    #[test]
+    fn 账本读不了要报错而不是当成空的() {
+        let home = temp_home();
+        let dir = home.join(crate::config::APP_DIR_NAME);
+        // 同名建个目录：读它会报「是个目录」，不是 NotFound
+        std::fs::create_dir_all(dir.join("ledger-SER10.jsonl")).unwrap();
+        let err = Ledger::open(&home, "SER10").unwrap_err();
+        assert!(format!("{err:#}").contains("读不了账本"), "{err:#}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn 清洗歌名把控制字符和路径符号都换掉() {
+        assert_eq!(sanitize_name("a\tb"), "a_b", "控制字符也要换");
+        assert_eq!(sanitize_name("a\\b"), "a_b");
+        assert_eq!(sanitize_name("a<b"), "a_b");
+        assert_eq!(sanitize_name("a>b"), "a_b");
+        assert_eq!(sanitize_name("a|b"), "a_b");
+        assert_eq!(sanitize_name("...."), "track", "只剩点就退回 track");
+    }
+
+    /// 只有「像扩展名」的尾巴才剥（≤5 位、字母数字）。剥错了会连歌名一起吃掉。
+    #[test]
+    fn 清洗歌名只剥像扩展名的尾巴() {
+        assert_eq!(sanitize_name("song.mp3"), "song");
+        assert_eq!(sanitize_name("song.verylongext"), "song.verylongext");
+        assert_eq!(sanitize_name("song.m4a!"), "song.m4a!");
     }
 }
