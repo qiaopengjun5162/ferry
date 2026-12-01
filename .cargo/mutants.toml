@@ -96,4 +96,13 @@ exclude_re = [
   # 前提：循环里对每块只是 `hasher.update(&buf[..n])`，没有按块做别的事。
   # 注意 `*` 改 `/` 会变成 0 字节缓冲、指纹恒为空——那个是不等价的，测试已抓住。
   "src/scanner\\.rs:11:[0-9]+: replace \\* with \\+",
+
+  # ------------------------------------------- 运动数据摆渡（activity/mod.rs）
+  # load 里 `Ok(mut v) if !v.is_empty()` 的 guard 去掉。
+  # 三个解析器现在都不会返回 Ok(空列表)：gpx 恒返回 vec![一整场]，tcx 空结果
+  # 报 Err（「这个 TCX 里没有可用的运动记录」），fit 空结果也报 Err。
+  # 所以走到这一行时 v 必非空，guard 去掉后 `Ok(_)` 那条 note 永远不会被漏掉。
+  # ⚠️ 前提：将来若新增解析器、且它允许返回 Ok(vec![])，这条等价就不成立——
+  # 删掉本条，补一条「解析出空列表要记 SkipNote」的测试。
+  "src/activity/mod\\.rs:[0-9]+:[0-9]+: replace match guard !v.is_empty\\(\\) with true in load",
 ]

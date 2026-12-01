@@ -239,22 +239,40 @@ pub fn dedup_batch(mut acts: Vec<Activity>) -> BatchDedup {
     BatchDedup { kept, dropped }
 }
 
+/// 给一批活动分配互不撞名的输出路径。两道防线都要有：
+/// 先防本批次内撞名（同一分钟的两场），再防磁盘上已有同名文件——
+/// 只查前者就敢写「绝不覆盖已有文件」，是句空话。
+///
+/// 候选名用有界迭代：真撞到一万份同名就报错停下，别在 while 里转死。
+fn unique_paths(acts: &[Activity], out_dir: &Path, ext: &str) -> Result<Vec<PathBuf>> {
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut paths = Vec::with_capacity(acts.len());
+    for act in acts {
+        let base = act.file_stem();
+        let stem = (0..10_000)
+            .map(|n| {
+                if n == 0 {
+                    base.clone()
+                } else {
+                    format!("{base}-{}", n + 1)
+                }
+            })
+            .find(|s| !used.contains(s) && !out_dir.join(format!("{s}.{ext}")).exists())
+            .ok_or_else(|| anyhow::anyhow!("同名文件太多，无法给「{base}」分配文件名"))?;
+        used.insert(stem.clone());
+        paths.push(out_dir.join(format!("{stem}.{ext}")));
+    }
+    Ok(paths)
+}
+
 /// 把活动写成 TCX 放进输出目录，同名时编号，绝不覆盖已有文件。
 pub fn write_ready(acts: &[Activity], out_dir: &Path) -> Result<Vec<PathBuf>> {
     std::fs::create_dir_all(out_dir)?;
-    let mut written = Vec::new();
-    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for act in acts {
-        let mut stem = act.file_stem();
-        let mut n = 2;
-        while used.contains(&stem) {
-            stem = format!("{}-{}", act.file_stem(), n);
-            n += 1;
-        }
-        used.insert(stem.clone());
-        let path = out_dir.join(format!("{stem}.tcx"));
-        std::fs::write(&path, tcx::write_tcx(act))?;
-        written.push(path);
+    let paths = unique_paths(acts, out_dir, "tcx")?;
+    let mut written = Vec::with_capacity(paths.len());
+    for (act, path) in acts.iter().zip(paths.iter()) {
+        std::fs::write(path, tcx::write_tcx(act))?;
+        written.push(path.clone());
     }
     Ok(written)
 }
@@ -353,19 +371,11 @@ pub fn import(
 /// 把活动写成 FIT，供写手表用。文件名与 TCX 包保持一致，方便对照。
 pub fn write_fit(acts: &[Activity], out_dir: &Path, serial: u32) -> Result<Vec<PathBuf>> {
     std::fs::create_dir_all(out_dir)?;
-    let mut written = Vec::new();
-    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for act in acts {
-        let mut stem = act.file_stem();
-        let mut n = 2;
-        while used.contains(&stem) {
-            stem = format!("{}-{}", act.file_stem(), n);
-            n += 1;
-        }
-        used.insert(stem.clone());
-        let path = out_dir.join(format!("{stem}.fit"));
-        std::fs::write(&path, fit::encode(act, serial))?;
-        written.push(path);
+    let paths = unique_paths(acts, out_dir, "fit")?;
+    let mut written = Vec::with_capacity(paths.len());
+    for (act, path) in acts.iter().zip(paths.iter()) {
+        std::fs::write(path, fit::encode(act, serial))?;
+        written.push(path.clone());
     }
     Ok(written)
 }
@@ -463,5 +473,234 @@ mod tests {
             "要讲清楚为什么不行：{}",
             scan.notes[0].reason
         );
+    }
+
+    /// 一个点就够真解析了。zip 的「有轨迹 / 没轨迹」两只样本共用它，
+    /// 保证差别只在包里有没有 gpx，不在 gpx 本身写得对不对。
+    const ONE_POINT_GPX: &[u8] = b"<?xml version=\"1.0\"?><gpx version=\"1.1\"><trk><trkseg>\
+<trkpt lat=\"39.9\" lon=\"116.4\"><time>2026-11-10T22:30:00Z</time></trkpt>\
+</trkseg></trk></gpx>";
+
+    fn pack(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        zip::tests::build_zip(entries)
+    }
+
+    // ------------------------------------------------ 顶层 zip：有货 / 没货
+
+    #[test]
+    fn top_level_zip_with_track_counts_as_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("one.zip");
+        std::fs::write(&p, pack(&[("routes/run1.gpx", ONE_POINT_GPX, true)])).unwrap();
+
+        let scan = scan_inputs(&[p]);
+        assert_eq!(scan.zips, 1, "解出轨迹的包要算一个");
+        assert_eq!(scan.files.len(), 1);
+        assert!(
+            scan.notes.is_empty(),
+            "有货的包不该报空：{:?}",
+            scan.notes.iter().map(|n| &n.reason).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn top_level_zip_without_track_says_empty_and_does_not_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("empty.zip");
+        std::fs::write(&p, pack(&[("summary.csv", b"date,km\n", false)])).unwrap();
+
+        let scan = scan_inputs(&[p]);
+        assert_eq!(scan.zips, 0, "空包不算解开一个包");
+        assert!(scan.files.is_empty(), "csv 不能当轨迹送进去");
+        assert!(
+            scan.notes
+                .iter()
+                .any(|n| n.reason.contains("没有 gpx / tcx / fit")),
+            "要当面说清包里没货：{:?}",
+            scan.notes.iter().map(|n| &n.reason).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn json_backup_gets_a_readable_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("backup.json");
+        std::fs::write(&p, "{}").unwrap();
+
+        let scan = scan_inputs(&[p]);
+        assert!(scan.files.is_empty());
+        assert_eq!(scan.notes.len(), 1);
+        assert!(
+            scan.notes[0].reason.contains("备份数据"),
+            "logs 不是轨迹，要说清去哪导出：{}",
+            scan.notes[0].reason
+        );
+    }
+
+    // ------------------------------------------------------ 临时目录名清洗
+
+    #[test]
+    fn sanitize_dir_keeps_safe_chars_and_caps_length() {
+        assert_eq!(sanitize_dir("a-b_c"), "a-b_c", "连字符和下划线是安全的");
+        let got = sanitize_dir("咕咚/导出:2026?.zip");
+        for bad in ['/', ':', '?'] {
+            assert!(!got.contains(bad), "'{bad}' 必须被换掉：{got}");
+        }
+        assert_eq!(sanitize_dir(&"a".repeat(200)).len(), 80, "目录名要封顶");
+    }
+
+    // ---------------------------------------------------------- 递归与深度
+
+    #[test]
+    fn walk_stops_after_seven_levels_and_tells_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut dir = tmp.path().to_path_buf();
+        let mut sixth = PathBuf::new();
+        for i in 0..8 {
+            dir = dir.join(format!("d{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            if i == 5 {
+                sixth = dir.join("six.gpx");
+            }
+        }
+        std::fs::write(&sixth, ONE_POINT_GPX).unwrap();
+        std::fs::write(dir.join("deep.gpx"), ONE_POINT_GPX).unwrap();
+
+        let scan = scan_inputs(&[tmp.path().to_path_buf()]);
+        assert_eq!(scan.files.len(), 1, "第 6 层要收，第 7 层起不收");
+        assert!(scan.files[0].ends_with("six.gpx"));
+        assert!(
+            scan.notes.iter().any(|n| n.reason.contains("嵌套太深")),
+            "跳过深层要留一句，别静默：{:?}",
+            scan.notes.iter().map(|n| &n.reason).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn deep_empty_zip_does_not_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            sub.join("empty.zip"),
+            pack(&[("summary.csv", b"date,km\n", false)]),
+        )
+        .unwrap();
+
+        let scan = scan_inputs(&[tmp.path().to_path_buf()]);
+        assert_eq!(scan.zips, 0, "深层空包也不该算成一个");
+    }
+
+    // -------------------------------------------------------------- 读取批
+
+    #[test]
+    fn empty_tcx_is_noted_not_loaded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("empty.tcx");
+        std::fs::write(&p, "<?xml version=\"1.0\"?><TrainingCenterDatabase/>").unwrap();
+
+        let (acts, notes) = load(&[p]);
+        assert!(acts.is_empty());
+        assert_eq!(notes.len(), 1, "读不出的文件要单独记一笔");
+        assert!(
+            notes[0].reason.contains("没有可用的运动记录"),
+            "要说清没读出什么：{}",
+            notes[0].reason
+        );
+    }
+
+    // -------------------------------------------------------------- 批内去重
+
+    #[test]
+    fn dedup_of_equal_quality_keeps_the_first_seen() {
+        let a = act("2026-11-01T01:00:00Z", 1800, 5000.0, false, "a.gpx");
+        let b = act("2026-11-01T01:00:00Z", 1800, 5000.0, false, "b.gpx");
+
+        let d = dedup_batch(vec![a, b]);
+        assert_eq!(d.kept.len(), 1);
+        assert_eq!(d.kept[0].source.to_string_lossy(), "a.gpx");
+        assert_eq!(d.dropped.len(), 1);
+        assert_eq!(d.dropped[0].0.source.to_string_lossy(), "b.gpx");
+    }
+
+    // ------------------------------------------------------- 写出：两份共用
+
+    #[test]
+    fn write_ready_numbers_same_stem_without_overwriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let acts: Vec<_> = (0..3)
+            .map(|_| act("2026-11-01T01:00:00Z", 1800, 5000.0, false, "same.gpx"))
+            .collect();
+
+        let paths = write_ready(&acts, tmp.path()).unwrap();
+        let names: Vec<_> = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.len(), 3);
+        assert!(names[0].ends_with(".tcx"), "{names:?}");
+        assert!(names[1].ends_with("-2.tcx"), "第二份要编号：{names:?}");
+        assert!(names[2].ends_with("-3.tcx"), "第三份要递增：{names:?}");
+    }
+
+    #[test]
+    fn write_ready_does_not_overwrite_a_file_already_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = act("2026-11-01T01:00:00Z", 1800, 5000.0, false, "run.gpx");
+        let first = write_ready(std::slice::from_ref(&a), tmp.path()).unwrap();
+        std::fs::write(&first[0], "用户手工改过的内容").unwrap();
+
+        let second = write_ready(&[a], tmp.path()).unwrap();
+        assert_ne!(second[0], first[0], "重跑要换名字，不能盖掉旧文件");
+        assert_eq!(
+            std::fs::read_to_string(&first[0]).unwrap(),
+            "用户手工改过的内容",
+            "旧文件要原样留着"
+        );
+    }
+
+    #[test]
+    fn write_fit_writes_named_files_with_content() {
+        let tmp = tempfile::tempdir().unwrap();
+        let acts: Vec<_> = (0..3)
+            .map(|_| act("2026-11-01T01:00:00Z", 1800, 5000.0, false, "same.gpx"))
+            .collect();
+
+        let paths = write_fit(&acts, tmp.path(), 42).unwrap();
+        let names: Vec<_> = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.len(), 3);
+        assert!(names[0].ends_with(".fit"), "{names:?}");
+        assert!(names[1].ends_with("-2.fit"), "第二份要编号：{names:?}");
+        assert!(names[2].ends_with("-3.fit"), "第三份要递增：{names:?}");
+        for p in &paths {
+            assert!(
+                std::fs::metadata(p).unwrap().len() > 20,
+                "写出的是空文件：{}",
+                p.display()
+            );
+        }
+    }
+
+    // -------------------------------------------------------------- 强制重传
+
+    #[test]
+    fn prepare_skips_seen_unless_force() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("run.gpx");
+        std::fs::write(&p, ONE_POINT_GPX).unwrap();
+        let parsed = parse_file(&p).unwrap();
+        let mut ledger = RunLedger::load(tmp.path().join("runs.jsonl"));
+        ledger.record(&parsed[0], "ready", "run.gpx").unwrap();
+
+        let normal = prepare(std::slice::from_ref(&p), &ledger, "ready", false).unwrap();
+        assert_eq!(normal.kept.len(), 0, "导过的默认跳过");
+        assert_eq!(normal.already.len(), 1);
+
+        let forced = prepare(&[p], &ledger, "ready", true).unwrap();
+        assert_eq!(forced.kept.len(), 1, "--force 要真重新做");
+        assert_eq!(forced.already.len(), 0);
     }
 }
