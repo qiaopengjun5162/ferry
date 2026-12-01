@@ -34,7 +34,7 @@ pub(crate) fn dispatch(
                 eprintln!("提示：运动账本里有 {} 行损坏已忽略", ledger.bad_lines());
             }
             let outcome = activity::import(&paths, &out_dir, &mut ledger, "ready", opts.force)?;
-            ferry::util::print_import_report(&outcome);
+            print!("{}", ferry::util::import_report(&outcome));
             if outcome.kept.is_empty() {
                 if outcome.already.is_empty() {
                     return Err(anyhow::anyhow!("没有可导入的运动记录"));
@@ -69,7 +69,7 @@ pub(crate) fn dispatch(
             let rep = device.push_activities(&files, &mut |cur, all, name| {
                 println!("[{cur}/{all}] {name}");
             })?;
-            ferry::util::print_activity_push(&rep, files.len());
+            print!("{}", ferry::util::push_report(&rep, files.len()));
             let failed: std::collections::HashSet<String> =
                 rep.failed.iter().map(|(n, _)| n.clone()).collect();
             for (act, f) in prep.kept.iter().zip(files.iter()) {

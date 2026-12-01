@@ -9,7 +9,7 @@ use ferry::device::probe;
 use ferry::ledger::{Ledger, reserve_names};
 use ferry::plan::{SkipReason, build_plan};
 use ferry::tag;
-use ferry::util::{human, print_report};
+use ferry::util::{human, transfer_report};
 use ferry::{Config, MusicDevice, SentLog, TargetFolder, scan_songs};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -209,7 +209,7 @@ pub(crate) fn ship_music(
                 last = cur;
             }
         })?;
-        print_report(&report, total);
+        print!("{}", transfer_report(&report, total));
 
         // 只有读回哈希校验一致的，才算真正成功：confirm 进账本 + 记进已传记录。
         // 账本记「表上真实字节哈希」(content_hash) 供 verify 巡检比对；
@@ -422,7 +422,7 @@ pub(crate) fn ship_runs(
         eprintln!("提示：运动账本里有 {} 行损坏已忽略", ledger.bad_lines());
     }
     let outcome = activity::import(paths, &out_dir, &mut ledger, "ready", force)?;
-    ferry::util::print_import_report(&outcome);
+    print!("{}", ferry::util::import_report(&outcome));
     if outcome.kept.is_empty() && outcome.already.is_empty() {
         anyhow::bail!("这些文件里读不出运动记录（没有时间、距离这样的内容）");
     }
@@ -448,7 +448,7 @@ pub(crate) fn ship_runs(
     let rep = device.push_activities(&files, &mut |cur, all, name| {
         println!("[{cur}/{all}] {name}");
     })?;
-    ferry::util::print_activity_push(&rep, files.len());
+    print!("{}", ferry::util::push_report(&rep, files.len()));
     let failed: std::collections::HashSet<String> =
         rep.failed.iter().map(|(n, _)| n.clone()).collect();
     for (act, f) in prep.kept.iter().zip(files.iter()) {
