@@ -283,6 +283,21 @@ clone 下来一条 `just install` 就能装。**但退路不能因此腐化**：
   改成 `64 + 1024`，SHA-256 按字节流累积，结果一模一样（只是每次少读点）。
   这种写进 `exclude_re` 并注明「改的只是分块大小」，`*` 改 `/` 那种会变成 0 字节
   缓冲、指纹恒为空的是真 bug，测试已经抓住了——两种要分开对待。
+- **「跑外部命令」的那层，先把参数和判定抽成纯函数**（2026-12-01，`tag.rs`）。
+  原来 `remux` 里只有一个大 `Command`：参数写错**不会报任何错**——
+  少个 `-vn` 只是封面被当视频编码，把 `-c copy` 用在转码上会产出
+  「扩展名 mp3、内容 flac」的坏文件，而 ffmpeg 照样退出 0。抽成
+  `ffmpeg_args(src, mode, genre, dst) -> Vec<OsString>` + `output_ext()` 之后，
+  断言的是一串字符串：`-vn` / `libmp3lame` / `192k` / `-c copy` / `genre=Podcast`。
+  失败判定同理，抽成 `check_output(status, produced)`：退出码非 0 和「产出 0 字节」
+  是两件事、两句文案，用一个真 `ExitStatus::from_raw(256)` 就能分别测到。
+  同理，`wait_with_timeout` 拿真子进程测：`sh -c "exit 3"` 验状态带回，
+  `sh -c "sleep 5"` + 200ms 超时验「杀掉并返回 None」。
+- **`TempPath` 一离开作用域就把文件删掉**（2026-12-01）。`temp_path` 原来写的是
+  `file.into_temp_path().to_path_buf()`：拿到路径的那一瞬间文件已经被删了，
+  create-new 抢注的保证没了，注释里「文件已存在且为空」也成了假话。改成 `.keep()`。
+  另外测 `Drop`（删临时副本、不碰原文件）要在同一个函数里显式 `drop(...)`，
+  否则 `Drop` 根本跑不到。
 - **「解析器看起来测过了」多半是只测了一个字段**（2026-12-01，`activity/tcx.rs`）：
   5 条测试挂了很久，跑变异 55 个变异体漏网 23 个——几乎全是「删掉一个 match
   分支」：坐标、海拔、单点累计距离、`TotalTimeSeconds`、`Calories` 删掉都不红，
