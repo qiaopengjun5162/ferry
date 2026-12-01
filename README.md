@@ -4,13 +4,23 @@
 
 源码：[github.com/qiaopengjun5162/ferry](https://github.com/qiaopengjun5162/ferry)
 
-装一次，之后在任何目录都能直接敲 `ferry`：
+装一次，之后在任何目录都能直接敲 `ferry`。
+
+**不想装 Rust 工具链？** 到 [Releases](https://github.com/qiaopengjun5162/ferry/releases)
+下载 `ferry-*-arm64.tar.gz`（Apple 芯片的 Mac），解压后放进 `~/.cargo/bin`：
 
 ```bash
-just install            # 在源码目录里跑，装到 ~/.cargo/bin
+mkdir -p ~/.cargo/bin
+tar xzf ferry-v*-arm64.tar.gz -C ~/.cargo/bin
 ```
 
-就这一条。**不需要先装 libmtp，也不需要 Homebrew 的 C 库**——送歌、写运动记录
+**有 Rust 工具链？** 在源码目录里跑：
+
+```bash
+just install            # 装到 ~/.cargo/bin
+```
+
+两条路都**不需要先装 libmtp，也不需要 Homebrew 的 C 库**——送歌、写运动记录
 走的是纯 Rust 的 MTP 实现，零系统依赖，也不往终端打英文日志。
 
 `libmtp` 那套老实现留作退路，但**默认不编进来**（这也是为什么不用装 C 库）。

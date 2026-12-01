@@ -1,0 +1,32 @@
+name: release
+
+# 推一个 v* 标签就出可下载的二进制。
+# 目的只有一个：让没有 Rust 工具链的人也能用上——否则「上线」只是开发者自己能装。
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # --locked：跟着仓库里的 Cargo.lock 编，别在发布时悄悄升依赖。
+      - run: cargo build --release --locked
+
+      - name: 打包
+        run: |
+          cd target/release
+          tar czf "ferry-${{ github.ref_name }}-arm64.tar.gz" ferry
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/ferry-${{ github.ref_name }}-arm64.tar.gz
+          generate_release_notes: true
