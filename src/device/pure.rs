@@ -115,7 +115,7 @@ impl MusicDevice for PureDevice {
             let mut sent_ok: Vec<(String, [u8; 32], ObjectHandle, [u8; 32])> =
                 Vec::with_capacity(items.len());
             const MAX_NOTES: usize = 8;
-            let mut note_overflow = 0usize;
+            let mut notes = NoteBuffer::new(MAX_NOTES);
             let total = items.len();
 
             for (idx, item) in items.iter().enumerate() {
@@ -125,11 +125,7 @@ impl MusicDevice for PureDevice {
                 // 无损格式：转成 MP3。音乐目录里佳明原生支持的格式直接用原文件。
                 let staged = tag::stage(item, folder);
                 if let Some(note) = &staged.note {
-                    if report.notes.len() < MAX_NOTES {
-                        report.notes.push(note.clone());
-                    } else {
-                        note_overflow += 1;
-                    }
+                    notes.add(note.clone());
                 }
 
                 // 基准哈希 = 实际发出去的这份文件的哈希。不能用 item.fingerprint：
@@ -239,11 +235,7 @@ impl MusicDevice for PureDevice {
                 }
             }
 
-            if note_overflow > 0 {
-                report
-                    .notes
-                    .push(format!("另有 {note_overflow} 首有类似提示，已省略"));
-            }
+            report.notes = notes.finish();
 
             Ok(report)
         })
@@ -258,7 +250,7 @@ impl MusicDevice for PureDevice {
             let storages = device.storages().await.map_err(|e| anyhow!(describe(&e)))?;
             let storage = pick_storage(&storages)?;
 
-            let want: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+            let want = wanted_set(names);
             let Some(dir) = child_folder(storage, None, folder.dir_name()).await? else {
                 return Ok(0);
             };
@@ -269,8 +261,7 @@ impl MusicDevice for PureDevice {
                 .await
                 .map_err(|e| anyhow!(describe(&e)))?
             {
-                if obj.is_file()
-                    && want.contains(&obj.filename.to_lowercase())
+                if should_delete(&obj.filename, obj.is_file(), &want)
                     && storage.delete(obj.handle).await.is_ok()
                 {
                     removed += 1;
@@ -445,26 +436,47 @@ fn open_device() -> Result<MtpDevice> {
         })
         .collect();
 
-    let pick = match find_garmin(&ids) {
-        Some(i) => &devices[i],
-        // 认不出厂商、但 USB 上只有一台设备——那就是它。
-        // 两台以上又认不出来就报错：猜错会把歌传进手机。
-        None if devices.len() == 1 => &devices[0],
-        None => {
-            let extra = describe_usb(&ids).unwrap_or_default();
-            anyhow::bail!(
-                "没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}"
-            );
-        }
-    };
+    let pick = &devices[pick_device(&ids, devices.len())?];
 
     let opened = pollster::block_on(async {
-        match pick.serial_number.as_deref() {
-            Some(s) if !s.trim().is_empty() => MtpDevice::open_by_serial(s).await,
-            _ => MtpDevice::open_by_location(pick.location_id).await,
+        match open_by(pick.serial_number.as_deref(), pick.location_id) {
+            OpenBy::Serial(s) => MtpDevice::open_by_serial(s).await,
+            OpenBy::Location(l) => MtpDevice::open_by_location(l).await,
         }
     });
     opened.map_err(|e| anyhow!(describe(&e)))
+}
+
+/// 从枚举到的设备里挑出手表的下标。`count` 是枚举到的设备总数。
+///
+/// 认不出厂商、但 USB 上只有一台设备——那就是它。两台以上又认不出来就报错：
+/// 猜错会把歌传进手机的存储里。这段判断不碰硬件，抽出来才测得动。
+fn pick_device(ids: &[UsbId<'_>], count: usize) -> Result<usize> {
+    match find_garmin(ids) {
+        Some(i) => Ok(i),
+        None if count == 1 => Ok(0),
+        None => {
+            let extra = describe_usb(ids).unwrap_or_default();
+            Err(anyhow!(
+                "没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}"
+            ))
+        }
+    }
+}
+
+/// 打开设备的入口：有序列号就按序列号认，没有（或只有空白）就按 USB 位置认。
+/// 有些固件会报一个全是空格的序列号，按它开会失败，所以空白要当成「没报」。
+#[derive(Debug, PartialEq, Eq)]
+enum OpenBy<'a> {
+    Serial(&'a str),
+    Location(u64),
+}
+
+fn open_by(serial: Option<&str>, location: u64) -> OpenBy<'_> {
+    match serial {
+        Some(s) if !s.trim().is_empty() => OpenBy::Serial(s),
+        _ => OpenBy::Location(location),
+    }
 }
 
 /// 选一个最合适的存储。规矩在 `device::pick_storage_index`，和 `libmtp` 共用一份。
@@ -485,6 +497,17 @@ fn pick_storage(storages: &[Storage]) -> Result<&Storage> {
         .collect();
     let idx = pick_storage_index(&facts).context("手表没有可用的存储空间")?;
     Ok(&storages[idx])
+}
+
+/// 待删清单统一转小写：账本里记的名字和手表上的大小写经常不一致。
+fn wanted_set(names: &[String]) -> HashSet<String> {
+    names.iter().map(|n| n.to_lowercase()).collect()
+}
+
+/// 只删「文件」，且名字在清单里（大小写不敏感）。
+/// 目录即使同名也不能碰——那可能是一整个文件夹。
+fn should_delete(name: &str, is_file: bool, want: &HashSet<String>) -> bool {
+    is_file && want.contains(&name.to_lowercase())
 }
 
 /// 在某个目录下按名字找子目录（大小写不敏感）。`None` 表示存储根目录。
@@ -577,24 +600,84 @@ async fn readback_hash(
         .download(handle, ByteRange::Full)
         .await
         .map_err(|e| describe(&e))?;
-    let mut hasher = Sha256::new();
-    let mut total = 0usize;
+    let mut hasher = BackHasher::new();
     while let Some(item) = dl.next_chunk().await {
         match item {
-            Ok(chunk) => {
-                hasher.update(&chunk);
-                total += chunk.len();
-            }
+            Ok(chunk) => hasher.feed(&chunk),
             Err(e) => return Err(describe(&e)),
         }
     }
-    if total == 0 {
-        return Err("读回 0 字节".into());
+    hasher.finish()
+}
+
+/// 边读边算的哈希累加器，顺便记住一共收了多少字节。
+///
+/// 抽出来是因为「读回 0 字节」这条判据是防幽灵条目的最后一道关，而它只能靠
+/// 喂块来测——真连手表跑不了单测，这段逻辑就永远没人验证过。
+struct BackHasher {
+    hasher: Sha256,
+    total: usize,
+}
+
+impl BackHasher {
+    fn new() -> Self {
+        Self {
+            hasher: Sha256::new(),
+            total: 0,
+        }
     }
-    let d = hasher.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&d);
-    Ok(out)
+
+    fn feed(&mut self, chunk: &[u8]) {
+        self.hasher.update(chunk);
+        self.total += chunk.len();
+    }
+
+    /// 一块都没读到就是「没验上」，不能拿空文件的哈希去和本地的比。
+    fn finish(self) -> std::result::Result<[u8; 32], String> {
+        if self.total == 0 {
+            return Err("读回 0 字节".into());
+        }
+        let d = self.hasher.finalize();
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&d);
+        Ok(out)
+    }
+}
+
+/// 提示收纳：最多留 `max` 条，多出来的只记数，最后并成一句「另有 N 首」。
+///
+/// 抽成结构体是因为「第 8 条和第 9 条分别怎么处理」决定了用户看到的是完整提示
+/// 还是「已省略」；写在上传循环里就只能靠真手表跑出来看。
+struct NoteBuffer {
+    notes: Vec<String>,
+    max: usize,
+    overflow: usize,
+}
+
+impl NoteBuffer {
+    fn new(max: usize) -> Self {
+        Self {
+            notes: Vec::new(),
+            max,
+            overflow: 0,
+        }
+    }
+
+    fn add(&mut self, note: String) {
+        if self.notes.len() < self.max {
+            self.notes.push(note);
+        } else {
+            self.overflow += 1;
+        }
+    }
+
+    fn finish(mut self) -> Vec<String> {
+        if self.overflow > 0 {
+            self.notes
+                .push(format!("另有 {} 首有类似提示，已省略", self.overflow));
+        }
+        self.notes
+    }
 }
 
 /// 把库里的错误翻成人话。命令行上看到 `Timeout` 这种词没有意义——
@@ -637,9 +720,123 @@ mod tests {
         assert!(describe(&mtp_rs::Error::StorageFull).contains("空间"));
         assert!(describe(&mtp_rs::Error::Disconnected).contains("线"));
         assert!(describe(&mtp_rs::Error::AccessDenied).contains("只读"));
-        assert!(describe(&mtp_rs::Error::NameTooLong { units: 300 }).contains("300"));
+        assert!(describe(&mtp_rs::Error::PermissionDenied).contains("USB"));
+        assert!(describe(&mtp_rs::Error::Unsupported).contains("不支持"));
+        let too_long = describe(&mtp_rs::Error::NameTooLong { units: 300 });
+        // 库里自带的那句英文里也写着 300 / 254，所以只查关键词分不出
+        // 「我们的翻译」和「库的原文」——得钉住整句。
+        assert_eq!(too_long, "文件名太长（300 个字符，上限 254）");
         // 没单独归类的也得原样说清，不能变成空字符串
-        assert!(!describe(&mtp_rs::Error::Cancelled).is_empty());
+        assert_eq!(
+            describe(&mtp_rs::Error::Cancelled),
+            mtp_rs::Error::Cancelled.to_string()
+        );
+    }
+
+    fn usb<'a>(vid: u16, pid: u16, vendor: Option<&'a str>, product: Option<&'a str>) -> UsbId<'a> {
+        UsbId {
+            vendor_id: vid,
+            product_id: pid,
+            vendor,
+            product,
+        }
+    }
+
+    #[test]
+    fn 手机排在前面也还是挑手表() {
+        // 认得出就按认出来的来，不管它排第几个。
+        let ids = [
+            usb(0x04e8, 0x6860, Some("Samsung"), Some("Galaxy S21")),
+            usb(0x091e, 0x0003, Some("Garmin"), Some("Forerunner 955")),
+        ];
+        assert_eq!(pick_device(&ids, 2).unwrap(), 1);
+    }
+
+    #[test]
+    fn 认不出厂商但只有一台设备就用它() {
+        let ids = [usb(0x1234, 0x5678, None, None)];
+        assert_eq!(pick_device(&ids, 1).unwrap(), 0);
+    }
+
+    #[test]
+    fn 两台以上又认不出厂商就报错别猜() {
+        // 猜错的代价是把歌传进手机存储，所以宁可报错。
+        let ids = [
+            usb(0x04e8, 0x6860, Some("Samsung"), Some("Galaxy S21")),
+            usb(0x18d1, 0x4ee1, Some("Google"), Some("Pixel 7")),
+        ];
+        let err = pick_device(&ids, 2).unwrap_err().to_string();
+        assert!(err.contains("没连上手表"), "{err}");
+        assert!(
+            err.contains("Galaxy S21") && err.contains("Pixel 7"),
+            "要把看到的设备列出来，才知道自己插的是啥：{err}"
+        );
+    }
+
+    #[test]
+    fn 一台也没插时不念设备清单() {
+        let err = pick_device(&[], 0).unwrap_err().to_string();
+        assert!(err.contains("MTP"), "{err}");
+        assert!(
+            !err.contains("USB 上有这些设备"),
+            "什么都没插就别列一串空话：{err}"
+        );
+    }
+
+    #[test]
+    fn 有序列号按序列号开没有就按位置开() {
+        assert_eq!(open_by(Some("3AB123456"), 7), OpenBy::Serial("3AB123456"));
+        assert_eq!(
+            open_by(Some("   "), 7),
+            OpenBy::Location(7),
+            "只有空白的序列号等于没报，按它开必失败"
+        );
+        assert_eq!(open_by(None, 7), OpenBy::Location(7));
+    }
+
+    #[test]
+    fn 读回逐块累积后按整份文件算哈希() {
+        let mut h = BackHasher::new();
+        h.feed(b"hello, ");
+        h.feed(b"ferry");
+        // 参考值由 `printf 'hello, ferry' | shasum -a 256` 独立算出
+        assert_eq!(
+            hex::encode(h.finish().unwrap()),
+            "3e14e5abf208c0f2d3a707f8c598d76e68b4dbb05a960992888dd57002abce80"
+        );
+    }
+
+    #[test]
+    fn 一块都没读到算没验上不算空文件一致() {
+        let err = BackHasher::new().finish().unwrap_err();
+        assert!(err.contains("0 字节"), "{err}");
+    }
+
+    #[test]
+    fn 只删文件且名字在清单里() {
+        // 账本记的 `晴天.MP3` 和手表上的 `晴天.mp3` 是同一个文件。
+        let want = wanted_set(&["晴天.MP3".to_string()]);
+        assert!(should_delete("晴天.mp3", true, &want));
+        assert!(!should_delete("晴天.mp3", false, &want), "同名目录不能碰");
+        assert!(!should_delete("晴天.flac", true, &want), "不在清单里就不动");
+    }
+
+    #[test]
+    fn 提示最多留八条多出来的并成一句() {
+        let mut full = NoteBuffer::new(8);
+        for i in 1..=8 {
+            full.add(format!("第 {i} 条"));
+        }
+        assert_eq!(full.finish().len(), 8, "正好八条时不该多出省略句");
+
+        let mut over = NoteBuffer::new(8);
+        for i in 1..=10 {
+            over.add(format!("第 {i} 条"));
+        }
+        let out = over.finish();
+        assert_eq!(out.len(), 9);
+        assert_eq!(out[7], "第 8 条", "留下的是前八条");
+        assert_eq!(out[8], "另有 2 首有类似提示，已省略");
     }
 
     /// 把流里的东西全部收回来，顺便数一下分了几块。
