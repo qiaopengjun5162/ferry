@@ -41,11 +41,15 @@ pollster = "0.4"
 bytes = "1"
 futures = "0.3"
 
+[dev-dependencies]
+# 假手表：用本地目录当存储、走完整 MTP 二进制协议，还能注入「接口说成功但对象丢了」
+# 「读回 0 字节」。只在测试构建里编，正常构建不带这个 feature（它拉一个 notify）。
+mtp-rs = { version = "0.38.1", features = ["virtual-device"] }
+
 # 对比两个后端的探针直接引用 LibMtpDevice，只在开了 libmtp feature 时才有意义。
 [[example]]
 name = "mtp_probe"
 required-features = ["libmtp"]
-
 [profile.release]
 lto = true
 codegen-units = 1

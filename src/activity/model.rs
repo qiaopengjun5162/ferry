@@ -387,6 +387,14 @@ pub struct ActivityPushReport {
     pub notes: Vec<String>,
 }
 
+impl ActivityPushReport {
+    /// 记一次失败：计数和原因一起加（理由见 `UploadReport::fail_once`）。
+    pub fn fail_once(&mut self, name: &str, why: impl Into<String>) {
+        self.fail += 1;
+        self.failed.push((name.to_string(), why.into()));
+    }
+}
+
 pub fn format_duration(secs: u32) -> String {
     let h = secs / 3600;
     let m = (secs % 3600) / 60;
@@ -916,5 +924,20 @@ mod tests {
         assert_eq!(shift_local_to_utc(t, 8 * 3600), at("2026-11-01T03:00:00Z"));
         // 西五区是负时差，得往回加
         assert_eq!(shift_local_to_utc(t, -5 * 3600), at("2026-11-01T16:00:00Z"));
+    }
+
+    #[test]
+    fn 活动推失败时数字和原因一起加() {
+        let mut r = ActivityPushReport::default();
+        r.fail_once("2026-11-30.fit", "文件名不是合法 UTF-8");
+        assert_eq!(r.fail, 1);
+        assert_eq!(
+            r.failed,
+            vec![(
+                "2026-11-30.fit".to_string(),
+                "文件名不是合法 UTF-8".to_string()
+            )]
+        );
+        assert_eq!(r.ok, 0);
     }
 }

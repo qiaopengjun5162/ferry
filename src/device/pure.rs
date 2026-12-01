@@ -130,35 +130,10 @@ impl MusicDevice for PureDevice {
 
                 // 基准哈希 = 实际发出去的这份文件的哈希。不能用 item.fingerprint：
                 // 播客打过 genre 标签后内容变了，读回要和「真正发出去的字节」比。
-                let local_hash = match hash_local_file(&staged.path) {
-                    Some(h) => h,
-                    None => {
-                        report.fail += 1;
-                        report
-                            .failed
-                            .push((item.remote_name.clone(), "读取本地文件失败".into()));
-                        continue;
-                    }
-                };
-
-                let size = match std::fs::metadata(&staged.path) {
-                    Ok(m) => m.len(),
-                    Err(e) => {
-                        report.fail += 1;
-                        report
-                            .failed
-                            .push((item.remote_name.clone(), format!("读取本地文件失败: {e}")));
-                        continue;
-                    }
-                };
-
-                let file = match File::open(&staged.path) {
-                    Ok(f) => f,
-                    Err(e) => {
-                        report.fail += 1;
-                        report
-                            .failed
-                            .push((item.remote_name.clone(), format!("打开文件失败: {e}")));
+                let (file, size, local_hash) = match open_staged(&staged.path) {
+                    Ok(v) => v,
+                    Err(why) => {
+                        report.fail_once(&item.remote_name, why);
                         continue;
                     }
                 };
@@ -186,10 +161,7 @@ impl MusicDevice for PureDevice {
                         if let Some(partial) = e.partial {
                             let _ = storage.delete(partial).await;
                         }
-                        report.fail += 1;
-                        report
-                            .failed
-                            .push((item.remote_name.clone(), describe(&e.source)));
+                        report.fail_once(&item.remote_name, describe(&e.source));
                     }
                 }
             }
@@ -211,27 +183,18 @@ impl MusicDevice for PureDevice {
                     continue;
                 }
 
-                match readback_hash(storage, handle).await {
-                    Ok(remote_hash) if remote_hash == local_hash => {
+                match judge_readback(VS_LOCAL, &local_hash, readback_hash(storage, handle).await) {
+                    Readback::Match => {
                         report.verified.push(VerifiedUpload {
                             name,
                             fingerprint: original_fp,
                             content_hash: local_hash,
                         });
                     }
-                    Ok(remote_hash) => {
-                        report.mismatch.push((
-                            name,
-                            format!(
-                                "读回内容与本地不一致（本地 {} / 手表 {}）",
-                                hex::encode(local_hash),
-                                hex::encode(remote_hash)
-                            ),
-                        ));
-                    }
+                    Readback::Mismatch(why) => report.mismatch.push((name, why)),
                     // 读回不出来就不能说送进去了：单独算一档「没验上」，
                     // 既不算成功，也不塞进「提示」里让人以为只是少了个校验。
-                    Err(e) => report.unverified.push((name, e)),
+                    Readback::Unreadable(why) => report.unverified.push((name, why)),
                 }
             }
 
@@ -312,17 +275,14 @@ impl MusicDevice for PureDevice {
                     continue;
                 };
 
-                match readback_hash(storage, handle).await {
-                    Ok(h) if h == *expected_hash => report.ok += 1,
-                    Ok(h) => report.corrupt.push((
-                        name.clone(),
-                        format!(
-                            "内容与账本记录不符（账本 {} / 手表 {}）",
-                            hex::encode(expected_hash),
-                            hex::encode(h)
-                        ),
-                    )),
-                    Err(e) => report.unreadable.push((name.clone(), e)),
+                match judge_readback(
+                    VS_LEDGER,
+                    expected_hash,
+                    readback_hash(storage, handle).await,
+                ) {
+                    Readback::Match => report.ok += 1,
+                    Readback::Mismatch(why) => report.corrupt.push((name.clone(), why)),
+                    Readback::Unreadable(why) => report.unreadable.push((name.clone(), why)),
                 }
             }
 
@@ -353,36 +313,16 @@ impl MusicDevice for PureDevice {
                 let name = match path.file_name().and_then(|n| n.to_str()) {
                     Some(n) => n.to_string(),
                     None => {
-                        report.fail += 1;
-                        report
-                            .failed
-                            .push((path.display().to_string(), "文件名不是合法 UTF-8".into()));
+                        report.fail_once(&path.display().to_string(), "文件名不是合法 UTF-8");
                         continue;
                     }
                 };
                 on_progress(idx + 1, files.len(), &name);
 
-                let local_hash = match hash_local_file(path) {
-                    Some(h) => h,
-                    None => {
-                        report.fail += 1;
-                        report.failed.push((name, "读取本地文件失败".into()));
-                        continue;
-                    }
-                };
-                let size = match std::fs::metadata(path) {
-                    Ok(m) => m.len(),
-                    Err(e) => {
-                        report.fail += 1;
-                        report.failed.push((name, format!("读取本地文件失败: {e}")));
-                        continue;
-                    }
-                };
-                let file = match File::open(path) {
-                    Ok(f) => f,
-                    Err(e) => {
-                        report.fail += 1;
-                        report.failed.push((name, format!("打开文件失败: {e}")));
+                let (file, size, local_hash) = match open_staged(path) {
+                    Ok(v) => v,
+                    Err(why) => {
+                        report.fail_once(&name, why);
                         continue;
                     }
                 };
@@ -394,26 +334,30 @@ impl MusicDevice for PureDevice {
                     })
                     .await
                 {
-                    Ok(handle) => match readback_hash(storage, handle).await {
-                        Ok(back) if back == local_hash => report.ok += 1,
-                        Ok(_) => {
-                            report.fail += 1;
-                            report.failed.push((name, "读回内容和本地不一致".into()));
+                    Ok(handle) => {
+                        match judge_readback(
+                            VS_LOCAL,
+                            &local_hash,
+                            readback_hash(storage, handle).await,
+                        ) {
+                            Readback::Match => report.ok += 1,
+                            Readback::Mismatch(_) => {
+                                report.fail_once(&name, "读回内容和本地不一致");
+                            }
+                            Readback::Unreadable(e) => {
+                                // 读回通道不可用时只确认「文件在」，不谎报校验通过
+                                report.ok += 1;
+                                report
+                                    .notes
+                                    .push(format!("{name} 已写入，但没能读回校验：{e}"));
+                            }
                         }
-                        Err(e) => {
-                            // 读回通道不可用时只确认「文件在」，不谎报校验通过
-                            report.ok += 1;
-                            report
-                                .notes
-                                .push(format!("{name} 已写入，但没能读回校验：{e}"));
-                        }
-                    },
+                    }
                     Err(e) => {
                         if let Some(partial) = e.partial {
                             let _ = storage.delete(partial).await;
                         }
-                        report.fail += 1;
-                        report.failed.push((name, describe(&e.source)));
+                        report.fail_once(&name, describe(&e.source));
                     }
                 }
             }
@@ -680,6 +624,58 @@ impl NoteBuffer {
     }
 }
 
+/// 打开要发送的本地文件，顺便拿到大小和内容哈希。
+///
+/// 原来这三件事在 `upload` 和 `push_activities` 里各写一遍、各带三个错误分支
+/// （哈希读不出来 / stat 失败 / 打不开），六个分支六句大同小异的话，各自还有
+/// 一句 `fail += 1` —— 少写一句就是「数字涨了但没有原因」。
+/// 收成一处之后只有一种说法，调用方只管记账。
+fn open_staged(path: &std::path::Path) -> std::result::Result<(File, u64, [u8; 32]), String> {
+    let hash = hash_local_file(path).ok_or_else(|| "读取本地文件失败".to_string())?;
+    let file = File::open(path).map_err(|e| format!("打开文件失败: {e}"))?;
+    let size = file
+        .metadata()
+        .map_err(|e| format!("读取本地文件失败: {e}"))?
+        .len();
+    Ok((file, size, hash))
+}
+
+/// 读回比对的三种结局，各自对应报告里的一档，不许混。
+#[derive(Debug, PartialEq, Eq)]
+enum Readback {
+    /// 一个字节不差
+    Match,
+    /// 内容对不上：设备上那份坏了、或者根本不是这一份
+    Mismatch(String),
+    /// 根本没读到（通道断了、读回 0 字节）——不能当成「一致」
+    Unreadable(String),
+}
+
+/// 跟谁比：本地文件，还是账本记录。用户看到的那句话得说清是哪个。
+const VS_LOCAL: &str = "读回内容与本地不一致";
+const VS_LEDGER: &str = "内容与账本记录不符";
+
+/// 拿「期望的哈希」和「从手表读回来的结果」下判断。
+///
+/// 抽成纯函数是因为「内容对不上」这一档在正常设备上造不出来：
+/// 上传写什么、读回就读什么。可它恰恰是最需要说清的一档
+/// （手表上那份坏了），所以只能直接喂两个哈希来问。
+fn judge_readback(
+    label: &str,
+    expected: &[u8; 32],
+    got: std::result::Result<[u8; 32], String>,
+) -> Readback {
+    match got {
+        Ok(h) if &h == expected => Readback::Match,
+        Ok(h) => Readback::Mismatch(format!(
+            "{label}（{} / 手表 {}）",
+            hex::encode(expected),
+            hex::encode(h)
+        )),
+        Err(e) => Readback::Unreadable(e),
+    }
+}
+
 /// 把库里的错误翻成人话。命令行上看到 `Timeout` 这种词没有意义——
 /// 需要知道的是「去关掉哪个程序」或者「线没插好」。
 fn describe(e: &mtp_rs::Error) -> String {
@@ -709,7 +705,118 @@ fn describe(e: &mtp_rs::Error) -> String {
 mod tests {
     use super::*;
     use futures::StreamExt;
+    use mtp_rs::virtual_device::{
+        VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device,
+        unregister_virtual_device,
+    };
     use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::Duration;
+
+    /// mtp-rs 的设备注册表是整进程共享的。两个假手表测试同时跑，
+    /// `list_devices()` 会同时看到两台，「挑出手表」那一步就可能挑到别人家的表。
+    /// 所以这一组排队执行。锁被毒化也照跑——一个测试失败不该拖垮其余。
+    static ONE_WATCH: Mutex<()> = Mutex::new(());
+
+    fn watch_lock() -> MutexGuard<'static, ()> {
+        ONE_WATCH.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// USB 上真插着一块表就别跑：这些测试会真的往设备里写文件。
+    /// （`find_garmin` 按厂商号优先，真表会排在假表前面被挑中。）
+    fn real_watch_attached() -> bool {
+        let attached = MtpDevice::list_devices()
+            .map(|list| {
+                list.iter()
+                    .any(|d| d.vendor_id == crate::device::GARMIN_VID)
+            })
+            .unwrap_or(false);
+        if attached {
+            eprintln!("跳过：USB 上接着真手表，不拿它当测试靶子");
+        }
+        attached
+    }
+
+    static NEXT_WATCH: AtomicUsize = AtomicUsize::new(0);
+
+    /// 一台假手表：拿本地临时目录当存储，注册进 mtp-rs 的设备表。
+    /// 这样 `open_device()` 走的还是那条真路径——列设备、认厂商、按序列号打开——
+    /// 只是线的那头不是金属，是文件系统。
+    struct FakeWatch {
+        root: tempfile::TempDir,
+        serial: String,
+        location: u64,
+    }
+
+    impl FakeWatch {
+        fn new() -> Self {
+            Self::prepared(|_| {})
+        }
+
+        /// `prepare` 在设备注册**之前**跑。假手表启动时按目录内容建对象树，
+        /// 注册完再往磁盘上塞东西它是看不见的（目录监听这里关着）。
+        /// 三个媒体目录先建好，`prepare` 里可以直接往里放文件——要覆盖某条规矩
+        /// （比如根上躺着一个叫 Music 的**文件**）就在 `prepare` 里先删掉它。
+        fn prepared(prepare: impl FnOnce(&Path)) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            for name in TargetFolder::ALL {
+                std::fs::create_dir_all(root.path().join(name.dir_name())).unwrap();
+            }
+            prepare(root.path());
+            let serial = format!(
+                "ferry-test-{}-{}",
+                std::process::id(),
+                NEXT_WATCH.fetch_add(1, Ordering::Relaxed)
+            );
+            let config = VirtualDeviceConfig {
+                // `find_garmin` 认厂商名，所以这里得叫 Garmin
+                manufacturer: "Garmin".into(),
+                model: "Forerunner 265".into(),
+                serial: serial.clone(),
+                storages: vec![VirtualStorageConfig {
+                    description: "Internal Storage".into(),
+                    capacity: 4 * 1024 * 1024 * 1024,
+                    backing_dir: root.path().to_path_buf(),
+                    read_only: false,
+                }],
+                watch_backing_dirs: false,
+                event_poll_interval: Duration::ZERO,
+                ..Default::default()
+            };
+            let info = register_virtual_device(&config);
+            Self {
+                root,
+                serial,
+                location: info.location_id,
+            }
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.root.path().join(rel)
+        }
+    }
+
+    impl Drop for FakeWatch {
+        fn drop(&mut self) {
+            unregister_virtual_device(self.location);
+        }
+    }
+
+    /// 在本地造一首歌，指纹按内容算（和真跑时一样）。
+    fn 造首歌(dir: &Path, name: &str, bytes: &[u8]) -> RemoteSong {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        RemoteSong {
+            path,
+            local_name: name.into(),
+            remote_name: name.into(),
+            size: bytes.len() as u64,
+            ext: "mp3".into(),
+            fingerprint: hash_local_file(&dir.join(name)).unwrap(),
+        }
+    }
 
     #[test]
     fn 每种错误都说人话且指出去哪解决() {
@@ -813,6 +920,54 @@ mod tests {
     }
 
     #[test]
+    fn 读回比对分成对上对不上和读不到() {
+        let a = [1u8; 32];
+        let b = [2u8; 32];
+
+        assert_eq!(judge_readback(VS_LOCAL, &a, Ok(a)), Readback::Match);
+
+        match judge_readback(VS_LOCAL, &a, Ok(b)) {
+            Readback::Mismatch(msg) => {
+                // 用字面量，不用那个常量：常量被改成空串时这句才会红
+                assert!(msg.starts_with("读回内容与本地不一致"), "{msg}");
+                assert!(msg.contains(&hex::encode(a)), "要带本地那份：{msg}");
+                assert!(msg.contains(&hex::encode(b)), "也要带手表那份：{msg}");
+            }
+            other => panic!("内容不一致要单独成一档：{other:?}"),
+        }
+
+        // 验账本的时候说法不一样：用户要知道是「账本记的和表上的不符」
+        match judge_readback(VS_LEDGER, &a, Ok(b)) {
+            Readback::Mismatch(msg) => {
+                assert!(msg.starts_with("内容与账本记录不符"), "{msg}");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        assert_eq!(
+            judge_readback(VS_LOCAL, &a, Err("读回 0 字节".into())),
+            Readback::Unreadable("读回 0 字节".into()),
+            "读不到就是读不到，不能变成「对不上」"
+        );
+    }
+
+    #[test]
+    fn 打不开的本地文件要说清是哪个环节() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("没了.mp3");
+        let why = open_staged(&missing).unwrap_err();
+        assert!(why.contains("读取本地文件失败"), "{why}");
+
+        // 正常文件：打开、大小、哈希一次给全
+        let ok = dir.path().join("有.mp3");
+        std::fs::write(&ok, [4u8; 33]).unwrap();
+        let (file, size, hash) = open_staged(&ok).unwrap();
+        assert_eq!(size, 33);
+        assert_eq!(hash, hash_local_file(&ok).unwrap());
+        assert_eq!(file.metadata().unwrap().len(), 33, "拿到的句柄就是这份文件");
+    }
+
+    #[test]
     fn 只删文件且名字在清单里() {
         // 账本记的 `晴天.MP3` 和手表上的 `晴天.mp3` 是同一个文件。
         let want = wanted_set(&["晴天.MP3".to_string()]);
@@ -837,6 +992,340 @@ mod tests {
         assert_eq!(out.len(), 9);
         assert_eq!(out[7], "第 8 条", "留下的是前八条");
         assert_eq!(out[8], "另有 2 首有类似提示，已省略");
+    }
+
+    // ---- 以下是走完整 MTP 协议的端到端测试（对手是上面那台假手表）----
+    // 这些才是真正会「静默出错」的地方：接口说成功、目录里也有名字，
+    // 但读回来是空的。单测测不了，只能拿一台会说谎的表来试。
+
+    #[test]
+    fn 上传一首之后手表上真的有这个文件() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        let watch = FakeWatch::new();
+        let local = tempfile::tempdir().unwrap();
+        let song = 造首歌(local.path(), "晴天.mp3", &[7u8; 4096]);
+
+        let mut calls = Vec::new();
+        let report = PureDevice
+            .upload(
+                std::slice::from_ref(&song),
+                TargetFolder::Music,
+                &mut |i, n, name| {
+                    calls.push((i, n, name.to_string()));
+                },
+            )
+            .expect("上传不该整批失败");
+
+        assert_eq!(
+            calls,
+            vec![(1, 1, "晴天.mp3".to_string())],
+            "进度要报第几首、共几首"
+        );
+        assert_eq!(report.ok, 1);
+        assert_eq!(report.fail, 0, "{:?}", report.failed);
+        assert!(report.is_clean(), "{report:?}");
+        assert_eq!(report.verified.len(), 1, "读回校验通过才算数：{report:?}");
+        assert_eq!(
+            report.verified[0].fingerprint, song.fingerprint,
+            "账本记原始文件指纹"
+        );
+        assert_eq!(
+            report.verified[0].content_hash, song.fingerprint,
+            "音乐目录原样传，发出去的字节就是原文件"
+        );
+
+        // 线的那头是本地目录，所以能直接看字节对不对
+        assert_eq!(
+            std::fs::read(watch.path("Music/晴天.mp3")).unwrap(),
+            [7u8; 4096]
+        );
+
+        // 再从设备读一遍目录：名字、大小都得对上
+        let info = PureDevice.info().unwrap();
+        assert_eq!(info.name, "Forerunner 265");
+        assert_eq!(info.serial, watch.serial);
+        assert_eq!(info.all_tracks(), 1);
+        assert_eq!(info.track_count(TargetFolder::Music), 1);
+        assert_eq!(info.tracks(TargetFolder::Music)[0].name, "晴天.mp3");
+        assert_eq!(info.tracks(TargetFolder::Music)[0].size, 4096);
+        assert_eq!(info.track_count(TargetFolder::Podcasts), 0);
+    }
+
+    #[test]
+    fn 删掉清单里的文件其余不动() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        // 同名目录要预先建好：假手表只在启动时扫一遍目录
+        let watch = FakeWatch::prepared(|root| {
+            std::fs::create_dir_all(root.join("Music/c.mp3")).unwrap();
+        });
+        let local = tempfile::tempdir().unwrap();
+        let a = 造首歌(local.path(), "a.mp3", &[1u8; 128]);
+        let b = 造首歌(local.path(), "b.mp3", &[2u8; 128]);
+        PureDevice
+            .upload(&[a, b], TargetFolder::Music, &mut |_, _, _| {})
+            .unwrap();
+
+        let removed = PureDevice
+            .remove(
+                TargetFolder::Music,
+                &["A.MP3".to_string(), "c.mp3".to_string()],
+            )
+            .unwrap();
+        assert_eq!(
+            removed, 1,
+            "只该删 a.mp3：c.mp3 是目录，A.MP3 是同一个文件的大小写变体"
+        );
+        assert!(!watch.path("Music/a.mp3").exists());
+        assert!(watch.path("Music/b.mp3").exists(), "不在清单里的不许动");
+        assert!(watch.path("Music/c.mp3").is_dir(), "同名目录不许碰");
+
+        assert_eq!(
+            PureDevice
+                .remove(TargetFolder::Music, &["a.mp3".into()])
+                .unwrap(),
+            0,
+            "已经删过的不要再数一遍"
+        );
+        assert_eq!(
+            PureDevice.remove(TargetFolder::Music, &[]).unwrap(),
+            0,
+            "空清单直接返回，连表都不用连"
+        );
+    }
+
+    #[test]
+    fn 巡检能分出好的坏的丢的和读不回来的() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        let good = vec![3u8; 512];
+        // 必须绑到具名变量上：`FakeWatch` 的 Drop 会注销设备，
+        // 临时值当场就没了（`let _ = ...` 也一样，得用 `_watch`）。
+        let _watch = FakeWatch::prepared(|root| {
+            std::fs::write(root.join("Music/good.mp3"), &good).unwrap();
+            std::fs::write(root.join("Music/corrupt.mp3"), [4u8; 512]).unwrap();
+            // 0 字节的对象：MTP 说它成功传过，读回却什么都没读到
+            std::fs::write(root.join("Music/empty.mp3"), b"").unwrap();
+        });
+        let local = tempfile::tempdir().unwrap();
+        let good_fp = 造首歌(local.path(), "good.mp3", &good).fingerprint;
+
+        let targets = vec![
+            ("good.mp3".to_string(), good_fp),
+            ("corrupt.mp3".to_string(), [9u8; 32]),
+            ("gone.mp3".to_string(), [8u8; 32]),
+            ("empty.mp3".to_string(), [7u8; 32]),
+        ];
+        let report = {
+            let mut calls = Vec::new();
+            let report = PureDevice
+                .verify(&targets, &mut |i, n, name| {
+                    calls.push((i, n, name.to_string()));
+                })
+                .unwrap();
+            assert_eq!(
+                calls,
+                vec![
+                    (1, 4, "good.mp3".to_string()),
+                    (2, 4, "corrupt.mp3".to_string()),
+                    (3, 4, "gone.mp3".to_string()),
+                    (4, 4, "empty.mp3".to_string()),
+                ],
+                "巡检进度要按顺序报第几个、一共几个"
+            );
+            report
+        };
+
+        assert_eq!(report.expected, 4, "账本里有几条就说几条");
+        assert_eq!(report.ok, 1, "只有 good.mp3 是对的");
+        assert_eq!(report.corrupt.len(), 1, "{:?}", report.corrupt);
+        assert_eq!(report.corrupt[0].0, "corrupt.mp3");
+        assert!(
+            report.corrupt[0].1.contains("账本"),
+            "要说清是哪边和哪边不符：{}",
+            report.corrupt[0].1
+        );
+        assert_eq!(report.missing, vec!["gone.mp3".to_string()]);
+        assert_eq!(report.unreadable.len(), 1, "{:?}", report.unreadable);
+        assert!(
+            report.unreadable[0].1.contains("0 字节"),
+            "读回 0 字节要单独说，不能混成不干净：{:?}",
+            report.unreadable
+        );
+        assert!(!report.is_clean(), "有丢的就不能说干净");
+    }
+
+    #[test]
+    fn 读回校验不了时只说文件在不说验过了() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        let _watch = FakeWatch::new();
+        let local = tempfile::tempdir().unwrap();
+        // 0 字节的活动文件：设备会收下，但读回一个字节都没有，
+        // 这时候只能说「写进去了」，不能说「校验通过」。
+        let fit = local.path().join("空.fit");
+        std::fs::write(&fit, b"").unwrap();
+
+        let report = PureDevice
+            .push_activities(&[fit], &mut |_, _, _| {})
+            .unwrap();
+
+        assert_eq!(report.ok, 1, "文件确实写进去了，这一档算成功");
+        assert_eq!(report.fail, 0, "{:?}", report.failed);
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|n| n.contains("没能读回校验") && n.contains("空.fit")),
+            "必须明说是没验上，不能让人以为验过了：{:?}",
+            report.notes
+        );
+    }
+
+    #[test]
+    fn 活动文件写进已有的活动目录而不是再建一个() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        let watch = FakeWatch::prepared(|root| {
+            std::fs::create_dir_all(root.join("GARMIN/Activities")).unwrap();
+        });
+        let local = tempfile::tempdir().unwrap();
+        let fit = local.path().join("2026-11-30.fit");
+        std::fs::write(&fit, [9u8; 64]).unwrap();
+
+        let mut calls = Vec::new();
+        let report = PureDevice
+            .push_activities(&[fit], &mut |i, n, name| {
+                calls.push((i, n, name.to_string()));
+            })
+            .unwrap();
+
+        assert_eq!(calls, vec![(1, 1, "2026-11-30.fit".to_string())]);
+        assert_eq!(
+            report.folder, "GARMIN/Activities",
+            "已有的目录要认，别再建个新的"
+        );
+        assert_eq!(report.ok, 1);
+        assert_eq!(report.fail, 0, "{:?}", report.failed);
+        assert_eq!(
+            std::fs::read(watch.path("GARMIN/Activities/2026-11-30.fit")).unwrap(),
+            [9u8; 64]
+        );
+        assert!(
+            report.notes.iter().any(|n| n.contains("重启")),
+            "得告诉用户拔线后要重启才看得到：{:?}",
+            report.notes
+        );
+    }
+
+    #[test]
+    fn 没有活动目录时在根上建一个() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        let watch = FakeWatch::new(); // 没有 GARMIN 目录，也没有 Activity
+        let local = tempfile::tempdir().unwrap();
+        let fit = local.path().join("a.fit");
+        std::fs::write(&fit, [5u8; 16]).unwrap();
+
+        let report = PureDevice
+            .push_activities(&[fit], &mut |_, _, _| {})
+            .unwrap();
+
+        assert_eq!(report.folder, "Activity", "没有 GARMIN 就建在根目录");
+        assert_eq!(report.ok, 1);
+        assert_eq!(
+            std::fs::read(watch.path("Activity/a.fit")).unwrap(),
+            [5u8; 16]
+        );
+    }
+
+    #[test]
+    fn 同名文件不能当成目录用() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        // 根目录躺着一条叫 Music 的**文件**。`is_folder() && 名字对得上` 里的
+        // `&&` 一旦写成 `||`，它就会被当成 Music 目录，后面那步列目录直接报错。
+        let _watch = FakeWatch::prepared(|root| {
+            std::fs::remove_dir_all(root.join("Music")).unwrap();
+            std::fs::write(root.join("Music"), b"not a folder").unwrap();
+        });
+        let info = PureDevice
+            .info()
+            .expect("列表里混个同名文件不该让整台表读不了");
+        assert_eq!(info.track_count(TargetFolder::Music), 0);
+    }
+
+    #[test]
+    fn 文件名不是合法utf8时逐个报错而不是整批放弃() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        let _watch = FakeWatch::new();
+        let local = tempfile::tempdir().unwrap();
+        let good = local.path().join("ok.fit");
+        std::fs::write(&good, [1u8; 8]).unwrap();
+
+        #[cfg(unix)]
+        let bad = {
+            use std::os::unix::ffi::OsStrExt;
+            // 不用真造这个文件：非 UTF-8 的名字 APFS 根本写不进去，
+            // 而这段判据在碰磁盘之前就把它拦下来了。
+            let name = std::ffi::OsStr::from_bytes(b"\xff\xfe.fit");
+            local.path().join(name)
+        };
+        #[cfg(not(unix))]
+        let bad = local.path().join("什么.fit");
+
+        let report = PureDevice
+            .push_activities(&[bad, good], &mut |_, _, _| {})
+            .unwrap();
+
+        assert_eq!(report.fail, 1, "{:?}", report.failed);
+        assert!(
+            report.failed[0].1.contains("UTF-8"),
+            "要说清是文件名的问题：{:?}",
+            report.failed
+        );
+        assert_eq!(report.ok, 1, "后面那个好的照样要传");
+    }
+
+    #[test]
+    fn 本地文件不见了要说读取失败而不是零字节() {
+        let _guard = watch_lock();
+        if real_watch_attached() {
+            return;
+        }
+        let _watch = FakeWatch::new();
+        let local = tempfile::tempdir().unwrap();
+        let gone = local.path().join("已经删了.fit");
+
+        let report = PureDevice
+            .push_activities(&[gone], &mut |_, _, _| {})
+            .unwrap();
+
+        assert_eq!(report.fail, 1, "{:?}", report.failed);
+        assert!(
+            report.failed[0].1.contains("读取本地文件失败"),
+            "{:?}",
+            report.failed
+        );
+        assert_eq!(report.ok, 0);
     }
 
     /// 把流里的东西全部收回来，顺便数一下分了几块。

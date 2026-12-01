@@ -145,6 +145,16 @@ impl UploadReport {
     pub fn confirmed_count(&self) -> usize {
         self.hash_verified()
     }
+
+    /// 记一次失败：计数和原因一起加。
+    ///
+    /// 分两行写（`fail += 1` 和 `failed.push`）看着清楚，但复制到第六个分支时
+    /// 总有一个会漏——表现是「失败 2 个」却只列出一条原因，或者反过来。
+    /// 收成一个方法，就没有只加一边的写法了。
+    pub fn fail_once(&mut self, name: &str, why: impl Into<String>) {
+        self.fail += 1;
+        self.failed.push((name.to_string(), why.into()));
+    }
 }
 
 /// 一次主动巡检（ferry verify）的结果：把账本里确认过的文件逐个读回重新验一遍。
@@ -200,6 +210,24 @@ mod tests {
         };
         assert_eq!(r.confirmed_count(), 1);
         assert!(r.is_clean());
+    }
+
+    #[test]
+    fn 记一次失败要把数字和原因一起加上() {
+        let mut r = UploadReport::default();
+        r.fail_once("晴天.mp3", "读回 0 字节");
+        assert_eq!(r.fail, 1);
+        assert_eq!(
+            r.failed,
+            vec![("晴天.mp3".to_string(), "读回 0 字节".to_string())]
+        );
+        assert!(!r.is_clean(), "有失败就不算干净");
+
+        // 第二次接着加，不会覆盖前一条
+        r.fail_once("七里香.mp3", "打开文件失败");
+        assert_eq!(r.fail, 2);
+        assert_eq!(r.failed.len(), 2);
+        assert_eq!(r.failed[1].0, "七里香.mp3");
     }
 
     #[test]
