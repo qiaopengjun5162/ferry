@@ -12,8 +12,9 @@
 //! `pollster::block_on`，每个方法体包一层 async 块，不引入运行时。
 
 use super::{
-    MusicDevice, StorageFacts, UsbId, describe_usb, find_garmin, hash_local_file,
-    pick_storage_index,
+    BackHasher, MusicDevice, NoteBuffer, Readback, StorageFacts, UsbId, VS_LEDGER, VS_LOCAL,
+    describe_usb, find_garmin, hash_local_file, is_named_folder, judge_readback,
+    pick_storage_index, should_delete, wanted_set,
 };
 use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
@@ -27,7 +28,6 @@ use futures::Stream;
 use futures::stream::try_unfold;
 use mtp_rs::mtp::{MtpDevice, Storage, StorageType};
 use mtp_rs::{ByteRange, NewObjectInfo, ObjectHandle};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
@@ -443,17 +443,6 @@ fn pick_storage(storages: &[Storage]) -> Result<&Storage> {
     Ok(&storages[idx])
 }
 
-/// 待删清单统一转小写：账本里记的名字和手表上的大小写经常不一致。
-fn wanted_set(names: &[String]) -> HashSet<String> {
-    names.iter().map(|n| n.to_lowercase()).collect()
-}
-
-/// 只删「文件」，且名字在清单里（大小写不敏感）。
-/// 目录即使同名也不能碰——那可能是一整个文件夹。
-fn should_delete(name: &str, is_file: bool, want: &HashSet<String>) -> bool {
-    is_file && want.contains(&name.to_lowercase())
-}
-
 /// 在某个目录下按名字找子目录（大小写不敏感）。`None` 表示存储根目录。
 async fn child_folder(
     storage: &Storage,
@@ -466,7 +455,7 @@ async fn child_folder(
         .map_err(|e| anyhow!(describe(&e)))?;
     Ok(objs
         .into_iter()
-        .find(|o| o.is_folder() && o.filename.eq_ignore_ascii_case(name))
+        .find(|o| is_named_folder(o.is_folder(), &o.filename, name))
         .map(|o| o.handle))
 }
 
@@ -554,76 +543,6 @@ async fn readback_hash(
     hasher.finish()
 }
 
-/// 边读边算的哈希累加器，顺便记住一共收了多少字节。
-///
-/// 抽出来是因为「读回 0 字节」这条判据是防幽灵条目的最后一道关，而它只能靠
-/// 喂块来测——真连手表跑不了单测，这段逻辑就永远没人验证过。
-struct BackHasher {
-    hasher: Sha256,
-    total: usize,
-}
-
-impl BackHasher {
-    fn new() -> Self {
-        Self {
-            hasher: Sha256::new(),
-            total: 0,
-        }
-    }
-
-    fn feed(&mut self, chunk: &[u8]) {
-        self.hasher.update(chunk);
-        self.total += chunk.len();
-    }
-
-    /// 一块都没读到就是「没验上」，不能拿空文件的哈希去和本地的比。
-    fn finish(self) -> std::result::Result<[u8; 32], String> {
-        if self.total == 0 {
-            return Err("读回 0 字节".into());
-        }
-        let d = self.hasher.finalize();
-        let mut out = [0u8; 32];
-        out.copy_from_slice(&d);
-        Ok(out)
-    }
-}
-
-/// 提示收纳：最多留 `max` 条，多出来的只记数，最后并成一句「另有 N 首」。
-///
-/// 抽成结构体是因为「第 8 条和第 9 条分别怎么处理」决定了用户看到的是完整提示
-/// 还是「已省略」；写在上传循环里就只能靠真手表跑出来看。
-struct NoteBuffer {
-    notes: Vec<String>,
-    max: usize,
-    overflow: usize,
-}
-
-impl NoteBuffer {
-    fn new(max: usize) -> Self {
-        Self {
-            notes: Vec::new(),
-            max,
-            overflow: 0,
-        }
-    }
-
-    fn add(&mut self, note: String) {
-        if self.notes.len() < self.max {
-            self.notes.push(note);
-        } else {
-            self.overflow += 1;
-        }
-    }
-
-    fn finish(mut self) -> Vec<String> {
-        if self.overflow > 0 {
-            self.notes
-                .push(format!("另有 {} 首有类似提示，已省略", self.overflow));
-        }
-        self.notes
-    }
-}
-
 /// 打开要发送的本地文件，顺便拿到大小和内容哈希。
 ///
 /// 原来这三件事在 `upload` 和 `push_activities` 里各写一遍、各带三个错误分支
@@ -638,42 +557,6 @@ fn open_staged(path: &std::path::Path) -> std::result::Result<(File, u64, [u8; 3
         .map_err(|e| format!("读取本地文件失败: {e}"))?
         .len();
     Ok((file, size, hash))
-}
-
-/// 读回比对的三种结局，各自对应报告里的一档，不许混。
-#[derive(Debug, PartialEq, Eq)]
-enum Readback {
-    /// 一个字节不差
-    Match,
-    /// 内容对不上：设备上那份坏了、或者根本不是这一份
-    Mismatch(String),
-    /// 根本没读到（通道断了、读回 0 字节）——不能当成「一致」
-    Unreadable(String),
-}
-
-/// 跟谁比：本地文件，还是账本记录。用户看到的那句话得说清是哪个。
-const VS_LOCAL: &str = "读回内容与本地不一致";
-const VS_LEDGER: &str = "内容与账本记录不符";
-
-/// 拿「期望的哈希」和「从手表读回来的结果」下判断。
-///
-/// 抽成纯函数是因为「内容对不上」这一档在正常设备上造不出来：
-/// 上传写什么、读回就读什么。可它恰恰是最需要说清的一档
-/// （手表上那份坏了），所以只能直接喂两个哈希来问。
-fn judge_readback(
-    label: &str,
-    expected: &[u8; 32],
-    got: std::result::Result<[u8; 32], String>,
-) -> Readback {
-    match got {
-        Ok(h) if &h == expected => Readback::Match,
-        Ok(h) => Readback::Mismatch(format!(
-            "{label}（{} / 手表 {}）",
-            hex::encode(expected),
-            hex::encode(h)
-        )),
-        Err(e) => Readback::Unreadable(e),
-    }
 }
 
 /// 把库里的错误翻成人话。命令行上看到 `Timeout` 这种词没有意义——

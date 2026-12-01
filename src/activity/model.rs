@@ -388,6 +388,11 @@ pub struct ActivityPushReport {
 }
 
 impl ActivityPushReport {
+    /// 记一件写进去了。和 `fail_once` 对称：计数只在这一处改。
+    pub fn ok_once(&mut self) {
+        self.ok += 1;
+    }
+
     /// 记一次失败：计数和原因一起加（理由见 `UploadReport::fail_once`）。
     pub fn fail_once(&mut self, name: &str, why: impl Into<String>) {
         self.fail += 1;

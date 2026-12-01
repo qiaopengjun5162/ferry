@@ -24,6 +24,9 @@ deck_pptx := "Ferry-项目介绍.pptx"
 # 这几个从环境变量读；命令行覆盖时赋值要写在配方名前：
 # just FILE=src/route.rs mutants。Makefile 兼容壳仍支持老写法 make mutants FILE=...。
 FILE := env_var_or_default("FILE", "")
+# 退路那一份（src/device/libmtp.rs）在 feature 后面，变异测试要显式打开：
+# just FILE=src/device/libmtp.rs FEATURES=libmtp mutants
+FEATURES := env_var_or_default("FEATURES", "")
 TEST_MP3 := env_var_or_default("TEST_MP3", "")
 DEST := env_var_or_default("DEST", "")
 # bench-fit 的点数（默认 5 万，N=200000 加量）
@@ -97,7 +100,7 @@ shortcut:
 # mutants: 变异测试——故意改坏源码，看测试抓不抓得住（慢；FILE=src/route.rs 只测一个文件）
 # 已判定等价的变异写在 .cargo/mutants.toml，跑完剩下的每一条都该有说法。
 mutants:
-    cargo mutants --jobs 4 {{ if FILE == "" { "" } else { "--file " + FILE } }}
+    cargo mutants --jobs 4 {{ if FEATURES == "" { "" } else { "--features " + FEATURES } }} {{ if FILE == "" { "" } else { "--file " + FILE } }}
 
 # bench-fit: FIT 解码基准（默认 5 万点；N=200000 加量）。改解码逻辑前后各跑一次对比
 bench-fit:

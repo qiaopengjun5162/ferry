@@ -18,6 +18,8 @@ use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
 use crate::model::{DeviceInfo, RemoteSong, UploadReport, VerifyReport};
 use anyhow::Result;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 
 // libmtp 后端默认不编：它是显式退路，不是默认路径。开 feature 才有。
 #[cfg(feature = "libmtp")]
@@ -31,6 +33,132 @@ pub use pure::PureDevice;
 /// 流式计算本地文件的 SHA-256（复用 scanner 的实现，保持口径一致）。
 pub fn hash_local_file(path: &std::path::Path) -> Option<[u8; 32]> {
     crate::scanner::content_fingerprint(path)
+}
+
+/// 找目录时用：它是目录，而且名字对得上（不区分大小写）。
+///
+/// 两个后端都得做这件事，判据只留一份：libmtp 那边 `matches!` 和 `==` 写在一起，
+/// 只改一个符号（`==` 改 `!=`、`&&` 改 `||`）的后果都是「把文件当目录、或把别的目录
+/// 当目标」——那会把歌传到错的地方。
+pub(crate) fn is_named_folder(kind_is_folder: bool, name: &str, want: &str) -> bool {
+    kind_is_folder && name.eq_ignore_ascii_case(want)
+}
+
+/// 待删清单统一转小写：账本里记的名字和手表上的大小写经常不一致。
+pub(crate) fn wanted_set(names: &[String]) -> HashSet<String> {
+    names.iter().map(|n| n.to_lowercase()).collect()
+}
+
+/// 只删「文件」，且名字在清单里（大小写不敏感）。
+/// 目录即使同名也不能碰——那可能是一整个文件夹。
+pub(crate) fn should_delete(name: &str, is_file: bool, want: &HashSet<String>) -> bool {
+    is_file && want.contains(&name.to_lowercase())
+}
+
+/// 边读边算的哈希累加器，顺便记住一共收了多少字节。
+///
+/// 抽出来是因为「读回 0 字节」这条判据是防幽灵条目的最后一道关，而它只能靠
+/// 喂块来测——真连手表跑不了单测，这段逻辑就永远没人验证过。
+pub(crate) struct BackHasher {
+    hasher: Sha256,
+    total: usize,
+}
+
+impl BackHasher {
+    pub(crate) fn new() -> Self {
+        Self {
+            hasher: Sha256::new(),
+            total: 0,
+        }
+    }
+
+    pub(crate) fn feed(&mut self, chunk: &[u8]) {
+        self.hasher.update(chunk);
+        self.total += chunk.len();
+    }
+
+    /// 一块都没读到就是「没验上」，不能拿空文件的哈希去和本地的比。
+    pub(crate) fn finish(self) -> std::result::Result<[u8; 32], String> {
+        if self.total == 0 {
+            return Err("读回 0 字节".into());
+        }
+        let d = self.hasher.finalize();
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&d);
+        Ok(out)
+    }
+}
+
+/// 提示收纳：最多留 `max` 条，多出来的只记数，最后并成一句「另有 N 首」。
+///
+/// 抽成结构体是因为「第 8 条和第 9 条分别怎么处理」决定了用户看到的是完整提示
+/// 还是「已省略」；写在上传循环里就只能靠真手表跑出来看。
+pub(crate) struct NoteBuffer {
+    notes: Vec<String>,
+    max: usize,
+    overflow: usize,
+}
+
+impl NoteBuffer {
+    pub(crate) fn new(max: usize) -> Self {
+        Self {
+            notes: Vec::new(),
+            max,
+            overflow: 0,
+        }
+    }
+
+    pub(crate) fn add(&mut self, note: String) {
+        if self.notes.len() < self.max {
+            self.notes.push(note);
+        } else {
+            self.overflow += 1;
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<String> {
+        if self.overflow > 0 {
+            self.notes
+                .push(format!("另有 {} 首有类似提示，已省略", self.overflow));
+        }
+        self.notes
+    }
+}
+
+/// 读回比对的三种结局，各自对应报告里的一档，不许混。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Readback {
+    /// 一个字节不差
+    Match,
+    /// 内容对不上：设备上那份坏了、或者根本不是这一份
+    Mismatch(String),
+    /// 根本没读到（通道断了、读回 0 字节）——不能当成「一致」
+    Unreadable(String),
+}
+
+/// 跟谁比：本地文件，还是账本记录。用户看到的那句话得说清是哪个。
+pub(crate) const VS_LOCAL: &str = "读回内容与本地不一致";
+pub(crate) const VS_LEDGER: &str = "内容与账本记录不符";
+
+/// 拿「期望的哈希」和「从手表读回来的结果」下判断。
+///
+/// 抽成纯函数是因为「内容对不上」这一档在正常设备上造不出来：
+/// 上传写什么、读回就读什么。可它恰恰是最需要说清的一档
+/// （手表上那份坏了），所以只能直接喂两个哈希来问。
+pub(crate) fn judge_readback(
+    label: &str,
+    expected: &[u8; 32],
+    got: std::result::Result<[u8; 32], String>,
+) -> Readback {
+    match got {
+        Ok(h) if &h == expected => Readback::Match,
+        Ok(h) => Readback::Mismatch(format!(
+            "{label}（{} / 手表 {}）",
+            hex::encode(expected),
+            hex::encode(h)
+        )),
+        Err(e) => Readback::Unreadable(e),
+    }
 }
 
 /// 抽象的手表接口。UI 只依赖这个 trait，不关心底层是哪个 MTP 库。
@@ -118,6 +246,35 @@ pub(crate) fn describe_usb(list: &[UsbId<'_>]) -> Option<String> {
         "\n现在 USB 上有这些设备，但没一个像手表：{}",
         items.join("、")
     ))
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    #[test]
+    fn 找目录要同时满足是目录和名字对得上() {
+        // 是目录、名字一致（大小写不敏感）
+        assert!(is_named_folder(true, "Music", "Music"));
+        assert!(is_named_folder(true, "MUSIC", "Music"), "表上可能全大写");
+        assert!(is_named_folder(true, "AudioBooks", "audiobooks"));
+
+        // 名字对但它是文件：不能当成目录，否则列目录那一步直接报错
+        assert!(!is_named_folder(false, "Music", "Music"));
+        // 是目录但名字不对：那是别的目录
+        assert!(!is_named_folder(true, "Podcasts", "Music"));
+        assert!(!is_named_folder(true, "Music2", "Music"), "前缀相同不算");
+        assert!(!is_named_folder(false, "Podcasts", "Music"));
+    }
+
+    #[test]
+    fn 删除清单大小写不敏感且只认文件() {
+        let want = wanted_set(&["晴天.MP3".to_string()]);
+        assert!(should_delete("晴天.mp3", true, &want));
+        assert!(!should_delete("晴天.mp3", false, &want), "同名目录不能碰");
+        assert!(!should_delete("阴天.mp3", true, &want));
+        assert!(wanted_set(&[]).is_empty());
+    }
 }
 
 /// 挑存储时要看的几项事实。

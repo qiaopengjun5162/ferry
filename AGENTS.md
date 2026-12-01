@@ -712,6 +712,46 @@ Swift 命令行工具。
 改成 `guide(&mut impl BufRead, …)`，传一个「一读就报错」的 reader，就能断言
 「终端没了要报错，不能当成用户选了退出」——那正是会被当成「用户按了 Ctrl-D」的 bug。
 
+## 两个后端共用一条判据：判据搬到 `device/mod.rs`（2026-12-01）
+
+`libmtp.rs` 632 行、0 条测试，99 个变异体漏 **92**。漏网分两类，处理方式完全不同：
+
+**第一类：判据写了两遍。** 找目录、删除清单、读回三态、读回 0 字节、提示收纳——
+`pure.rs` 和 `libmtp.rs` 各写一份，只有 pure 那份有测试。libmtp 那份的
+`==` 改 `!=`、`&&` 改 `||` 全都抓不住，而这些正是「把歌传到错目录」「把同名目录删掉」
+「把坏文件当成好的」的位置。
+
+搬到 `device/mod.rs`，两个后端都调同一份：
+
+| 判据 | 原来各写一遍的地方 |
+|---|---|
+| `is_named_folder(kind_is_folder, name, want)` | pure 的 `child_folder`（`is_folder && eq_ignore_ascii_case`）／libmtp 的 `find_folder_id`（`matches! && ==`，还区分大小写） |
+| `should_delete` / `wanted_set` | pure 里名字在清单里、且是文件 |
+| `judge_readback` / `Readback` / `VS_LOCAL` / `VS_LEDGER` | 上传、巡检、推活动三处各写一遍三态判断 |
+| `BackHasher`（含「读回 0 字节」） | 两边各攒一个 `total` 再判 0 |
+| `NoteBuffer`（上限 8 条 + 溢出合并） | libmtp 用裸 `note_overflow` 变量 |
+| `UploadReport::ok_once` / `fail_once` | 六处 `report.ok += 1`、九处 `fail += 1` 配 `failed.push` |
+
+搬到一起还顺手统一了一处真差异：**libmtp 找目录原来区分大小写，pure 不区分**。
+同一份账本、同一块表，两个后端会得出不同结论。现在统一成不区分（表上文件的
+大小写本来就随手写）。
+
+**第二类：整个方法体替换成默认值**（`upload`、`verify`、`remove`、`push_activities`、
+`select_storage`、`find_folder_id`、`child_folder_id`、`ensure_activity_folder`、
+`readback_hash`）。这类**libmtp 清不掉**，原因很具体：mtp-rs 自带 `virtual-device`
+可以造一台假手表，libmtp 没有对应物，这些代码路径只有插上真表才跑得到。
+2026-12-01 判定的处理方式：
+
+- 判据（上面的第一类）全部搬走、全部有测试；
+- 剩下的 37 个整块替换/`if !` 记在这里当**已知缺口**，不写进 `mutants.toml`
+  假装等价——它们不等价，只是本机测不了；
+- 退路的正确性靠真表人工验：`examples/mtp_probe.rs` 并排读两个后端，
+  `examples/pure_write_test.rs` 传一首→读回逐字节校验→删掉。
+- 跑库外那份要显式开 feature：`just FILE=src/device/libmtp.rs FEATURES=libmtp mutants`。
+
+**教训：两份实现里只有一份有测试，等于另一份在裸奔。** 给 trait 加方法时两边都得写，
+但「怎么写」的判据不该写两遍——第一遍有测试，第二遍没有，第二遍就是纯风险。
+
 ## 宽松的判据会吃掉邻居的字段（2026-12-01 手工录入）
 
 `activity/manual.rs` 的日期判据原来是「一个块里有两个数字就当日期，按 月.日 认」。

@@ -19,13 +19,13 @@ use libmtp_rs::object::filetypes::Filetype;
 use libmtp_rs::storage::files::FileMetadata;
 use libmtp_rs::storage::{AccessCapability, Parent, Storage, StorageType};
 use libmtp_rs::util::{CallbackReturn, HandlerReturn};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::File;
 
 use super::{
-    MusicDevice, StorageFacts, UsbId, describe_usb, find_garmin, hash_local_file,
-    pick_storage_index,
+    BackHasher, MusicDevice, NoteBuffer, Readback, StorageFacts, UsbId, VS_LEDGER, VS_LOCAL,
+    describe_usb, find_garmin, hash_local_file, is_named_folder, judge_readback,
+    pick_storage_index, should_delete, wanted_set,
 };
 
 /// 把扩展名映射成 MTP 文件类型
@@ -78,8 +78,10 @@ fn open_device() -> Result<MtpDevice> {
 }
 
 fn find_folder_id(storage: &Storage, name: &str) -> Option<u32> {
+    // 判据在 device::is_named_folder，和 pure 那份共用：
+    // 文件名大小写在两边不一致过（账本记 `晴天.MP3`、表上叫 `晴天.mp3`）。
     for f in storage.files_and_folders(Parent::Root) {
-        if matches!(f.ftype(), Filetype::Folder) && f.name() == name {
+        if is_named_folder(matches!(f.ftype(), Filetype::Folder), f.name(), name) {
             return Some(f.id());
         }
     }
@@ -123,21 +125,14 @@ fn readback_hash(
     let storage = pool
         .by_id(storage_id)
         .ok_or_else(|| "无存储，无法读回校验".to_string())?;
-    let mut hasher = Sha256::new();
-    let mut total_read = 0usize;
+    let mut hasher = BackHasher::new();
     let r = storage.get_file_to_handler(object_id, |chunk| {
-        hasher.update(chunk);
-        total_read += chunk.len();
+        hasher.feed(chunk);
         HandlerReturn::Ok(chunk.len() as u32)
     });
+    // 「读回 0 字节」的判据在 BackHasher 里，和 pure 那份共用一份。
     match r {
-        Ok(()) if total_read > 0 => {
-            let d = hasher.finalize();
-            let mut out = [0u8; 32];
-            out.copy_from_slice(&d);
-            Ok(out)
-        }
-        Ok(()) => Err("读回 0 字节".into()),
+        Ok(()) => hasher.finish(),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -239,7 +234,7 @@ impl MusicDevice for LibMtpDevice {
         let mut sent_ok: Vec<(String, [u8; 32], u32, [u8; 32])> = Vec::with_capacity(items.len());
         // 降级提示（转码失败、标签没写成）会逐首重复，最多展示 8 条，其余合并成一句
         const MAX_NOTES: usize = 8;
-        let mut note_overflow = 0usize;
+        let mut notes = NoteBuffer::new(MAX_NOTES);
         let total = items.len();
         for (idx, item) in items.iter().enumerate() {
             on_progress(idx + 1, total, &item.remote_name);
@@ -249,11 +244,7 @@ impl MusicDevice for LibMtpDevice {
             // StagedFile 离开作用域会自动删临时副本。
             let staged = tag::stage(item, folder);
             if let Some(note) = &staged.note {
-                if report.notes.len() < MAX_NOTES {
-                    report.notes.push(note.clone());
-                } else {
-                    note_overflow += 1;
-                }
+                notes.add(note.clone());
             }
 
             // 基准哈希 = 实际发出去的这份文件的哈希。
@@ -262,10 +253,7 @@ impl MusicDevice for LibMtpDevice {
             let local_hash = match hash_local_file(&staged.path) {
                 Some(h) => h,
                 None => {
-                    report.fail += 1;
-                    report
-                        .failed
-                        .push((item.remote_name.clone(), "读取本地文件失败".into()));
+                    report.fail_once(&item.remote_name, "读取本地文件失败");
                     continue;
                 }
             };
@@ -273,10 +261,7 @@ impl MusicDevice for LibMtpDevice {
             let md = match File::open(&staged.path).and_then(|f| f.metadata()) {
                 Ok(m) => m,
                 Err(e) => {
-                    report.fail += 1;
-                    report
-                        .failed
-                        .push((item.remote_name.clone(), format!("读取本地文件失败: {e}")));
+                    report.fail_once(&item.remote_name, format!("读取本地文件失败: {e}"));
                     continue;
                 }
             };
@@ -312,7 +297,7 @@ impl MusicDevice for LibMtpDevice {
 
             match send_result {
                 Ok(object_id) => {
-                    report.ok += 1;
+                    report.ok_once();
                     sent_ok.push((
                         item.remote_name.clone(),
                         local_hash,
@@ -321,8 +306,7 @@ impl MusicDevice for LibMtpDevice {
                     ));
                 }
                 Err(e) => {
-                    report.fail += 1;
-                    report.failed.push((item.remote_name.clone(), e));
+                    report.fail_once(&item.remote_name, e);
                 }
             }
         }
@@ -353,8 +337,8 @@ impl MusicDevice for LibMtpDevice {
             // 再读回逐字节核对（第二道关，更严格），复用和 verify 相同的读回函数
             let readback = readback_hash(&device, storage_id, object_id);
 
-            match readback {
-                Ok(remote_hash) if remote_hash == local_hash => {
+            match judge_readback(VS_LOCAL, &local_hash, readback) {
+                Readback::Match => {
                     // 携带两个哈希：content_hash 用于账本 confirm 和 verify 巡检（对的是
                     // 实际发到表上的字节）；fingerprint 用于 sent.txt 去重（对的是原始文件）。
                     report.verified.push(VerifiedUpload {
@@ -363,17 +347,10 @@ impl MusicDevice for LibMtpDevice {
                         content_hash: local_hash,
                     });
                 }
-                Ok(remote_hash) => {
-                    report.mismatch.push((
-                        name,
-                        format!(
-                            "读回内容与本地不一致（本地 {} / 手表 {}）",
-                            hex::encode(local_hash),
-                            hex::encode(remote_hash)
-                        ),
-                    ));
+                Readback::Mismatch(why) => {
+                    report.mismatch.push((name, why));
                 }
-                Err(e) => {
+                Readback::Unreadable(e) => {
                     // 读回不出来，就不能说送进去了。
                     // 实测见过：MTP 说成功、目录里也查得到名字，读回却是 0 字节，
                     // 拔线重插之后文件根本不在。所以这一档单独算「没验上」，
@@ -383,11 +360,7 @@ impl MusicDevice for LibMtpDevice {
             }
         }
 
-        if note_overflow > 0 {
-            report
-                .notes
-                .push(format!("另有 {note_overflow} 首有类似提示，已省略"));
-        }
+        report.notes = notes.finish();
 
         Ok(report)
     }
@@ -402,9 +375,8 @@ impl MusicDevice for LibMtpDevice {
             .context("读取手表存储失败")?;
         let storage_id = select_storage(&device)?;
 
-        let want: std::collections::HashSet<String> =
-            names.iter().map(|n| n.to_lowercase()).collect();
-        let mut removed = 0usize;
+        let want = wanted_set(names);
+        let mut removed: Vec<bool> = Vec::new();
         {
             let pool = device.storage_pool();
             let storage = pool.by_id(storage_id).context("手表无存储")?;
@@ -412,15 +384,14 @@ impl MusicDevice for LibMtpDevice {
                 return Ok(0);
             };
             for f in storage.files_and_folders(Parent::Folder(id)) {
-                if matches!(f.ftype(), Filetype::Folder) {
-                    continue;
-                }
-                if want.contains(&f.name().to_lowercase()) && f.delete().is_ok() {
-                    removed += 1;
+                let is_file = !matches!(f.ftype(), Filetype::Folder);
+                if should_delete(f.name(), is_file, &want) {
+                    removed.push(f.delete().is_ok());
                 }
             }
         }
-        Ok(removed)
+        // 数一次，不靠在三个分支里各 `+= 1`
+        Ok(removed.iter().filter(|ok| **ok).count())
     }
 
     fn verify(
@@ -457,6 +428,7 @@ impl MusicDevice for LibMtpDevice {
             ..Default::default()
         };
         let total = targets.len();
+        let mut judged: Vec<(String, Readback)> = Vec::with_capacity(total);
         for (idx, (name, expected_hash)) in targets.iter().enumerate() {
             on_progress(idx + 1, total, name);
 
@@ -465,17 +437,25 @@ impl MusicDevice for LibMtpDevice {
                 continue;
             };
 
-            match readback_hash(&device, storage_id, object_id) {
-                Ok(h) if h == *expected_hash => report.ok += 1,
-                Ok(h) => report.corrupt.push((
-                    name.clone(),
-                    format!(
-                        "内容与账本记录不符（账本 {} / 手表 {}）",
-                        hex::encode(expected_hash),
-                        hex::encode(h)
-                    ),
-                )),
-                Err(e) => report.unreadable.push((name.clone(), e)),
+            judged.push((
+                name.clone(),
+                judge_readback(
+                    VS_LEDGER,
+                    expected_hash,
+                    readback_hash(&device, storage_id, object_id),
+                ),
+            ));
+        }
+        // 一致的那一档从结果里数，不在 match 分支里 `+= 1`
+        report.ok = judged
+            .iter()
+            .filter(|(_, r)| matches!(r, Readback::Match))
+            .count();
+        for (name, outcome) in judged {
+            match outcome {
+                Readback::Mismatch(why) => report.corrupt.push((name, why)),
+                Readback::Unreadable(why) => report.unreadable.push((name, why)),
+                Readback::Match => {}
             }
         }
 
@@ -511,10 +491,7 @@ impl MusicDevice for LibMtpDevice {
             let name = match path.file_name().and_then(|n| n.to_str()) {
                 Some(n) => n.to_string(),
                 None => {
-                    report.fail += 1;
-                    report
-                        .failed
-                        .push((path.display().to_string(), "文件名不是合法 UTF-8".into()));
+                    report.fail_once(&path.display().to_string(), "文件名不是合法 UTF-8");
                     continue;
                 }
             };
@@ -523,16 +500,14 @@ impl MusicDevice for LibMtpDevice {
             let local_hash = match hash_local_file(path) {
                 Some(h) => h,
                 None => {
-                    report.fail += 1;
-                    report.failed.push((name, "读取本地文件失败".into()));
+                    report.fail_once(&name, "读取本地文件失败");
                     continue;
                 }
             };
             let md = match File::open(path).and_then(|f| f.metadata()) {
                 Ok(m) => m,
                 Err(e) => {
-                    report.fail += 1;
-                    report.failed.push((name, format!("读取本地文件失败: {e}")));
+                    report.fail_once(&name, format!("读取本地文件失败: {e}"));
                     continue;
                 }
             };
@@ -566,24 +541,22 @@ impl MusicDevice for LibMtpDevice {
             };
 
             match sent {
-                Ok(object_id) => match readback_hash(&device, storage_id, object_id) {
-                    Ok(back) if back == local_hash => report.ok += 1,
-                    Ok(_) => {
-                        report.fail += 1;
-                        report.failed.push((name, "读回内容和本地不一致".into()));
-                    }
-                    Err(e) => {
+                Ok(object_id) => match judge_readback(
+                    VS_LOCAL,
+                    &local_hash,
+                    readback_hash(&device, storage_id, object_id),
+                ) {
+                    Readback::Match => report.ok_once(),
+                    Readback::Mismatch(why) => report.fail_once(&name, why),
+                    Readback::Unreadable(e) => {
                         // 读回通道不可用时只确认「文件在」，不谎报校验通过
-                        report.ok += 1;
+                        report.ok_once();
                         report
                             .notes
                             .push(format!("{name} 已写入，但没能读回校验：{e}"));
                     }
                 },
-                Err(e) => {
-                    report.fail += 1;
-                    report.failed.push((name, e));
-                }
+                Err(e) => report.fail_once(&name, e),
             }
         }
 
@@ -629,4 +602,40 @@ fn ensure_activity_folder(storage: &Storage) -> Result<(u32, String)> {
         .create_folder("Activity", Parent::Root)
         .map_err(|e| anyhow::anyhow!("无法创建 Activity 目录: {e}"))?;
     Ok((id, name.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 每种扩展名对应mtp的文件类型() {
+        // 映射错了不会报错，只会在表上变成「未知类型」——用户看到的是歌不见了。
+        // libmtp 的 `Filetype` 没实现 PartialEq，只能比 Debug 名。
+        let kind = |ext: &str| format!("{:?}", filetype_for_ext(ext));
+        assert_eq!(kind("m4a"), "M4a");
+        assert_eq!(kind("M4A"), "M4a", "大写也算");
+        assert_eq!(kind("wav"), "Wav");
+        assert_eq!(kind("aac"), "Aac");
+        assert_eq!(kind("ogg"), "Ogg");
+        assert_eq!(kind("wma"), "Wma");
+        assert_eq!(kind("m3u"), "Text", "播放列表是文本");
+        assert_eq!(kind("m3u8"), "Text");
+        // 其余一律按 mp3：传之前已经统一转成 mp3 了
+        assert_eq!(kind("mp3"), "Mp3");
+        assert_eq!(kind("flac"), "Mp3", "无损已转码");
+        assert_eq!(kind(""), "Mp3");
+    }
+
+    #[test]
+    fn 提示收纳和pure那份共用() {
+        // 这里只确认拿到的确实是同一份实现（上限 8 条，第 9 条起并成一句）
+        let mut notes = NoteBuffer::new(8);
+        for i in 0..10 {
+            notes.add(format!("第 {i} 首"));
+        }
+        let out = notes.finish();
+        assert_eq!(out.len(), 9);
+        assert_eq!(out[8], "另有 2 首有类似提示，已省略");
+    }
 }
