@@ -91,7 +91,9 @@ fn clamp_len(name: &str, max: usize) -> String {
     };
     let budget = max.saturating_sub(ext_part.chars().count());
     let cut: String = stem.chars().take(budget).collect();
-    format!("{cut}{ext_part}")
+    // 扩展名本身就比上限还长时 budget 会是 0，光截主干仍然超长——再兜一刀。
+    // 这种名字已经不是「歌名+扩展名」了，能保住长度上限就行。
+    format!("{cut}{ext_part}").chars().take(max).collect()
 }
 
 /// 名字被占用时，依次试 "名字 (2).mp3"、"名字 (3).mp3" ……
@@ -497,5 +499,104 @@ mod tests {
             out.chars().count()
         );
         assert!(out.ends_with(".mp3"), "扩展名要保住: {out}");
+    }
+
+    /// 扩展名比上限还长时，光截主干会剩下一串「扩展名」继续超长——
+    /// 这种情况得靠兜底那一刀。
+    #[test]
+    fn 超长扩展名也不会超过长度上限() {
+        let out = sanitize_remote_name(&format!("a.{}", "x".repeat(200)));
+        assert_eq!(out.chars().count(), 120, "实际 {out}");
+    }
+
+    #[test]
+    fn 跳过原因的中文标签() {
+        assert_eq!(SkipReason::OnWatch.label(), "手表已有");
+        assert_eq!(SkipReason::OnWatchOther.label(), "其他目录已有");
+        assert_eq!(SkipReason::SentBefore.label(), "已传过");
+    }
+
+    #[test]
+    fn 统计待传字节和各类跳过条数() {
+        let songs = vec![
+            song("new1.mp3", 100, 1),
+            song("new2.mp3", 200, 2),
+            song("on-watch.mp3", 300, 3),
+            song("elsewhere.mp3", 400, 4),
+        ];
+        let existing = vec![track("on-watch.mp3", 300)];
+        let elsewhere = vec![track("elsewhere.mp3", 400)];
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &elsewhere,
+            &empty_sent(),
+            false,
+        );
+        assert_eq!(plan.send_bytes(), 300);
+        assert_eq!(plan.skip_count(SkipReason::OnWatch), 1);
+        assert_eq!(plan.skip_count(SkipReason::OnWatchOther), 1);
+        assert_eq!(plan.skip_count(SkipReason::SentBefore), 0);
+    }
+
+    /// 播客/有声书的 1KB 容差是闭区间：正好 1024 字节还认，1025 就不认了。
+    #[test]
+    fn 播客的标签容差是1024字节() {
+        for (delta, should_skip) in [(1024u64, true), (1025, false)] {
+            let songs = vec![song("英语播客.mp3", 1_000_000, 5)];
+            let existing = vec![track("英语播客.mp3", 1_000_000 + delta)];
+            let plan = build_plan(
+                TargetFolder::Podcasts,
+                &songs,
+                &existing,
+                &[],
+                &empty_sent(),
+                false,
+            );
+            assert_eq!(plan.send.is_empty(), should_skip, "差 {delta} 字节");
+        }
+    }
+
+    #[test]
+    fn 控制字符也要换成下划线() {
+        assert_eq!(sanitize_remote_name("a\u{1}b"), "a_b");
+        assert_eq!(sanitize_remote_name("a\u{1f}b"), "a_b");
+    }
+
+    /// 一万个候选全被占了才用时间戳后缀。纳秒补到 9 位，所以后缀长度固定。
+    #[test]
+    fn 撞满一万个候选时退回时间戳后缀() {
+        let mut used = HashSet::new();
+        used.insert("a.mp3".to_string());
+        for n in 2..10_000u32 {
+            used.insert(format!("a ({n}).mp3").to_lowercase());
+        }
+        let name = unique_name("a.mp3", &used);
+        let suffix = name
+            .strip_prefix("a-")
+            .and_then(|s| s.strip_suffix(".mp3"))
+            .unwrap_or_else(|| panic!("形状不对：{name}"));
+        assert_eq!(suffix.len(), 9, "纳秒要补到 9 位：{name}");
+        assert!(suffix.chars().all(|c| c.is_ascii_digit()), "{name}");
+    }
+
+    /// 目标目录里那份是「改名后的旧版本」（大小不同 → 不是同一份内容），
+    /// 别的目录里那份才是同名同大小。这时不能因为「别的目录里有」就跳过——
+    /// 用户要传的这份在目标目录里根本没有。on_watch 的干净名字只管目标目录。
+    #[test]
+    fn 目标目录的旧版本不挡住别的目录里的新版本() {
+        let songs = vec![song("晴天.mp3", 4_000_000, 1)];
+        let existing = vec![track("晴天-pl000001.mp3", 5_000_000)];
+        let elsewhere = vec![track("晴天-pl000002.mp3", 4_000_000)];
+        let plan = build_plan(
+            TargetFolder::Music,
+            &songs,
+            &existing,
+            &elsewhere,
+            &empty_sent(),
+            false,
+        );
+        assert_eq!(plan.send.len(), 1, "别被另一目录的同名副本挡下来");
     }
 }
