@@ -7,19 +7,31 @@ use anyhow::{Context, Result};
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
 
+/// 从一条 `Set-Cookie` 里取出「名字=值」，不够格就丢掉。
+///
+/// 丢掉的三类：没有 `=`、名字是空的、名字里带 `expired`（佳明用
+/// `GARMIN-SSO-EXPIRED` 这类名字标记失效，收进来反而会把好的覆盖掉）。
+/// 抽成纯函数是因为 `absorb` 收的是 `ureq::Response`，测试造不出来。
+pub(crate) fn cookie_pair(raw: &str) -> Option<(String, String)> {
+    let first = raw.split(';').next().unwrap_or("").trim();
+    let (k, v) = first.split_once('=')?;
+    let k = k.trim();
+    if k.is_empty() || k.to_lowercase().contains("expired") {
+        return None;
+    }
+    Some((k.to_string(), v.trim().to_string()))
+}
+
 #[derive(Default)]
-pub(crate) struct CookieJar(Vec<(String, String)>);
+pub(crate) struct CookieJar(pub(crate) Vec<(String, String)>);
 
 impl CookieJar {
     pub(crate) fn absorb(&mut self, resp: &ureq::Response) {
         for raw in resp.all("set-cookie") {
-            let first = raw.split(';').next().unwrap_or("").trim();
-            if let Some((k, v)) = first.split_once('=') {
-                let k = k.trim().to_string();
-                if !k.is_empty() && !k.to_lowercase().contains("expired") {
-                    self.0.retain(|(name, _)| name != &k);
-                    self.0.push((k, v.trim().to_string()));
-                }
+            if let Some((k, v)) = cookie_pair(raw) {
+                // 同名的后来者覆盖前面的：登录过程会一批批换 cookie
+                self.0.retain(|(name, _)| name != &k);
+                self.0.push((k, v));
             }
         }
     }
@@ -30,6 +42,24 @@ impl CookieJar {
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join("; ")
+    }
+}
+
+/// 换令牌要访问的两个主机。**由调用方给**：测试要用本地假服务器，
+/// 而「主机从哪来」和「怎么换票」是两件事，混在一起就都测不动了。
+pub(crate) struct AuthBases {
+    /// `diauth.<区>`：DI 换票和续期
+    pub diauth: String,
+    /// `connectapi.<区>`：老路的 OAuth1 预授权
+    pub connectapi: String,
+}
+
+impl AuthBases {
+    pub(crate) fn for_domain(domain: &str) -> Self {
+        Self {
+            diauth: format!("https://diauth.{domain}"),
+            connectapi: format!("https://connectapi.{domain}"),
+        }
     }
 }
 
@@ -44,15 +74,15 @@ pub(crate) const DI_UA_FULL: &str = "com.garmin.android.apps.connectmobile/5.23;
 /// 票据是一次性的：先试的那条一旦把它用掉，后试的失败是正常的。
 pub(crate) fn exchange_ticket(
     agent: &ureq::Agent,
-    domain: &str,
+    bases: &AuthBases,
     ticket: &str,
     login_url: &str,
     consumer: &(String, String),
     cookie: &str,
 ) -> Result<(String, Option<String>, i64)> {
-    match di_exchange(agent, domain, ticket, login_url) {
+    match di_exchange(agent, bases, ticket, login_url) {
         Ok(t) => Ok(t),
-        Err(di_err) => match legacy_exchange(agent, domain, ticket, login_url, consumer, cookie) {
+        Err(di_err) => match legacy_exchange(agent, bases, ticket, login_url, consumer, cookie) {
             Ok(t) => Ok(t),
             Err(old_err) => anyhow::bail!(
                 "两种换令牌方式都没成。\n  DI 直换（App 现在用的）：{di_err:#}\n  \
@@ -84,10 +114,10 @@ pub(crate) fn with_di_headers(req: ureq::Request) -> ureq::Request {
 /// refresh token（轮换），所以调用方必须把返回的刷新令牌存回去。
 pub(crate) fn refresh_access(
     agent: &ureq::Agent,
-    domain: &str,
+    bases: &AuthBases,
     refresh_token: &str,
 ) -> Result<(String, Option<String>, i64)> {
-    let url = format!("https://diauth.{domain}/di-oauth2-service/oauth/token");
+    let url = format!("{}/di-oauth2-service/oauth/token", bases.diauth);
     let form = vec![
         ("grant_type".to_string(), "refresh_token".to_string()),
         ("client_id".to_string(), DI_CLIENT_ID.to_string()),
@@ -124,11 +154,11 @@ pub(crate) fn refresh_access(
 /// 这是佳明自己的常量。
 pub(crate) fn di_exchange(
     agent: &ureq::Agent,
-    domain: &str,
+    bases: &AuthBases,
     ticket: &str,
     service_url: &str,
 ) -> Result<(String, Option<String>, i64)> {
-    let url = format!("https://diauth.{domain}/di-oauth2-service/oauth/token");
+    let url = format!("{}/di-oauth2-service/oauth/token", bases.diauth);
     let form = vec![
         ("client_id".to_string(), DI_CLIENT_ID.to_string()),
         ("service_ticket".to_string(), ticket.to_string()),
@@ -166,13 +196,13 @@ pub(crate) fn di_exchange(
 /// 老路：先换 OAuth1 票据，再换 OAuth2 access token。
 pub(crate) fn legacy_exchange(
     agent: &ureq::Agent,
-    domain: &str,
+    bases: &AuthBases,
     ticket: &str,
     login_url: &str,
     consumer: &(String, String),
     cookie: &str,
 ) -> Result<(String, Option<String>, i64)> {
-    let preauth = format!("https://connectapi.{domain}/oauth-service/oauth/preauthorized");
+    let preauth = format!("{}/oauth-service/oauth/preauthorized", bases.connectapi);
     let query = vec![
         ("ticket".to_string(), ticket.to_string()),
         ("login-url".to_string(), login_url.to_string()),
@@ -198,7 +228,7 @@ pub(crate) fn legacy_exchange(
         anyhow::bail!("佳明没给 OAuth1 票据：{}", truncate(&text, 160));
     }
 
-    let exchange = format!("https://connectapi.{domain}/oauth-service/oauth/exchange/user/2.0");
+    let exchange = format!("{}/oauth-service/oauth/exchange/user/2.0", bases.connectapi);
     let body_params = vec![(
         "audience".to_string(),
         "GARMIN_CONNECT_MOBILE_ANDROID_DI".to_string(),
@@ -272,12 +302,16 @@ pub(crate) fn truncate(s: &str, n: usize) -> String {
     }
 }
 
-pub(crate) fn prompt_line(prompt: &str) -> Result<String> {
+/// 从 reader 读一行并去掉首尾空白。
+///
+/// reader 由调用方给（生产传 `std::io::stdin().lock()`）：直接读 stdin 的话，
+/// 「输入里带空格」「只敲了回车」这些都没法验。
+pub(crate) fn prompt_line<R: std::io::BufRead>(prompt: &str, mut r: R) -> Result<String> {
     use std::io::Write;
     print!("{prompt}");
     std::io::stdout().flush().ok();
     let mut s = String::new();
-    std::io::stdin().read_line(&mut s)?;
+    r.read_line(&mut s)?;
     Ok(s.trim().to_string())
 }
 
@@ -321,13 +355,66 @@ pub(crate) fn dec(s: &str) -> String {
             && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
         {
             out.push(v);
-            i += 3;
+            // 用 saturating_add 而不是 `i += 3`：后者被改成 `i *= 3` 时 i 一直是 0，
+            // 循环原地打转，变异测试只能记成 timeout（退出码 3），
+            // 分不清是「抓到了」还是「自己挂了」。
+            i = i.saturating_add(3);
             continue;
         }
         out.push(bytes[i]);
-        i += 1;
+        i = i.saturating_add(1);
     }
     String::from_utf8_lossy(&out).to_string()
+}
+
+/// OAuth1 要参与签名的参数：公共五项 + （有令牌时的）令牌 + query + body，
+/// 按「编码后的键，再编码后的值」排序。
+///
+/// 排序是规范硬要求，排错了佳明只回 401，什么也不说——所以它得能被单独断言。
+pub(crate) fn oauth_params(
+    consumer_key: &str,
+    nonce: &str,
+    timestamp: &str,
+    token: &str,
+    query: &[(String, String)],
+    body: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut params: Vec<(String, String)> = vec![
+        ("oauth_consumer_key".into(), consumer_key.to_string()),
+        ("oauth_nonce".into(), nonce.to_string()),
+        ("oauth_signature_method".into(), "HMAC-SHA1".into()),
+        ("oauth_timestamp".into(), timestamp.to_string()),
+        ("oauth_version".into(), "1.0".into()),
+    ];
+    // 没令牌时不能塞一个空的 oauth_token：那会参与签名，佳明对不上
+    if !token.is_empty() {
+        params.push(("oauth_token".into(), token.to_string()));
+    }
+    params.extend(query.iter().cloned());
+    params.extend(body.iter().cloned());
+    params.sort_by(|a, b| {
+        enc(&a.0)
+            .cmp(&enc(&b.0))
+            .then_with(|| enc(&a.1).cmp(&enc(&b.1)))
+    });
+    params
+}
+
+/// 签名基串：`方法 & 编码后的地址 & 编码后的参数串`。
+pub(crate) fn signature_base(method: &str, url: &str, params: &[(String, String)]) -> String {
+    let param_str = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    // 地址里的 query 已经在 params 里，这里只留协议+主机+路径
+    let base_url = url.split('?').next().unwrap_or(url);
+    format!(
+        "{}&{}&{}",
+        method.to_uppercase(),
+        enc(base_url),
+        enc(&param_str)
+    )
 }
 
 /// 生成 OAuth1 的 Authorization 头。
@@ -353,37 +440,8 @@ pub(crate) fn oauth_header(
     );
     let timestamp = chrono::Utc::now().timestamp().to_string();
 
-    let mut params: Vec<(String, String)> = vec![
-        ("oauth_consumer_key".into(), consumer.0.clone()),
-        ("oauth_nonce".into(), nonce.clone()),
-        ("oauth_signature_method".into(), "HMAC-SHA1".into()),
-        ("oauth_timestamp".into(), timestamp.clone()),
-        ("oauth_version".into(), "1.0".into()),
-    ];
-    if !token.is_empty() {
-        params.push(("oauth_token".into(), token.to_string()));
-    }
-    params.extend(query.iter().cloned());
-    params.extend(body.iter().cloned());
-
-    params.sort_by(|a, b| {
-        enc(&a.0)
-            .cmp(&enc(&b.0))
-            .then_with(|| enc(&a.1).cmp(&enc(&b.1)))
-    });
-    let param_str = params
-        .iter()
-        .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-
-    let base_url = url.split('?').next().unwrap_or(url);
-    let base = format!(
-        "{}&{}&{}",
-        method.to_uppercase(),
-        enc(base_url),
-        enc(&param_str)
-    );
+    let params = oauth_params(&consumer.0, &nonce, &timestamp, token, query, body);
+    let base = signature_base(method, url, &params);
     let key = format!("{}&{}", enc(&consumer.1), enc(token_secret));
 
     type HmacSha1 = Hmac<Sha1>;

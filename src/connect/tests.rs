@@ -791,3 +791,499 @@ mod confirm_tests {
         assert!(conf.missing.is_empty());
     }
 }
+
+/// 登录链里那几个纯函数：解码、截断、签名参数、回执解析。
+/// 它们出错的表现都是「佳明回 401 / 说看不懂」——没有一句人话，
+/// 所以只能靠断言钉住输入输出。
+#[cfg(test)]
+mod auth_helpers {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// 把整条请求读完（头 + 按 Content-Length 说的那截 body）：
+    /// POST 的头和 body 常分两个包到，读一次就回响应会被客户端当成截断。
+    fn read_full_request(sock: &mut std::net::TcpStream) -> String {
+        sock.set_read_timeout(Some(std::time::Duration::from_millis(500)))
+            .ok();
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            match sock.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                        let want = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if buf.len() >= pos + 4 + want {
+                            break;
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&buf).to_string()
+    }
+
+    /// 按顺序回几次响应的假服务器；accept 带截止时间，免得被改坏时代码
+    /// 少发一次请求就把测试挂成 timeout。
+    pub(super) fn seq_shot(
+        responses: Vec<(u16, &'static str)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).ok();
+        let handle = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            for (status, body) in responses {
+                let mut sock = loop {
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            if std::time::Instant::now() > deadline {
+                                return heads;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        Err(_) => return heads,
+                    }
+                };
+                sock.set_nonblocking(false).ok();
+                heads.push(read_full_request(&mut sock));
+                let resp = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: text/html\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+            heads
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    fn one_shot(status: u16, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        let (base, handle) = seq_shot(vec![(status, body)]);
+        (
+            base,
+            std::thread::spawn(move || handle.join().unwrap().remove(0)),
+        )
+    }
+
+    #[test]
+    fn 只收有用的cookie并把同名的换掉() {
+        assert_eq!(
+            cookie_pair("GARMIN-SSO=abc123; Path=/; Secure; HttpOnly"),
+            Some(("GARMIN-SSO".to_string(), "abc123".to_string()))
+        );
+        assert_eq!(
+            cookie_pair("  NAME = v  "),
+            Some(("NAME".to_string(), "v".to_string())),
+            "名字两边的空白要剪掉"
+        );
+        // 这三种要么没用，要么会把好的覆盖掉
+        assert_eq!(cookie_pair("no-equals"), None);
+        assert_eq!(cookie_pair("=only-value"), None, "名字空的不收");
+        assert_eq!(
+            cookie_pair("GARMIN-SSO-EXPIRED=yes"),
+            None,
+            "expired 是佳明的失效标记，收进来会把有效会话顶掉"
+        );
+        assert_eq!(cookie_pair("X-Expired=y"), None, "大小写不敏感");
+        assert_eq!(cookie_pair(""), None);
+
+        // 同名的后来者覆盖前面的，顺序按最后一次出现
+        let mut jar = CookieJar::default();
+        jar.0.push(("A".to_string(), "1".to_string()));
+        jar.0.push(("B".to_string(), "2".to_string()));
+        jar.0.retain(|(name, _)| name != "A");
+        jar.0.push(("A".to_string(), "3".to_string()));
+        assert_eq!(jar.header(), "B=2; A=3");
+    }
+
+    /// 假服务器回一组 Set-Cookie，用来喂 `absorb`。
+    /// `absorb` 收的是 `ureq::Response`，只有真发一次请求才拿得到。
+    fn with_cookies(cookies: &'static [&'static str]) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 4096];
+            let _ = sock.read(&mut buf); // GET 没有 body，读一次就够
+            let mut head = String::from(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+                 Content-Length: 0\r\nConnection: close\r\n",
+            );
+            for c in cookies {
+                head.push_str(&format!("Set-Cookie: {c}\r\n"));
+            }
+            head.push_str("\r\n");
+            let _ = sock.write_all(head.as_bytes());
+        });
+        format!("http://{addr}")
+    }
+
+    /// 收纳响应里的 cookie：同名的以最后一次为准，expired 标记不许进罐子。
+    ///
+    /// 这段逻辑以前没有测试。`retain` 里的 `!=` 改成 `==` 会留下同名那条、
+    /// 把其余全清掉——表现是登录时佳明一直说会话无效，什么都查不出来。
+    #[test]
+    fn 收纳响应里的cookie同名的以最后一次为准() {
+        let agent = ureq::AgentBuilder::new().build();
+        let mut jar = CookieJar::default();
+
+        let a = with_cookies(&["GARMIN-SSO=old; Path=/", "SESSION=keep; Path=/"]);
+        let first = agent.get(&a).call().unwrap();
+        jar.absorb(&first);
+        assert_eq!(jar.header(), "GARMIN-SSO=old; SESSION=keep");
+
+        let b = with_cookies(&["GARMIN-SSO=new; Path=/"]);
+        let second = agent.get(&b).call().unwrap();
+        jar.absorb(&second);
+        assert_eq!(
+            jar.header(),
+            "SESSION=keep; GARMIN-SSO=new",
+            "同名只留最后一条"
+        );
+
+        let c = with_cookies(&["GARMIN-SSO-EXPIRED=1; Path=/"]);
+        let third = agent.get(&c).call().unwrap();
+        jar.absorb(&third);
+        assert_eq!(
+            jar.header(),
+            "SESSION=keep; GARMIN-SSO=new",
+            "expired 是失效标记，收进来反而顶掉有效会话"
+        );
+    }
+
+    #[test]
+    fn cookie头按名字值拼起来没有多余的逗号() {
+        let mut jar = CookieJar::default();
+        assert_eq!(jar.header(), "", "空罐子发空串，不是分号");
+        jar.0.push(("A".to_string(), "1".to_string()));
+        jar.0.push(("B".to_string(), "2".to_string()));
+        assert_eq!(jar.header(), "A=1; B=2");
+    }
+
+    #[test]
+    fn 表单编码要按rfc3986() {
+        assert_eq!(
+            form_encode(&[
+                ("a b".to_string(), "c&d".to_string()),
+                ("k".to_string(), "中".to_string()),
+            ]),
+            "a%20b=c%26d&k=%E4%B8%AD"
+        );
+        assert_eq!(form_encode(&[]), "", "没有参数就是空串");
+    }
+
+    #[test]
+    fn 命令行提问会去掉首尾空白() {
+        // 用户手打的东西前后常带空格；只敲回车等于没填
+        assert_eq!(
+            prompt_line("", &b"  \xe5\xbc\xa0\xe4\xb8\x89  \n"[..]).unwrap(),
+            "张三"
+        );
+        assert_eq!(prompt_line("", &b"\n"[..]).unwrap(), "");
+        assert_eq!(
+            prompt_line("", &b"abc"[..]).unwrap(),
+            "abc",
+            "没有换行也照收"
+        );
+    }
+
+    #[test]
+    fn 百分号解码只认完整的两位十六进制() {
+        assert_eq!(dec("a%20b"), "a b");
+        assert_eq!(dec("%E9%80%94"), "途");
+        assert_eq!(dec("%41%42"), "AB");
+        assert_eq!(dec(""), "");
+        // 不完整、非十六进制、结尾孤零零一个 %：原样留着，别吞字符
+        assert_eq!(dec("%4"), "%4", "只有一位就别乱解");
+        assert_eq!(dec("100%"), "100%");
+        assert_eq!(dec("%zz"), "%zz");
+    }
+
+    #[test]
+    fn 截断按字符算不按字节算() {
+        assert_eq!(truncate("abc", 5), "abc", "够短就原样");
+        assert_eq!(truncate("abcde", 5), "abcde", "正好到上限不截");
+        assert_eq!(truncate("abcdef", 5), "abcde…");
+        // 一个汉字三字节：按字节截会切出半个字，浏览器/终端会显示乱码
+        assert_eq!(truncate("一二三四", 2), "一二…");
+        assert_eq!(truncate("一二", 2), "一二");
+    }
+
+    #[test]
+    fn 没有令牌时签名参数里不许出现空的oauth_token() {
+        let p = oauth_params("ck", "n1", "1700000000", "", &[], &[]);
+        assert_eq!(p.len(), 5, "五项公共参数，不多也不少");
+        assert!(!p.iter().any(|(k, _)| k == "oauth_token"), "{p:?}");
+        assert_eq!(p[0].0, "oauth_consumer_key");
+        assert_eq!(p[4].0, "oauth_version");
+
+        let p = oauth_params("ck", "n1", "1700000000", "tok", &[], &[]);
+        assert_eq!(p.len(), 6);
+        assert!(p.iter().any(|(k, v)| k == "oauth_token" && v == "tok"));
+    }
+
+    #[test]
+    fn 签名参数按键再按值排序() {
+        let query = vec![
+            ("b".to_string(), "2".to_string()),
+            ("a".to_string(), "9".to_string()),
+            ("a".to_string(), "1".to_string()),
+        ];
+        let p = oauth_params("ck", "n", "1", "", &query, &[("a".into(), "0".into())]);
+        let keys: Vec<(&str, &str)> = p.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            &keys[..4],
+            &[("a", "0"), ("a", "1"), ("a", "9"), ("b", "2")],
+            "同一个键按值排，跨键按编码后的键排：{keys:?}"
+        );
+    }
+
+    #[test]
+    fn 签名基串里地址的query不能重复算一次() {
+        let p = oauth_params("ck", "n", "1", "", &[("q".into(), "中 文".into())], &[]);
+        let base = signature_base(
+            "get",
+            "https://connectapi.garmin.com/oauth-service/oauth/preauthorized?q=1",
+            &p,
+        );
+        assert!(
+            base.starts_with(
+                "GET&https%3A%2F%2Fconnectapi.garmin.com%2Foauth-service%2Foauth%2Fpreauthorized&"
+            ),
+            "方法要大写、地址要去掉 query 再编码：{base}"
+        );
+        // 参数串是「先各自编码拼起来，再整体编码一次」，所以这里是双重编码
+        let param_str = p
+            .iter()
+            .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        assert!(param_str.contains("q=%E4%B8%AD%20%E6%96%87"), "{param_str}");
+        assert_eq!(
+            base,
+            format!(
+                "GET&{}&{}",
+                enc("https://connectapi.garmin.com/oauth-service/oauth/preauthorized"),
+                enc(&param_str)
+            ),
+            "基串只有三段：方法 & 地址 & 参数串"
+        );
+        assert!(!base.contains("q=1"), "地址里的 query 不该再算一遍：{base}");
+    }
+
+    #[test]
+    fn 没有令牌时头里也不写oauth_token() {
+        let consumer = ("key".to_string(), "secret".to_string());
+        let h = oauth_header("GET", "https://example.com/x", &[], &[], &consumer, "", "").unwrap();
+        assert!(!h.contains("oauth_token"), "没令牌就别写这个字段：{h}");
+
+        let h = oauth_header(
+            "GET",
+            "https://example.com/x",
+            &[],
+            &[],
+            &consumer,
+            "tok",
+            "sec",
+        )
+        .unwrap();
+        assert!(h.contains("oauth_token=\"tok\""), "{h}");
+    }
+
+    #[test]
+    fn 回执不是json时要说清楚看到了什么() {
+        let (base, handle) = one_shot(200, "<html>请先登录</html>");
+        let agent = ureq::AgentBuilder::new().build();
+        let err = read_json(agent.get(&format!("{base}/x")).call())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("不是 JSON"), "{err}");
+        assert!(
+            err.contains("<html>"),
+            "要带原文片段，否则没法判断是登录页还是改版：{err}"
+        );
+        let head = handle.join().unwrap();
+        assert!(head.starts_with("GET /x "), "{head}");
+    }
+
+    #[test]
+    fn http错误要把状态码和回执都带上() {
+        let (base, _h) = one_shot(500, "boom");
+        let agent = ureq::AgentBuilder::new().build();
+        let err = read_json(agent.get(&format!("{base}/x")).call())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("HTTP 500"), "{err}");
+        assert!(err.contains("boom"), "回执内容要透出来：{err}");
+    }
+}
+
+/// 换令牌那条链：DI 直换、老路 OAuth1、续期。
+/// 这几步出错的表现都是「佳明回 401 / 空 JSON」，用户看到的就是登录失败，
+/// 分不清是哪个环节——所以拿假服务器把每一段单独跑一遍。
+#[cfg(test)]
+mod auth_flow {
+    use super::auth_helpers::seq_shot;
+    use super::*;
+
+    fn agent() -> ureq::Agent {
+        ureq::AgentBuilder::new().build()
+    }
+
+    /// 只让 diauth 指到假服务器；connectapi 指一个关着的端口（老路必然连不上）。
+    fn only_di(base: &str) -> AuthBases {
+        AuthBases {
+            diauth: base.to_string(),
+            connectapi: "http://127.0.0.1:1".to_string(),
+        }
+    }
+
+    #[test]
+    fn di换票成功就拿到access和refresh() {
+        let (base, handle) = seq_shot(vec![(
+            200,
+            r#"{"access_token":"A1","refresh_token":"R1","expires_in":3600}"#,
+        )]);
+        let (access, refresh, expires) = di_exchange(
+            &agent(),
+            &only_di(&base),
+            "TICKET-1",
+            "https://sso.garmin.com/sso/embed",
+        )
+        .unwrap();
+
+        assert_eq!(access, "A1");
+        assert_eq!(refresh, Some("R1".to_string()));
+        assert_eq!(expires, 3600);
+
+        let head = handle.join().unwrap().remove(0);
+        assert!(
+            head.starts_with("POST /di-oauth2-service/oauth/token "),
+            "{head}"
+        );
+        // 表单字段：票据、grant_type、service_url 都得发出去
+        assert!(head.contains("service_ticket=TICKET-1"), "{head}");
+        assert!(
+            head.contains("grant_type=https%3A%2F%2Fconnectapi.garmin.com"),
+            "grant_type 是佳明写死的常量：{head}"
+        );
+        // 「我是安卓 App」那一串头缺一个就可能被拒
+        assert!(head.contains("X-Garmin-Client-Platform: Android"), "{head}");
+        assert!(head.contains("Authorization: Basic "), "{head}");
+    }
+
+    #[test]
+    fn di没给access_token要说清楚是这个环节() {
+        let (base, _h) = seq_shot(vec![(200, r#"{"refresh_token":"R1"}"#)]);
+        let err = di_exchange(&agent(), &only_di(&base), "T", "https://sso")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("DI 没返回 access_token"), "{err}");
+        assert!(err.contains("access_token"), "要指出缺的是哪个字段：{err}");
+    }
+
+    #[test]
+    fn di失败时退回老路并把老路的结果带回来() {
+        // 第一次（DI）500，第二次（预授权）给 OAuth1 票据，第三次（换 token）给 access
+        let (base, handle) = seq_shot(vec![
+            (500, r#"{"error":"boom"}"#),
+            (200, "oauth_token=OT&oauth_token_secret=OS"),
+            (
+                200,
+                r#"{"access_token":"A2","refresh_token":"R2","expires_in":1800}"#,
+            ),
+        ]);
+        let bases = AuthBases {
+            diauth: base.clone(),
+            connectapi: base,
+        };
+        let consumer = ("ck".to_string(), "cs".to_string());
+        let (access, refresh, expires) = exchange_ticket(
+            &agent(),
+            &bases,
+            "TICKET-2",
+            "https://sso.garmin.com/sso/embed",
+            &consumer,
+            "SESSION=1",
+        )
+        .unwrap();
+
+        assert_eq!(access, "A2", "DI 不行就走老路");
+        assert_eq!(refresh, Some("R2".to_string()));
+        assert_eq!(expires, 1800);
+
+        let heads = handle.join().unwrap();
+        assert_eq!(heads.len(), 3, "三次请求：DI、预授权、换 token：{heads:?}");
+        assert!(
+            heads[1].starts_with("GET /oauth-service/oauth/preauthorized?"),
+            "{}",
+            heads[1]
+        );
+        assert!(heads[1].contains("ticket=TICKET-2"), "{}", heads[1]);
+        assert!(
+            heads[1].contains("Cookie: SESSION=1"),
+            "登录态要带上：{}",
+            heads[1]
+        );
+        assert!(
+            heads[2].starts_with("POST /oauth-service/oauth/exchange/user/2.0 "),
+            "{}",
+            heads[2]
+        );
+    }
+
+    #[test]
+    fn 两条路都失败时把两条原因都摆出来() {
+        // DI 500；老路第一次就 500（预授权没成）
+        let (base, _h) = seq_shot(vec![(500, "di-down"), (500, "legacy-down")]);
+        let bases = AuthBases {
+            diauth: base.clone(),
+            connectapi: base,
+        };
+        let consumer = ("ck".to_string(), "cs".to_string());
+        let err = exchange_ticket(&agent(), &bases, "T", "https://sso", &consumer, "")
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("DI 直换"), "要说清第一条怎么失败：{err}");
+        assert!(err.contains("老路"), "也要说清第二条：{err}");
+        assert!(
+            err.contains("票据只能用一次"),
+            "最坑的是第一句话把票据用掉，得提醒：{err}"
+        );
+    }
+
+    #[test]
+    fn 续期拿到新的refresh要一起返回() {
+        // 佳明的 refresh token 是轮换的：续一次旧的立刻作废，必须存回新的
+        let (base, handle) = seq_shot(vec![(
+            200,
+            r#"{"access_token":"A3","refresh_token":"R3","expires_in":7200}"#,
+        )]);
+        let (access, refresh, expires) =
+            refresh_access(&agent(), &only_di(&base), "R-OLD").unwrap();
+
+        assert_eq!(access, "A3");
+        assert_eq!(
+            refresh,
+            Some("R3".to_string()),
+            "新令牌必须带回来，否则下次续不了"
+        );
+        assert_eq!(expires, 7200);
+
+        let head = handle.join().unwrap().remove(0);
+        assert!(head.contains("grant_type=refresh_token"), "{head}");
+        assert!(head.contains("refresh_token=R-OLD"), "{head}");
+    }
+}

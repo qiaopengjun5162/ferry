@@ -156,12 +156,16 @@ impl Client {
                 .context(
                     "佳明登录已过期（这次登录没拿到可续期的令牌），重跑一次 ferry run login",
                 )?;
-            let (access, new_refresh, expires_in) =
-                refresh_access(&agent, region.domain(), refresh.trim()).map_err(|e| {
-                    anyhow::anyhow!(
-                        "佳明登录已过期，自动续期也没成（{e}）。重跑一次 ferry run login 就好"
-                    )
-                })?;
+            let (access, new_refresh, expires_in) = refresh_access(
+                &agent,
+                &AuthBases::for_domain(region.domain()),
+                refresh.trim(),
+            )
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "佳明登录已过期，自动续期也没成（{e}）。重跑一次 ferry run login 就好"
+                )
+            })?;
             tokens.access_token = access;
             if let Some(r) = new_refresh {
                 tokens.refresh_token = Some(r);
@@ -195,7 +199,7 @@ impl Client {
 
         let email = match user {
             Some(u) => u,
-            None => prompt_line("佳明账号（邮箱）: ")?,
+            None => prompt_line("佳明账号（邮箱）: ", std::io::stdin().lock())?,
         };
         if email.trim().is_empty() {
             anyhow::bail!("账号不能为空");
@@ -275,7 +279,7 @@ impl Client {
                     .and_then(|v| v.as_str())
                     .unwrap_or("email");
                 println!("佳明要求二次验证（验证码会发到{method}）。");
-                let code = prompt_line("验证码: ")?;
+                let code = prompt_line("验证码: ", std::io::stdin().lock())?;
                 let mut mfa_url = format!("https://sso.{domain}/mobile/api/mfa/verifyCode");
                 mfa_url.push('?');
                 mfa_url.push_str(&form_encode(&login_params));
@@ -336,7 +340,7 @@ impl Client {
         let login_url = service;
         let (access, refresh, expires_in) = exchange_ticket(
             &agent,
-            domain,
+            &AuthBases::for_domain(domain),
             &ticket,
             &login_url,
             &consumer,
