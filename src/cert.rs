@@ -14,6 +14,7 @@ use chrono::{NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 /// 一行识别结果。坐标是 0~1 的相对值，原点在左下角。
+#[derive(Debug)]
 pub struct Line {
     pub y: f64,
     pub x: f64,
@@ -50,8 +51,11 @@ impl Certificate {
     }
 
     /// 是不是同一条记录：同一天、距离差不到 500 米。
+    ///
+    /// 判据只有一份，在 `store::same_race`：识别完覆盖用的和记账用的必须是同一条，
+    /// 否则会出现「识别时算两条、记账时算一条」这种只有用户看得见的错。
     pub fn is_same_race(&self, other: &Certificate) -> bool {
-        self.date == other.date && (self.distance_m - other.distance_m).abs() < 500.0
+        store::same_race(self.date, self.distance_m, other.date, other.distance_m)
     }
 
     pub fn is_uploaded(&self) -> bool {

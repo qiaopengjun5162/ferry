@@ -21,8 +21,7 @@ pub fn ocr_image(home: &Path, image: &Path) -> Result<Vec<Line>> {
         .output()
         .with_context(|| format!("调用识别程序失败（{}）", bin.display()))?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        bail!("这张图没读出来：{}", err.trim());
+        bail!("{}", program_failure("这张图没读出来", &out.stderr));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     Ok(parse_ocr_output(&text))
@@ -44,11 +43,24 @@ pub(crate) fn parse_ocr_output(text: &str) -> Vec<Line> {
         .collect()
 }
 
-/// 把识别程序编译出来并缓存。缓存按版本号命名，升级后旧的自然没用。
+/// 缓存里那个可执行文件的路径。按版本号命名，升级后旧的自然没用。
+pub(crate) fn ocr_bin_path(home: &Path) -> PathBuf {
+    home.join("cache").join(format!("ocr-v{OCR_VERSION}"))
+}
+
+/// 把识别程序编译出来并缓存。
 pub(crate) fn ensure_ocr_bin(home: &Path) -> Result<PathBuf> {
+    ensure_ocr_bin_with(home, "swiftc")
+}
+
+/// 同上，但编译器由调用方给。
+///
+/// 生产只传 `"swiftc"`；测试传一个几行的假脚本——真去装一次 Swift 命令行工具
+/// 不该成为跑测试的前提。
+pub(crate) fn ensure_ocr_bin_with(home: &Path, compiler: &str) -> Result<PathBuf> {
     let dir = home.join("cache");
     std::fs::create_dir_all(&dir).context("建不了缓存目录 ~/.ferry/cache")?;
-    let bin = dir.join(format!("ocr-v{OCR_VERSION}"));
+    let bin = ocr_bin_path(home);
 
     if bin.exists() {
         return Ok(bin);
@@ -59,24 +71,48 @@ pub(crate) fn ensure_ocr_bin(home: &Path) -> Result<PathBuf> {
 
     let src = dir.join("ocr.swift");
     std::fs::write(&src, OCR_SOURCE).context("写识别程序源码失败")?;
+    compile_ocr(&src, &bin, compiler)?;
+    Ok(bin)
+}
 
-    let output = match Command::new("swiftc")
+/// 跑编译器。失败时给的是「下一步做什么」，不是退出码。
+pub(crate) fn compile_ocr(src: &Path, bin: &Path, compiler: &str) -> Result<()> {
+    let output = match Command::new(compiler)
         .args(["-O", "-o"])
-        .arg(&bin)
-        .arg(&src)
+        .arg(bin)
+        .arg(src)
         .output()
     {
         Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
-            "没装 Swift 命令行工具，识别图片这一步用不了。\
-             装一下：命令行执行 xcode-select --install，然后重试；\
-             着急的话可以先用 ferry run manual 手动抄。"
-        ),
-        Err(e) => bail!("编译识别程序失败：{e}"),
+        Err(e) => bail!("{}", spawn_failure(&e)),
     };
     if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        bail!("编译识别程序失败：{}", err.trim());
+        bail!("{}", program_failure("编译识别程序失败", &output.stderr));
     }
-    Ok(bin)
+    Ok(())
+}
+
+/// `swiftc` 起不来。最常见的原因是没装命令行工具，这时候直接给装法；
+/// 其余错误（权限、路径不对）照实说——把它们都说成「没装 Swift」会让人白装一遍。
+pub(crate) fn spawn_failure(err: &std::io::Error) -> String {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        "没装 Swift 命令行工具，识别图片这一步用不了。\
+         装一下：命令行执行 xcode-select --install，然后重试；\
+         着急的话可以先用 ferry run manual 手动抄。"
+            .to_string()
+    } else {
+        format!("编译识别程序失败：{err}")
+    }
+}
+
+/// 外部程序退出了但没成功。错误输出常常是空的（比如被杀掉），
+/// 这时候也要留一句说明，不能让用户看到冒号后面什么都没有。
+pub(crate) fn program_failure(what: &str, stderr: &[u8]) -> String {
+    let msg = String::from_utf8_lossy(stderr);
+    let msg = msg.trim();
+    if msg.is_empty() {
+        format!("{what}（没有错误输出）")
+    } else {
+        format!("{what}：{msg}")
+    }
 }

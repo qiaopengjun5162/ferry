@@ -532,7 +532,11 @@ pub(crate) fn ship_certs(
     // 大多数人放弃的就是这一步。都已经在账号里了就不问，不拿登录烦人。
     if client.is_none() && std::io::stdin().is_terminal() {
         let pending = ferry::cert::render_fill_guide(&all);
-        if !pending.is_empty() && ask_yes("要现在写进佳明账号吗？（输一次密码，只存在这台电脑）")
+        if !pending.is_empty()
+            && ask_yes(
+                "要现在写进佳明账号吗？（输一次密码，只存在这台电脑）",
+                &mut std::io::stdin().lock(),
+            )
         {
             client = Some(ferry::connect::Client::login(state_dir, None, None, None)?);
         }

@@ -331,6 +331,89 @@ fn 重复识别不会抹掉已写入的记号() {
     assert_eq!(all[0].duration_secs, 13509, "成绩要以新识别的为准");
 }
 
+#[test]
+fn 同一场比赛的距离容差是五百米且不含边界() {
+    let day = NaiveDate::from_ymd_opt(2026, 10, 18).unwrap();
+    let other = NaiveDate::from_ymd_opt(2026, 10, 19).unwrap();
+
+    // 同一天、距离差 1 米：同一场
+    assert!(same_race(day, 42195.0, day, 42196.0));
+    assert!(same_race(day, 42195.0, day, 42195.0), "完全一样当然算");
+    // 差 499.9 米还算，正好 500 米不算——边界要卡在「不到」
+    assert!(same_race(day, 42195.0, day, 42694.9), "差 499.9 米算同一场");
+    assert!(!same_race(day, 42195.0, day, 42695.0), "正好差 500 米不算");
+
+    // 差得远：不能因为日期一样就并成一场（`&&` 写成 `||` 会在这里暴露）。
+    // 顺带卡住 `-` 写成 `/`：1000/5000 只有 0.2，比 500 小得多。
+    assert!(!same_race(day, 1000.0, day, 5000.0), "距离差 4 公里是两场");
+    // 日期不同、距离一样：也不能算同一场（同样暴露 `||`）
+    assert!(!same_race(day, 42195.0, other, 42195.0), "差一天是两场");
+}
+
+#[test]
+fn 记账只落在同一天同距离的那条上() {
+    let home = tempfile::tempdir().unwrap();
+    let day = NaiveDate::from_ymd_opt(2026, 10, 18).unwrap();
+    let mut a = cert_for("西安马拉松", 18, false);
+    a.distance_m = 42195.0;
+    let mut b = cert_for("同一天的十公里", 18, false);
+    b.distance_m = 10000.0;
+    upsert(home.path(), &a).unwrap();
+    upsert(home.path(), &b).unwrap();
+
+    // 只给全马记账；十公里那条不能被顺手标成已上传
+    mark_uploaded(home.path(), day, 42195.0, Some("123")).unwrap();
+    let all = load_store(home.path());
+    assert_eq!(all.len(), 2);
+    let full = all.iter().find(|c| c.distance_m > 40000.0).unwrap();
+    let ten = all.iter().find(|c| c.distance_m < 20000.0).unwrap();
+    assert_eq!(full.activity_id.as_deref(), Some("123"));
+    assert!(full.is_uploaded());
+    assert!(
+        !ten.is_uploaded(),
+        "十公里那条不该被标成已写入：{}",
+        ten.summary()
+    );
+
+    // 差 500 米以上的距离匹配不上，什么都不写
+    mark_uploaded(home.path(), day, 50000.0, Some("999")).unwrap();
+    let all = load_store(home.path());
+    assert!(
+        all.iter().all(|c| c.activity_id.as_deref() != Some("999")),
+        "对不上任何一条时不许乱写"
+    );
+}
+
+#[test]
+fn 记账对不上任何一条时不动文件() {
+    let home = tempfile::tempdir().unwrap();
+    // 账本还不存在：记一笔「写过了」，不该顺手造出一个空账本
+    mark_uploaded(
+        home.path(),
+        NaiveDate::from_ymd_opt(2026, 10, 18).unwrap(),
+        42195.0,
+        Some("1"),
+    )
+    .unwrap();
+    assert!(
+        !store_path(home.path()).exists(),
+        "没有对应记录就不该创建账本文件"
+    );
+
+    // 有账本但日期对不上：文件内容一个字节都不许变
+    upsert(home.path(), &cert_for("兰州马拉松", 20, false)).unwrap();
+    let before = std::fs::read_to_string(store_path(home.path())).unwrap();
+    mark_uploaded(
+        home.path(),
+        NaiveDate::from_ymd_opt(2026, 10, 21).unwrap(),
+        42195.0,
+        Some("2"),
+    )
+    .unwrap();
+    let after = std::fs::read_to_string(store_path(home.path())).unwrap();
+    assert_eq!(before, after, "没匹配上就不该重写账本");
+}
+
 fn cert_for(race: &str, day: u32, uploaded: bool) -> Certificate {
     Certificate {
         race: race.into(),
@@ -892,4 +975,249 @@ fn 有分段表时非标准距离仍然要读出来() {
         "分段表旁边的 42 公里就是赛程：{:?}",
         pick_distance(&r)
     );
+}
+
+/// 识别那一步的两头：解析输出的格式、以及调外部程序失败时说的话。
+/// 这里从头到尾没有碰真的 Vision 框架——用缓存目录里放个假程序代替。
+mod ocr {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    /// 往缓存目录里塞一个假识别程序，内容就是这里的 shell 脚本。
+    fn fake_bin(home: &Path, script: &str) {
+        let bin = ocr_bin_path(home);
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn 识别结果按制表符拆成纵坐标横坐标和文字() {
+        let out = "0.845\t0.302\t2026度小满西安马拉松赛\n\
+                   0.700\t0.310\t净计时成绩 3:52:10\n";
+        let lines = parse_ocr_output(out);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].y, 0.845);
+        assert_eq!(lines[0].x, 0.302);
+        assert_eq!(lines[0].text, "2026度小满西安马拉松赛");
+        assert_eq!(lines[1].text, "净计时成绩 3:52:10");
+    }
+
+    #[test]
+    fn 文字里本身带制表符时不许被切碎() {
+        // 只切前两个制表符，第三段整段都是文字（识别结果偶尔带内部空白）
+        let lines = parse_ocr_output("0.5\t0.5\t甲\t乙\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "甲\t乙", "三段之后的内容要原样保留");
+    }
+
+    #[test]
+    fn 认不出的行和空文字都跳过而不是报错() {
+        // 少一列、坐标不是数字、文字只有空白：这三种都不算一行有效结果。
+        // 图片上总有页码之类的噪声，为它们中断整次识别没有意义。
+        let out = "\
+                   0.1\t0.2\n\
+                   abc\t0.2\t只有坐标错\n\
+                   0.1\t0.2\t   \n\
+                   \n\
+                   0.1\t0.2\t真正的字\n";
+        let lines = parse_ocr_output(out);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0].text, "真正的字");
+        assert!(parse_ocr_output("").is_empty());
+    }
+
+    #[test]
+    fn 缓存里已经有程序就跑它不再编译() {
+        let home = tempfile::tempdir().unwrap();
+        // 假程序：不理睬传进来的图片，直接吐两行（第二行文字为空）
+        fake_bin(
+            home.path(),
+            "#!/bin/sh\nprintf '0.4\\t0.2\\t一路奔跑\\n0.3\\t0.1\\t\\n'\n",
+        );
+        let img = home.path().join("cert.png");
+        std::fs::write(&img, b"not really a png").unwrap();
+
+        let lines = ocr_image(home.path(), &img).unwrap();
+        assert_eq!(lines.len(), 1, "空文字那行要被滤掉：{lines:?}");
+        assert_eq!(lines[0].text, "一路奔跑");
+        assert_eq!(lines[0].y, 0.4);
+    }
+
+    #[test]
+    fn 识别程序失败时把它的原话带出来() {
+        let home = tempfile::tempdir().unwrap();
+        fake_bin(home.path(), "#!/bin/sh\necho '图太小' >&2\nexit 3\n");
+        let img = home.path().join("cert.png");
+        std::fs::write(&img, b"x").unwrap();
+
+        let err = ocr_image(home.path(), &img).unwrap_err().to_string();
+        assert!(err.contains("这张图没读出来"), "{err}");
+        assert!(err.contains("图太小"), "要带识别程序说的原因：{err}");
+        assert!(!err.contains("exit"), "别把退出码当解释：{err}");
+    }
+
+    #[test]
+    fn 外部程序什么都不说时也要留一句话() {
+        let home = tempfile::tempdir().unwrap();
+        fake_bin(home.path(), "#!/bin/sh\nexit 1\n");
+        let img = home.path().join("cert.png");
+        std::fs::write(&img, b"x").unwrap();
+
+        let err = ocr_image(home.path(), &img).unwrap_err().to_string();
+        assert!(err.contains("没有错误输出"), "不能只留一个冒号：{err}");
+    }
+
+    #[test]
+    fn 缓存的名字带版本号() {
+        // 改了识别程序就加一，旧缓存自然失效——所以文件名里必须有这个号
+        let home = Path::new("/home/me/.ferry");
+        assert_eq!(ocr_bin_path(home), home.join("cache").join("ocr-v2"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn 缓存里没有就调编译器编出来() {
+        let home = tempfile::tempdir().unwrap();
+        let cc = home.path().join("fake-swiftc");
+        // 假编译器：照着「-o 输出 源码」的约定产出一个能跑的程序，
+        // 顺便验证源码真的被写到了它收到的那个路径上。
+        std::fs::write(
+            &cc,
+            r#"#!/bin/sh
+src=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) shift; out="$1" ;;
+    *) src="$1" ;;
+  esac
+  shift
+done
+if [ ! -s "$src" ]; then echo "源码是空的: $src" >&2; exit 4; fi
+printf '#!/bin/sh\nprintf "0.9\\t0.1\\t编出来的\\n"\n' > "$out"
+chmod +x "$out"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let bin = ensure_ocr_bin_with(home.path(), cc.to_str().unwrap()).unwrap();
+        assert_eq!(bin, ocr_bin_path(home.path()));
+        assert!(bin.exists(), "编译完得真有这个文件");
+
+        // 编出来的东西能跑：整条路走一遍
+        let img = home.path().join("cert.png");
+        std::fs::write(&img, b"x").unwrap();
+        let lines = ocr_image(home.path(), &img).unwrap();
+        assert_eq!(lines[0].text, "编出来的");
+    }
+
+    #[test]
+    fn 编译器起不来时告诉你去装命令行工具() {
+        let home = tempfile::tempdir().unwrap();
+        let err = ensure_ocr_bin_with(home.path(), "/nonexistent/swiftc")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("xcode-select --install"), "{err}");
+        assert!(
+            err.contains("ferry run manual"),
+            "得给一条现在就能走的路：{err}"
+        );
+    }
+
+    #[test]
+    fn 编译器自己失败时要说清是编译失败而不是没装() {
+        let home = tempfile::tempdir().unwrap();
+        let cc = home.path().join("bad-swiftc");
+        std::fs::write(
+            &cc,
+            "#!/bin/sh\necho 'error: cannot find type Line' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = ensure_ocr_bin_with(home.path(), cc.to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("编译识别程序失败"), "{err}");
+        assert!(
+            err.contains("cannot find type Line"),
+            "要带编译器的原话：{err}"
+        );
+        assert!(
+            !err.contains("xcode-select"),
+            "装了才编不过，再让人去装一遍没用：{err}"
+        );
+    }
+
+    #[test]
+    fn 编译器静默失败时也留一句话() {
+        let home = tempfile::tempdir().unwrap();
+        let cc = home.path().join("quiet-swiftc");
+        std::fs::write(&cc, "#!/bin/sh\nexit 9\n").unwrap();
+        std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = ensure_ocr_bin_with(home.path(), cc.to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("编译识别程序失败"), "{err}");
+        assert!(err.contains("没有错误输出"), "{err}");
+    }
+
+    #[test]
+    fn 起不来和退出码非零是两种原因() {
+        // 一个是没装/路径不对，一个是装了但编不过——用户要做的事完全不同
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(spawn_failure(&missing).contains("xcode-select"));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(!spawn_failure(&denied).contains("xcode-select"));
+        assert!(spawn_failure(&denied).contains("编译识别程序失败"));
+    }
+}
+
+#[test]
+fn 清单末尾那句按写进去几场来写() {
+    // 一场都没写：不提这件事，免得让人以为漏了什么
+    assert_eq!(uploaded_summary(0, 3), None);
+    assert_eq!(uploaded_summary(0, 0), None);
+
+    let part = uploaded_summary(1, 3).unwrap();
+    assert!(part.contains("其中 1 场"), "{part}");
+    assert!(part.contains("剩下的"), "没写完才叫人继续填：{part}");
+
+    // 全写完了就不该再说「剩下的照着上面填」——已经没剩下什么了
+    let all = uploaded_summary(3, 3).unwrap();
+    assert!(all.contains("这 3 场都已经写进"), "{all}");
+    assert!(!all.contains("剩下的"), "全写完了还叫人填是自相矛盾：{all}");
+}
+
+#[test]
+fn 一场都没写进时不提已写入() {
+    let certs = vec![
+        cert_for("兰州马拉松", 20, false),
+        cert_for("榆林马拉松", 26, false),
+    ];
+    let text = render_checklist(&certs);
+    assert!(text.contains("兰州马拉松"), "清单本身要有内容：{text}");
+    assert!(
+        !text.contains("已经写进 Connect"),
+        "没有一场写进去，别提：{text}"
+    );
+    assert!(!text.contains("都已经写进"), "{text}");
+}
+
+#[test]
+fn 全部写完之后清单说的是都完事了() {
+    let certs = vec![
+        cert_for("兰州马拉松", 20, true),
+        cert_for("榆林马拉松", 26, true),
+    ];
+    let text = render_checklist(&certs);
+    assert!(text.contains("这 2 场都已经写进"), "{text}");
+    assert!(!text.contains("剩下"), "都写完了不该还有「剩下」：{text}");
+    // 对账那一节每条都要带上写入时间：表格里只有编号，时间只在这儿
+    assert_eq!(text.matches("｜已写入 #").count(), 2, "{text}");
+    assert_eq!(text.matches("（2026-11-18").count(), 2, "{text}");
 }

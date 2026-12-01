@@ -13,6 +13,22 @@ pub fn store_path(home: &Path) -> PathBuf {
     home.join("runs").join("races.json")
 }
 
+/// 「同一天、距离差不到 500 米」算同一场。
+///
+/// 500 米是这个判据的全部含义：证书上的距离和表上量出来的差个几百米很正常，
+/// 再放宽就会把同一天的 10 公里和半马并成一场。
+///
+/// 识别、覆盖、记账三处都用这一条，所以只写一遍——分开写的时候，
+/// `mark_uploaded` 那份漏了边界测试（`<` 改成 `<=` 抓不住）。
+pub(crate) fn same_race(
+    date: NaiveDate,
+    distance_m: f64,
+    other_date: NaiveDate,
+    other_distance_m: f64,
+) -> bool {
+    date == other_date && (distance_m - other_distance_m).abs() < 500.0
+}
+
 pub fn load_store(home: &Path) -> Vec<Certificate> {
     let path = store_path(home);
     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -54,7 +70,7 @@ pub fn mark_uploaded(
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     let mut hit = false;
     for c in &mut all {
-        if c.date == date && (c.distance_m - distance_m).abs() < 500.0 {
+        if same_race(c.date, c.distance_m, date, distance_m) {
             c.uploaded_at = Some(now.clone());
             c.activity_id = activity_id.map(str::to_string);
             hit = true;

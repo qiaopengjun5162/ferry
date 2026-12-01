@@ -50,6 +50,22 @@ pub fn render_fill_guide(certs: &[Certificate]) -> String {
     out
 }
 
+/// 清单末尾那句「其中几场已写入」。
+///
+/// 一场都没写进去就不加这句（说了等于没说）；全写完了就不能再叫人「剩下照着填」——
+/// 那时候已经没有剩下的了，照着填反而会让人以为漏了什么。
+pub(crate) fn uploaded_summary(done: usize, total: usize) -> Option<String> {
+    if done == 0 {
+        None
+    } else if done >= total {
+        Some(format!("\n> 这 {total} 场都已经写进 Connect 了。\n"))
+    } else {
+        Some(format!(
+            "\n> 其中 {done} 场已经写进 Connect，剩下的照着上面填一次就行。\n"
+        ))
+    }
+}
+
 /// 把所有成绩单渲染成一张可打印的清单。
 pub fn render_checklist(certs: &[Certificate]) -> String {
     let runs: Vec<ManualRun> = certs.iter().map(|c| c.to_manual_run()).collect();
@@ -64,10 +80,8 @@ pub fn render_checklist(certs: &[Certificate]) -> String {
     let mut text = manual::render_with_title_marks(&runs, "比赛成绩 · 手动录入清单", &marks);
 
     let done = certs.iter().filter(|c| c.is_uploaded()).count();
-    if done > 0 {
-        text.push_str(&format!(
-            "\n> 其中 {done} 场已经写进 Connect，剩下的照着上面填一次就行。\n"
-        ));
+    if let Some(summary) = uploaded_summary(done, certs.len()) {
+        text.push_str(&summary);
     }
 
     // 补上参赛号这类手填时用不到、但对账有用的信息

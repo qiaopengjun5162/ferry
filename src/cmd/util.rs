@@ -31,17 +31,29 @@ pub(crate) fn client_or_login(state_dir: &Path) -> Result<ferry::connect::Client
     ferry::connect::Client::login(state_dir, None, None, None)
 }
 
-/// 手表没连上时，先说该做什么，再说技术原因（留给要改代码的人）。
 /// 问一个是/否。回车算「不」——随手一回车，不该把输密码这种事办了。
-pub(crate) fn ask_yes(question: &str) -> bool {
+/// 答案从 `r` 读：调用方传 stdin，测试传一段准备好的输入。
+///
+/// 读不出来（管道关了、编码坏了）一律算「不」——问的是要不要动账号，
+/// 读不清的时候沉默比猜安全。
+pub(crate) fn ask_yes<R: std::io::BufRead>(question: &str, r: &mut R) -> bool {
     print!("{question} [y/N] ");
     if std::io::stdout().flush().is_err() {
         return false;
     }
     let mut line = String::new();
-    if std::io::stdin().read_line(&mut line).is_err() {
+    if r.read_line(&mut line).is_err() {
         return false;
     }
+    parse_yes(&line)
+}
+
+/// 什么样的回答算「是」。
+///
+/// 只认这几个词：`y` / `yes` / `是`（不分大小写，前后空白不算）。
+/// 抽成纯函数是因为 `ask_yes` 读的是 stdin，测试里没法喂；
+/// 而这里判错一次的后果是**把用户的密码输进一个他没同意的登录**。
+pub(crate) fn parse_yes(line: &str) -> bool {
     matches!(line.trim().to_lowercase().as_str(), "y" | "yes" | "是")
 }
 
@@ -78,12 +90,13 @@ pub(crate) fn short_name(p: &Path) -> String {
 }
 
 pub(crate) fn report_prepare(p: &ferry::activity::Prepared) -> String {
-    format!(
-        "合并重复 {} 次，之前导过 {} 次，跳过文件 {} 个",
-        p.merged.len(),
-        p.already.len(),
-        p.skipped.len()
-    )
+    prepare_summary(p.merged.len(), p.already.len(), p.skipped.len())
+}
+
+/// 三个计数拼成一句话。拆出来是因为顺序写错了也照样能编译、照样能跑：
+/// 「合并重复 3 次」和「跳过文件 3 个」在屏幕上是同一句话的形状。
+pub(crate) fn prepare_summary(merged: usize, already: usize, skipped: usize) -> String {
+    format!("合并重复 {merged} 次，之前导过 {already} 次，跳过文件 {skipped} 个")
 }
 
 /// 读账号里这段时间的活动，并说清走的是哪条通道。
@@ -113,5 +126,118 @@ pub(crate) fn read_activities(
              · 或者去 connect.garmin.cn → 设置 → Personal API Key 生成一个，\n    \
              再跑 ferry run key <密钥>（官方只读接口，最稳）"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn 只有明确的几个词算同意() {
+        for yes in ["y", "Y", " yes ", "YES", "是", " 是\n"] {
+            assert!(parse_yes(yes), "{yes:?} 该算同意");
+        }
+        // 回车、别的话、半个 y：都不算。这里判宽了就会替用户做主
+        for no in ["", "\n", "n", "no", "是的", "yep", "yy", "1", "true"] {
+            assert!(!parse_yes(no), "{no:?} 不该算同意");
+        }
+    }
+
+    #[test]
+    fn 序列号哈希是定死的() {
+        // FNV-1a 32 位，参考值用 Python 独立算过。
+        // 这个值会写进 FIT 文件，变了会让「同一台表」在历史记录里变成两台。
+        assert_eq!(serial_hash(""), 2_166_136_261, "空串就是偏移基数本身");
+        assert_eq!(serial_hash("0"), 890_022_063);
+        assert_eq!(serial_hash("abc"), 440_920_331);
+        assert_eq!(serial_hash("4400000001"), 2_233_940_738);
+        // 非 ASCII 也要按字节算，不能按字符
+        assert_eq!(serial_hash("模拟-1"), 4_207_078_716);
+        // 两个不同的序列号不许撞在一起
+        assert_ne!(serial_hash("4400000001"), serial_hash("4400000002"));
+    }
+
+    #[test]
+    fn 清单里只留文件名不留整条路径() {
+        assert_eq!(short_name(Path::new("/a/b/跑步.fit")), "跑步.fit");
+        assert_eq!(short_name(Path::new("单层.dat")), "单层.dat");
+        // 没有文件名的情况（根目录、".."）退回整条路径，不能变成空串
+        assert_eq!(short_name(Path::new("/")), "/");
+        assert_eq!(short_name(Path::new("..")), "..");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn 文件名不是合法utf8时用替换字符而不是丢掉() {
+        use std::os::unix::ffi::OsStrExt;
+        let p = PathBuf::from(std::ffi::OsStr::from_bytes(b"/a/bad\xff.fit"));
+        let name = short_name(&p);
+        assert!(name.contains(".fit"), "扩展名要留着：{name}");
+        assert!(name.contains('\u{fffd}'), "坏字节换成替换字符：{name}");
+    }
+
+    #[test]
+    fn 准备阶段的三个计数各归各位() {
+        // 三个数字故意都不一样：顺序写错了立刻能看出来
+        assert_eq!(
+            prepare_summary(2, 1, 3),
+            "合并重复 2 次，之前导过 1 次，跳过文件 3 个"
+        );
+        assert_eq!(
+            prepare_summary(0, 0, 0),
+            "合并重复 0 次，之前导过 0 次，跳过文件 0 个"
+        );
+
+        // 从 Prepared 里取数的那个入口也得走一遍，否则它被换成常量也没人知道
+        let act = |n: &str| {
+            ferry::activity::Activity::new(
+                chrono::DateTime::parse_from_rfc3339("2026-10-18T00:00:00Z")
+                    .unwrap()
+                    .with_timezone(&chrono::Utc),
+                ferry::activity::model::Sport::Running,
+                ferry::activity::model::SourceKind::Gpx,
+                PathBuf::from(n),
+            )
+        };
+        let p = ferry::activity::Prepared {
+            kept: Vec::new(),
+            merged: vec![(act("a.gpx"), "和 b.gpx 是同一场".into())],
+            already: vec![act("c.gpx")],
+            skipped: vec![
+                ferry::activity::SkipNote::new("d.gpx", "读不出来"),
+                ferry::activity::SkipNote::new("e.gpx", "读不出来"),
+            ],
+            zips: 1,
+        };
+        assert_eq!(
+            report_prepare(&p),
+            "合并重复 1 次，之前导过 1 次，跳过文件 2 个"
+        );
+    }
+
+    #[test]
+    fn 提问从准备好的输入里读答案() {
+        let mut yes = std::io::Cursor::new(b"y\n".to_vec());
+        assert!(ask_yes("要传吗？", &mut yes));
+
+        let mut no = std::io::Cursor::new(b"\n".to_vec());
+        assert!(!ask_yes("要传吗？", &mut no), "回车算不");
+
+        // 读不出内容（管道断了）也必须算「不」，不能默认替用户同意
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("管道断了"))
+            }
+        }
+        impl std::io::BufRead for Broken {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                Err(std::io::Error::other("管道断了"))
+            }
+            fn consume(&mut self, _: usize) {}
+        }
+        assert!(!ask_yes("要传吗？", &mut Broken));
     }
 }
