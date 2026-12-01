@@ -88,6 +88,9 @@ pub struct Client {
     agent: ureq::Agent,
     token: String,
     home: PathBuf,
+    /// 服务器地址跟着客户端走，而不是每次调用时读环境变量：
+    /// 测试要把它指向本地假佳明，线上它就是官方地址。
+    base: String,
 }
 
 impl Client {
@@ -122,10 +125,11 @@ impl Client {
         }
 
         let agent = ureq::AgentBuilder::new().build();
+        let base_url = base();
         let token = match read_cache(home) {
             Some(c) => c,
             None => {
-                let fresh = exchange(&agent, &key)?;
+                let fresh = exchange(&agent, &base_url, &key)?;
                 write_cache(home, &fresh)?;
                 fresh
             }
@@ -134,27 +138,26 @@ impl Client {
             agent,
             token,
             home: home.to_path_buf(),
+            base: base_url,
         })
     }
 
     /// 密钥换来的令牌只有 24 小时，过期了要重新换——这里透明地处理掉。
     fn refresh_if_expired(&mut self) -> Result<()> {
-        let expired = jwt_exp(&self.token)
-            .map(|exp| exp < Utc::now().timestamp())
-            .unwrap_or(true);
-        if expired {
-            let key = std::fs::read_to_string(key_path(&self.home))?;
-            let fresh = exchange(&self.agent, key.trim())?;
-            write_cache(&self.home, &fresh)?;
-            self.token = fresh;
+        if !token_expired(&self.token, Utc::now().timestamp()) {
+            return Ok(());
         }
+        let key = std::fs::read_to_string(key_path(&self.home))?;
+        let fresh = exchange(&self.agent, &self.base, key.trim())?;
+        write_cache(&self.home, &fresh)?;
+        self.token = fresh;
         Ok(())
     }
 
     /// 读一段时间内的活动（按开始日期筛选）。
     pub fn activities(&mut self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Activity>> {
         self.refresh_if_expired()?;
-        match fetch_activities(&self.agent, &base(), &self.token, from, to) {
+        match fetch_activities(&self.agent, &self.base, &self.token, from, to) {
             Ok(v) => Ok(v),
             Err(ReadError::Rejected(code)) => {
                 // 令牌或密钥被拒：清掉缓存，下次重新换
@@ -167,6 +170,21 @@ impl Client {
             Err(ReadError::Other(e)) => Err(e),
         }
     }
+}
+
+/// 缓存里的令牌还能不能直接用。
+///
+/// 余量不是「保险」而是「必须」：令牌 24 小时有效，最后一小时里还可能翻页、
+/// 拉活动，等真过期了才发现，用户看到的是中途 401。
+/// 边界取「严格大于」——正好剩一小时就重换，不留刚好卡住的窗口。
+fn cache_usable(expires_at: i64, now: i64) -> bool {
+    expires_at - TOKEN_REUSE_MARGIN_SECS > now
+}
+
+/// 令牌过期了吗。解不出 `exp` 一律当过期（拿去用只会得到 401，不如现在换）。
+/// 边界取「小于等于」：`exp` 等于当前秒的令牌这一秒就失效了，不能算还能用。
+fn token_expired(token: &str, now: i64) -> bool {
+    jwt_exp(token).map(|exp| exp <= now).unwrap_or(true)
 }
 
 /// 读活动列表失败的两类原因。
@@ -273,9 +291,9 @@ fn parse_activity(v: &serde_json::Value) -> Option<Activity> {
 
 /// 用密钥换令牌。返回的是**裸 JWT**，不是 JSON 包一层——这点连官方 FAQ
 /// 都只给了 curl 没说清，照 JSON 解会直接失败。
-fn exchange(agent: &ureq::Agent, key: &str) -> Result<String> {
+fn exchange(agent: &ureq::Agent, base: &str, key: &str) -> Result<String> {
     let resp = agent
-        .post(&format!("{}{TOKEN_PATH}", base()))
+        .post(&format!("{base}{TOKEN_PATH}"))
         .set("Authorization", &format!("ApiKey {key}"))
         .set("Accept", "*/*")
         .call();
@@ -312,7 +330,7 @@ const TOKEN_REUSE_MARGIN_SECS: i64 = 3600;
 fn read_cache(home: &Path) -> Option<String> {
     let text = std::fs::read_to_string(cache_path(home)).ok()?;
     let c: Cached = serde_json::from_str(&text).ok()?;
-    if c.expires_at - TOKEN_REUSE_MARGIN_SECS > Utc::now().timestamp() {
+    if cache_usable(c.expires_at, Utc::now().timestamp()) {
         Some(c.token)
     } else {
         None
@@ -464,6 +482,31 @@ mod tests {
         let acts = vec![act(1, "2026-09-21", 42.2, 13900.0)];
         let m = reconcile(&certs, &acts);
         assert!(m[0].found.is_none());
+    }
+
+    #[test]
+    fn 同一天有好几条时挑距离最接近的那条() {
+        // 同一天可能既有比赛、又有一段热身/凑距离的记录。挑错不会报错，
+        // 只会在「已录入」那一栏挂上另一场活动——用户以为对上了，其实没有。
+        //
+        // 三条、按「远 → 近 → 中」排：`min_by` 的比较器只会被改坏一边
+        // （要么 da 要么 db），单侧坏了比较就不对称，两条记录时容易「蒙对」。
+        // 三条并且顺序这么排，四种写法（+ / / 各改两边）都会挑错：
+        //   da 变成 a+c：远的那个显得比近的「近」，最后落到「中」那条；
+        //   db 变成 b+c：近的那个显得比远的「远」，第一名停在远的那条，
+        //                再被 500 米那道闸拦掉，变成「没加过」。
+        let certs = vec![cert("2026-09-20", 42.195, 13930)];
+        let acts = vec![
+            act(1, "2026-09-20", 41.0, 14000.0), // 差 1195 米，超出 500
+            act(2, "2026-09-20", 42.5, 13800.0), // 差 305 米，这条才对
+            act(3, "2026-09-20", 42.6, 13700.0), // 差 405 米
+        ];
+        let m = reconcile(&certs, &acts);
+        assert_eq!(
+            m[0].found.as_ref().map(|a| a.id),
+            Some(2),
+            "要挑距离最接近的，不是列表里第一条、也不是距离最大的"
+        );
     }
 
     #[test]
@@ -740,5 +783,239 @@ mod tests {
 
         std::fs::write(key_path(home), "abc").unwrap();
         assert!(has_key(home), "写了密钥就要认");
+    }
+
+    // ---- 令牌的边界与客户端行为 ----
+    //
+    // 上面测的是「翻页」和「被拒要分清」，这一组测的是**到期的边界**和
+    // 「`Client` 真去请求时带了什么」。边界写反一天，用户就会在跑到一半时
+    // 收到 401；`activities` 被换成 `Ok(vec![])`，用户看到的是「一场都没加」。
+
+    fn jwt_with(payload: &str) -> String {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!("h.{}.s", URL_SAFE_NO_PAD.encode(payload))
+    }
+
+    fn jwt(exp: i64) -> String {
+        jwt_with(&format!(r#"{{"exp":{exp}}}"#))
+    }
+
+    fn client_for(home: &Path, base: &str, token: String) -> Client {
+        Client {
+            agent: ureq::AgentBuilder::new().build(),
+            token,
+            home: home.to_path_buf(),
+            base: base.to_string(),
+        }
+    }
+
+    #[test]
+    fn 缓存余量正好一小时就不复用() {
+        // 边界从「严格大于」改成「大于等于」，只在正好剩 3600 秒时不同。
+        // 那个窗口恰恰最危险：换令牌要一次网络往返，路上就过期了。
+        assert!(
+            !cache_usable(TOKEN_REUSE_MARGIN_SECS, 0),
+            "正好一小时算不够，要重新换"
+        );
+        assert!(cache_usable(TOKEN_REUSE_MARGIN_SECS + 1, 0), "多一秒就够用");
+        assert!(!cache_usable(0, 0), "已经过期当然不能用");
+    }
+
+    #[test]
+    fn 令牌到期的这一秒就算过期() {
+        let now = 1_800_000_000;
+        assert!(token_expired(&jwt(now), now), "exp 等于当前秒已失效");
+        assert!(token_expired(&jwt(now - 1), now));
+        assert!(!token_expired(&jwt(now + 1), now));
+
+        // 解不出 exp 一律当过期：拿去请求只会换来 401，不如现在就换。
+        assert!(token_expired("not-a-jwt", now), "不是 JWT");
+        assert!(
+            token_expired(&jwt_with(r#"{"sub":"x"}"#), now),
+            "没有 exp 字段"
+        );
+    }
+
+    #[test]
+    fn 解不出有效期时兜底给两小时() {
+        // 兜底值必须大于复用余量，否则缓存刚写进去就被当成过期，
+        // 每次 check 都白换一次令牌。直接看落盘的 expires_at：
+        // 只看「能不能读出来」的话，乘改成加（7202 秒）也照样能读出来。
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let before = Utc::now().timestamp();
+        write_cache(home, "no-exp-token").unwrap();
+
+        let c: Cached =
+            serde_json::from_str(&std::fs::read_to_string(cache_path(home)).unwrap()).unwrap();
+        let span = c.expires_at - before;
+        assert!(
+            (7_195..=7_205).contains(&span),
+            "兜底应为两小时（7200 秒），实际 {span}"
+        );
+    }
+
+    #[test]
+    fn 存密钥会顺手作废旧令牌() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        write_cache(home, &jwt(Utc::now().timestamp() + 24 * 3600)).unwrap();
+        assert!(cache_path(home).exists());
+
+        Client::save_key(home, "  NEWKEY  ").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(key_path(home)).unwrap(),
+            "NEWKEY",
+            "两端空白要修掉，否则换令牌时带上去就是 401"
+        );
+        assert!(!cache_path(home).exists(), "密钥换了，旧令牌必须立刻作废");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(key_path(home))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "密钥是明文凭据，只能自己读");
+        }
+
+        assert!(Client::save_key(home, "   ").is_err(), "空密钥要拒绝");
+    }
+
+    #[test]
+    fn 服务器地址是官方域名_除非环境变量覆盖() {
+        // 写死成 "" 的话，每个请求都会拼成相对路径——用户看到的是「连不上佳明」，
+        // 而真正的原因在源码里。
+        let env = std::env::var("FERRY_PERSONAL_BASE")
+            .or_else(|_| std::env::var("GARMIN_PERSONAL_API_BASE_URL"))
+            .ok();
+        match env {
+            Some(u) => assert_eq!(base(), u.trim_end_matches('/'), "覆盖值要去掉尾斜杠"),
+            None => assert_eq!(base(), BASE, "没覆盖时必须用官方地址"),
+        }
+    }
+
+    #[test]
+    fn 换令牌要拿回令牌本身而不是空串() {
+        let fresh = jwt(Utc::now().timestamp() + 24 * 3600);
+        let (base, handle) = fake_server(vec![(200, fresh.clone())]);
+        let agent = ureq::AgentBuilder::new().build();
+
+        let got = exchange(&agent, &base, "KEY123").unwrap();
+        assert_eq!(got, fresh, "换回来的必须是服务器给的那串 JWT");
+
+        let seen = handle.join().unwrap();
+        assert!(
+            seen[0].starts_with("POST /personalapitoken-service/"),
+            "换令牌走的是 token 接口：{}",
+            seen[0]
+        );
+    }
+
+    #[test]
+    fn 换令牌返回的不是jwt要说清楚() {
+        // 佳明偶尔会回一段 HTML/JSON 错误页（200 但没令牌）。
+        // 直接把它当令牌用，后面每次请求都 401，用户完全看不出问题在哪。
+        let (base, _h) = fake_server(vec![(200, "<html>oops</html>".to_string())]);
+        let agent = ureq::AgentBuilder::new().build();
+
+        let err = exchange(&agent, &base, "KEY123").unwrap_err().to_string();
+        assert!(err.contains("没给回令牌"), "要说清是没拿到令牌：{err}");
+    }
+
+    #[test]
+    fn 密钥无效和服务器出错给的建议不一样() {
+        // 401/403 是「密钥本身不行」——让人去重新生成；
+        // 500 是「佳明那边出事」——让人稍后再试。混成一句话就是误导。
+        for code in [401, 403] {
+            let (base, _h) = fake_server(vec![(code, "{}".to_string())]);
+            let agent = ureq::AgentBuilder::new().build();
+            let err = exchange(&agent, &base, "KEY").unwrap_err().to_string();
+            assert!(
+                err.contains("密钥无效"),
+                "HTTP {code} 要说密钥无效，实际：{err}"
+            );
+        }
+
+        let (base, _h) = fake_server(vec![(500, "boom".to_string())]);
+        let agent = ureq::AgentBuilder::new().build();
+        let err = exchange(&agent, &base, "KEY").unwrap_err().to_string();
+        assert!(
+            err.contains("换令牌失败"),
+            "500 不该说密钥无效（会让人白生成一个）：{err}"
+        );
+        assert!(err.contains("500"), "要把状态码带上：{err}");
+    }
+
+    #[test]
+    fn 令牌还有效就直接读活动_不再换令牌() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = jwt(Utc::now().timestamp() + 3600);
+        let (base, handle) = fake_server(vec![(200, format!("[{}]", act_json(7, "2026-09-20")))]);
+        let mut c = client_for(dir.path(), &base, fresh);
+
+        let got = c.activities(day(2026, 9, 1), day(2026, 10, 1)).unwrap();
+        assert_eq!(got.len(), 1, "读回来的活动不能丢");
+        assert_eq!(got[0].id, 7);
+
+        let seen = handle.join().unwrap();
+        assert_eq!(seen.len(), 1, "令牌还有效，不该再换一次");
+        assert!(
+            seen[0].starts_with("GET /activitylist-service"),
+            "{}",
+            seen[0]
+        );
+    }
+
+    #[test]
+    fn 令牌过期了先换再读() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        Client::save_key(home, "OLDKEY").unwrap();
+
+        let old = jwt(Utc::now().timestamp() - 60);
+        let fresh = jwt(Utc::now().timestamp() + 24 * 3600);
+        let (base, handle) = fake_server(vec![
+            (200, fresh.clone()),
+            (200, format!("[{}]", act_json(9, "2026-09-20"))),
+        ]);
+        let mut c = client_for(home, &base, old);
+
+        let got = c.activities(day(2026, 9, 1), day(2026, 10, 1)).unwrap();
+        assert_eq!(got[0].id, 9);
+
+        let seen = handle.join().unwrap();
+        assert_eq!(seen.len(), 2, "过期令牌必须换：{}", seen.join(" | "));
+        assert!(
+            seen[0].contains("/personalapitoken-service/"),
+            "先换令牌：{}",
+            seen[0]
+        );
+        assert!(seen[1].starts_with("GET "), "再读活动：{}", seen[1]);
+        assert_eq!(
+            read_cache(home).as_deref(),
+            Some(fresh.as_str()),
+            "新令牌要落盘，下次别再换"
+        );
+    }
+
+    #[test]
+    fn 令牌被拒时清掉缓存并让人重新生成() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let token = jwt(Utc::now().timestamp() + 3600);
+        write_cache(home, &token).unwrap();
+        let (base, _h) = fake_server(vec![(401, "{}".to_string())]);
+        let mut c = client_for(home, &base, token);
+
+        let err = c
+            .activities(day(2026, 9, 1), day(2026, 10, 1))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("重新生成"), "要给出下一步：{err}");
+        assert!(!cache_path(home).exists(), "被拒的令牌留着只会一直 401");
     }
 }
