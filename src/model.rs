@@ -183,6 +183,114 @@ impl VerifyReport {
 mod tests {
     use super::*;
 
+    fn song(size: u64) -> Song {
+        Song {
+            path: PathBuf::from("/tmp/a.mp3"),
+            name: "a.mp3".into(),
+            size,
+            source: "Music".into(),
+            ext: "mp3".into(),
+            fingerprint: [0u8; 32],
+        }
+    }
+
+    fn track(name: &str) -> StoredTrack {
+        StoredTrack {
+            name: name.into(),
+            size: 1,
+        }
+    }
+
+    /// 一首歌、播客一首、有声书两首。数量各不相同，数错就看得出来。
+    fn 三目录() -> DeviceInfo {
+        DeviceInfo {
+            name: "Forerunner 265".into(),
+            serial: "FR265-abc".into(),
+            total: 8_000_000_000,
+            free: 3_000_000_000,
+            folders: vec![
+                FolderContents {
+                    folder: TargetFolder::Music,
+                    tracks: vec![track("歌.mp3")],
+                },
+                FolderContents {
+                    folder: TargetFolder::Podcasts,
+                    tracks: vec![track("播客.mp3")],
+                },
+                FolderContents {
+                    folder: TargetFolder::Audiobooks,
+                    tracks: vec![track("书一.mp3"), track("书二.mp3")],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn 大小标签走同一条人话格式() {
+        // 用户看到的「1.54 KB」和别处（清单、进度）得是同一套写法
+        assert_eq!(song(1536).size_label(), "1.54 KB");
+        assert_eq!(song(1536).size_label(), crate::util::human(1536));
+    }
+
+    #[test]
+    fn 三个目录各数各的也能一起数() {
+        let info = 三目录();
+        assert_eq!(info.track_count(TargetFolder::Music), 1);
+        assert_eq!(info.track_count(TargetFolder::Podcasts), 1);
+        assert_eq!(info.track_count(TargetFolder::Audiobooks), 2);
+        assert_eq!(info.tracks(TargetFolder::Audiobooks)[1].name, "书二.mp3");
+        assert_eq!(info.all_tracks(), 4, "1 + 1 + 2");
+    }
+
+    #[test]
+    fn 别的目录里的文件不混进来() {
+        // 判断「这份内容已经存在别的地方」时用的就是它
+        let info = 三目录();
+        let other = info.other_tracks(TargetFolder::Music);
+        assert_eq!(other.len(), 3, "播客 1 首 + 有声书 2 首");
+        assert!(
+            other.iter().all(|t| t.name != "歌.mp3"),
+            "本目录的不能算进来：{other:?}"
+        );
+
+        let other = info.other_tracks(TargetFolder::Audiobooks);
+        assert_eq!(other.len(), 2);
+        assert_eq!(other[0].name, "歌.mp3");
+    }
+
+    #[test]
+    fn 目录里没有这一档时当零处理() {
+        // 固件可能根本不报某个目录，这时候不能整块报错
+        let info = DeviceInfo {
+            name: "老的".into(),
+            serial: "s".into(),
+            total: 1,
+            free: 0,
+            folders: vec![FolderContents {
+                folder: TargetFolder::Music,
+                tracks: vec![track("a.mp3")],
+            }],
+        };
+        assert_eq!(info.track_count(TargetFolder::Podcasts), 0);
+        assert!(info.tracks(TargetFolder::Podcasts).is_empty());
+        assert_eq!(info.all_tracks(), 1);
+    }
+
+    #[test]
+    fn 在不在手表上看的是数出来少了几个() {
+        let mut r = UploadReport {
+            ok: 3,
+            ..Default::default()
+        };
+        assert_eq!(r.verified(), 3);
+        r.missing.push("幽灵.mp3".into());
+        assert_eq!(r.verified(), 2, "接口说成功、目录里查不到的，不能算在");
+
+        // fail 和 missing 是两批文件，别互相扣
+        r.fail_once("坏.mp3", "打不开");
+        assert_eq!(r.verified(), 2);
+    }
+
     /// 回归：「读回 0 字节」不能被当成干净的一次传输。
     ///
     /// 那一档以前的处理是往 notes 里塞一句提示，于是 is_clean() 仍然是 true，
