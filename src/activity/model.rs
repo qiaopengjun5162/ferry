@@ -183,9 +183,12 @@ impl Activity {
         {
             return d;
         }
-        let times: Vec<DateTime<Utc>> = self.points.iter().filter_map(|p| p.time).collect();
-        match (times.first(), times.last()) {
-            (Some(a), Some(b)) if b > a => (*b - *a).num_seconds().max(0) as u32,
+        // 取最早和最晚的时间点，而不是第一个和最后一个：导出的点不保证按时间排，
+        // 拿首尾相减会把一段乱序的记录读成 0（或者更糟，读成一个天文数字）。
+        let first = self.points.iter().filter_map(|p| p.time).min();
+        let last = self.points.iter().filter_map(|p| p.time).max();
+        match (first, last) {
+            (Some(a), Some(b)) => (b - a).num_seconds() as u32,
             _ => 0,
         }
     }
@@ -217,7 +220,10 @@ impl Activity {
     }
 
     pub fn avg_heart_rate(&self) -> Option<u8> {
-        if let Some(hr) = self.summary.avg_heart_rate {
+        // 0 当「文件里没写」：有些导出工具会把空缺写成 0，照它显示就是「平均心率 0」。
+        if let Some(hr) = self.summary.avg_heart_rate
+            && hr > 0
+        {
             return Some(hr);
         }
         let hrs: Vec<u32> = self
@@ -232,7 +238,9 @@ impl Activity {
     }
 
     pub fn max_heart_rate(&self) -> Option<u8> {
-        if let Some(hr) = self.summary.max_heart_rate {
+        if let Some(hr) = self.summary.max_heart_rate
+            && hr > 0
+        {
             return Some(hr);
         }
         self.points.iter().filter_map(|p| p.heart_rate).max()
@@ -276,9 +284,8 @@ impl Activity {
         }
     }
 
-    /// 判断两条记录是不是同一次运动。
-    /// 先比粗指纹；再放宽到「同一天 + 时长差 ≤60 秒 + 距离差 ≤2%」，
-    /// 因为不同平台算距离的口径略有差异，指纹会差一格。
+    /// 判断两条记录是不是同一次运动：开始时间差 ≤3 分钟，时长差 ≤60 秒，
+    /// 距离差 ≤2%（至少 100 米）。不同平台算距离的口径略有差异，指纹会差一格。
     pub fn is_same_run(&self, other: &Self) -> bool {
         same_run(
             self.start.timestamp(),
@@ -345,6 +352,10 @@ impl Activity {
 
 /// 判断两条记录是不是同一次运动。账本里只有三个数（没存整条轨迹），
 /// 所以这个判断必须能只靠「开始时间 + 时长 + 距离」完成。
+///
+/// 不用「时长取整到 10 秒、距离取整到 10 米」那套粗指纹：那是它的特例，删掉了。
+/// 指纹相等 ⇒ 时长差 ≤9 秒、距离差 ≤10 米，本来就被下面「差 ≤60 秒、≤2%」覆盖，
+/// 多一道闸只是多一处会写错、又永远测不出差别的地方。
 pub fn same_run(
     a_start: i64,
     a_dur: u32,
@@ -353,16 +364,12 @@ pub fn same_run(
     b_dur: u32,
     b_dist: f64,
 ) -> bool {
-    let dt = (a_start - b_start).abs();
-    if dt <= 60
-        && a_dur / 10 == b_dur / 10
-        && (a_dist / 10.0).round() as i64 == (b_dist / 10.0).round() as i64
-    {
-        return true;
-    }
-    if dt > 180 {
+    // 开始时间差三分钟以上就不是同一次——重传同一次活动不会差这么久。
+    if (a_start - b_start).abs() > 180 {
         return false;
     }
+    // 时长容 60 秒；距离容 2%，并且至少给 100 米：短距离按百分比算太苛刻，
+    // 而 4 公里和 4.08 公里本来就是同一次（GPX 和 TCX 算距离的口径不同）。
     let dur_gap = (i64::from(a_dur) - i64::from(b_dur)).abs();
     let dist_gap = (a_dist - b_dist).abs();
     let dist_tol = (a_dist.max(b_dist) * 0.02).max(100.0);
@@ -423,16 +430,24 @@ pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * R * a.sqrt().asin()
 }
 
+/// 时间戳比现在晚这么多小时以上，就认为它是「被当成 UTC 写进来的本地时间」。
+fn looks_local(drift_hours: i64) -> bool {
+    drift_hours > 6
+}
+
+/// 把「被当成 UTC 的本地时间」减掉时差换回 UTC。
+/// 单独抽出来是为了能脱离本机时区测——直接测 `guess_utc` 得先改系统时区。
+fn shift_local_to_utc(as_utc: DateTime<Utc>, offset_secs: i64) -> DateTime<Utc> {
+    as_utc - Duration::seconds(offset_secs)
+}
+
 /// 把一串没有时区的时间戳按「最接近现在」的方式落到 UTC。
 /// 有些导出工具写的是本地时间却不带时区，直接当 UTC 会让活动跑到 8 小时前。
 pub fn guess_utc(t: chrono::NaiveDateTime) -> DateTime<Utc> {
     let as_utc = DateTime::<Utc>::from_naive_utc_and_offset(t, Utc);
-    let now = Utc::now();
-    let drift = (as_utc - now).num_hours();
-    if drift > 6 {
-        // 比现在晚 6 小时以上，说明被当成本地时间写了，扣掉本地时差
-        let offset = Local::now().offset().local_minus_utc() as i64;
-        as_utc - Duration::seconds(offset)
+    let drift = (as_utc - Utc::now()).num_hours();
+    if looks_local(drift) {
+        shift_local_to_utc(as_utc, i64::from(Local::now().offset().local_minus_utc()))
     } else {
         as_utc
     }
@@ -554,5 +569,352 @@ mod tests {
         assert_eq!(km_number(2.22), "2.22");
         assert_eq!(km_number(1.1), "1.10");
         assert_eq!(format_km(1110.0), "1.11 km");
+    }
+
+    // ------------------------------------------------------------ 运动类型表
+
+    /// 一张表把四种映射一起钉住：改错任何一格（少写一种运动、FIT 值抄错）
+    /// 都会在这里红。逐个函数分开测的话，最容易漏的恰恰是「哪一格落到了 _」。
+    #[test]
+    fn 运动类型的中文名和写入值全对得上() {
+        let cases = [
+            (Sport::Running, "跑步", "Running", 1, 0),
+            (Sport::TrailRunning, "越野跑", "Running", 1, 4),
+            (Sport::TreadmillRunning, "跑步机", "Running", 1, 2),
+            (Sport::Walking, "健走", "Other", 11, 0),
+            (Sport::Hiking, "徒步", "Other", 17, 0),
+            (Sport::Cycling, "骑行", "Biking", 2, 0),
+            (Sport::Other, "其他", "Other", 0, 0),
+        ];
+        for (sport, label, tcx, fit, sub) in cases {
+            assert_eq!(sport.label(), label, "中文名 {sport:?}");
+            assert_eq!(sport.to_tcx(), tcx, "TCX 类型 {sport:?}");
+            assert_eq!(sport.fit_sport(), fit, "FIT sport {sport:?}");
+            assert_eq!(sport.fit_sub_sport(), sub, "FIT sub_sport {sport:?}");
+        }
+    }
+
+    /// 各家写法都要认：咕咚写中文、Garmin 写 TrailRunning、有些 App 写 trail。
+    /// 一个别名的 match 分支被删掉，对应的那条就落到 Other，表里立刻红。
+    #[test]
+    fn 各种来源的运动类型字符串都认() {
+        let cases = [
+            ("running", Sport::Running),
+            ("run", Sport::Running),
+            ("户外跑", Sport::Running),
+            ("跑步", Sport::Running),
+            ("trail_running", Sport::TrailRunning),
+            ("trailrunning", Sport::TrailRunning),
+            ("trail", Sport::TrailRunning),
+            ("越野跑", Sport::TrailRunning),
+            ("treadmill", Sport::TreadmillRunning),
+            ("indoor_running", Sport::TreadmillRunning),
+            ("室内跑", Sport::TreadmillRunning),
+            ("跑步机", Sport::TreadmillRunning),
+            ("walking", Sport::Walking),
+            ("walk", Sport::Walking),
+            ("健走", Sport::Walking),
+            ("步行", Sport::Walking),
+            ("hiking", Sport::Hiking),
+            ("hike", Sport::Hiking),
+            ("徒步", Sport::Hiking),
+            ("登山", Sport::Hiking),
+            ("cycling", Sport::Cycling),
+            ("biking", Sport::Cycling),
+            ("bike", Sport::Cycling),
+            ("骑行", Sport::Cycling),
+            ("  RUNNING  ", Sport::Running),
+            ("rowing", Sport::Other),
+            ("", Sport::Other),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(Sport::parse(raw), want, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn fit枚举值转回运动类型() {
+        assert_eq!(Sport::from_fit(1), Sport::Running);
+        assert_eq!(Sport::from_fit(2), Sport::Cycling);
+        assert_eq!(Sport::from_fit(11), Sport::Walking);
+        assert_eq!(Sport::from_fit(17), Sport::Hiking);
+        assert_eq!(Sport::from_fit(0), Sport::Other);
+        assert_eq!(Sport::from_fit(5), Sport::Other);
+    }
+
+    #[test]
+    fn 扩展名带不带点都认大小写也认() {
+        assert_eq!(SourceKind::from_ext("gpx"), Some(SourceKind::Gpx));
+        assert_eq!(SourceKind::from_ext(".tcx"), Some(SourceKind::Tcx));
+        assert_eq!(SourceKind::from_ext("FIT"), Some(SourceKind::Fit));
+        assert_eq!(SourceKind::from_ext("txt"), None);
+        assert_eq!(SourceKind::from_ext(""), None);
+    }
+
+    #[test]
+    fn 只有一半坐标不算有位置() {
+        let mut p = TrackPoint::default();
+        assert!(!p.has_position(), "两个都没有");
+        p.lat = Some(39.9);
+        assert!(!p.has_position(), "只有纬度不算");
+        p.lon = Some(116.4);
+        assert!(p.has_position());
+    }
+
+    // ------------------------------------------------------------ 时长和距离
+
+    /// 点乱序时按最早和最晚算：拿首尾相减会读出 0（甚至负数回绕成天文数字）。
+    #[test]
+    fn 点乱序也按最早和最晚算时长() {
+        let mut a = Activity::new(
+            at("2026-11-01T01:00:00Z"),
+            Sport::Running,
+            SourceKind::Gpx,
+            PathBuf::new(),
+        );
+        for t in [
+            "2026-11-01T01:40:00Z",
+            "2026-11-01T01:00:00Z",
+            "2026-11-01T01:20:00Z",
+        ] {
+            a.points.push(TrackPoint {
+                time: Some(at(t)),
+                ..Default::default()
+            });
+        }
+        assert_eq!(a.duration_secs(), 2400);
+    }
+
+    #[test]
+    fn 汇总时长写0就当没写() {
+        let mut a = mk("2026-11-01T01:00:00Z", 0, 5000.0);
+        a.points.push(TrackPoint {
+            time: Some(at("2026-11-01T01:00:00Z")),
+            ..Default::default()
+        });
+        a.points.push(TrackPoint {
+            time: Some(at("2026-11-01T01:30:00Z")),
+            ..Default::default()
+        });
+        assert_eq!(a.duration_secs(), 1800);
+    }
+
+    /// 距离写 0 要当「没写」：汇总字段会写 0（有些导出工具就这么表示空缺），
+    /// 每个点的累计距离也会写 0（室内跑模式忘了关 GPS），两处都不能报 0 公里。
+    #[test]
+    fn 距离写0时回头算大圆距离() {
+        let mut a = Activity::new(
+            at("2026-11-01T01:00:00Z"),
+            Sport::Running,
+            SourceKind::Gpx,
+            PathBuf::new(),
+        );
+        for lat in [39.9, 39.909] {
+            a.points.push(TrackPoint {
+                lat: Some(lat),
+                lon: Some(116.4),
+                distance: Some(0.0),
+                ..Default::default()
+            });
+        }
+
+        a.summary.distance_m = Some(0.0);
+        assert!(
+            (a.distance_m() - 1000.75).abs() < 1.0,
+            "汇总写 0 时不能返回 0：{}",
+            a.distance_m()
+        );
+
+        a.summary.distance_m = None;
+        assert!(
+            (a.distance_m() - 1000.75).abs() < 1.0,
+            "点上的累计距离全是 0 时也不能返回 0：{}",
+            a.distance_m()
+        );
+    }
+
+    // ---------------------------------------------------------------- 心率
+
+    #[test]
+    fn 心率优先用汇总缺了才按点算() {
+        let mut a = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
+        for hr in [150, 160] {
+            a.points.push(TrackPoint {
+                heart_rate: Some(hr),
+                ..Default::default()
+            });
+        }
+        assert_eq!(a.avg_heart_rate(), Some(155));
+        assert_eq!(a.max_heart_rate(), Some(160));
+
+        // 汇总写 0 等于没写：照它显示就是「平均心率 0」
+        a.summary.avg_heart_rate = Some(0);
+        a.summary.max_heart_rate = Some(0);
+        assert_eq!(a.avg_heart_rate(), Some(155));
+        assert_eq!(a.max_heart_rate(), Some(160));
+
+        // 有真值就以文件为准
+        a.summary.avg_heart_rate = Some(142);
+        a.summary.max_heart_rate = Some(171);
+        assert_eq!(a.avg_heart_rate(), Some(142));
+        assert_eq!(a.max_heart_rate(), Some(171));
+    }
+
+    #[test]
+    fn 平均踏频按点算没有就是空() {
+        let mut a = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
+        assert_eq!(a.avg_cadence(), None);
+        for c in [180, 176, 178] {
+            a.points.push(TrackPoint {
+                cadence: Some(c),
+                ..Default::default()
+            });
+        }
+        assert_eq!(a.avg_cadence(), Some(178));
+    }
+
+    #[test]
+    fn 没给卡路里就按距离估() {
+        // 10 公里 × 65 公斤 × 1.0 = 650
+        let mut a = mk("2026-11-01T01:00:00Z", 1800, 10_000.0);
+        assert_eq!(a.calories_or_estimate(), (650, true));
+        // 骑行系数 0.35：数学上是 10 × 65 × 0.35 = 227.5，但 0.35 在二进制里
+        // 存不准，实际算出来 227.49999999999997，round 成 227。差 1 千卡不值得
+        // 为此改代码，记一笔免得下次有人以为是 bug。
+        a.sport = Sport::Cycling;
+        assert_eq!(a.calories_or_estimate(), (227, true));
+        // 文件里写 0 等于没写
+        a.sport = Sport::Running;
+        a.summary.calories = Some(0);
+        assert_eq!(a.calories_or_estimate(), (650, true));
+        // 写了就用写的，并标明不是估算
+        a.summary.calories = Some(712);
+        assert_eq!(a.calories_or_estimate(), (712, false));
+    }
+
+    // ------------------------------------------------------------ 指纹和质量
+
+    #[test]
+    fn 指纹按十秒和十米取整() {
+        let a = mk("2026-11-01T01:00:59Z", 1834, 5005.0);
+        let k = a.key();
+        assert_eq!(k.duration_10s, 183);
+        assert_eq!(k.distance_10m, 501, "5005 米按 10 米取整是 501");
+        assert_eq!(k.start_min, a.start.timestamp().div_euclid(60));
+    }
+
+    #[test]
+    fn 质量分把心率轨迹海拔踏频都算进去() {
+        let mut a = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
+        for i in 0..100 {
+            a.points.push(TrackPoint {
+                lat: Some(39.9 + f64::from(i) * 1e-5),
+                lon: Some(116.4),
+                ..Default::default()
+            });
+        }
+        a.points[0].altitude = Some(45.0);
+        a.points[1].cadence = Some(176);
+        a.points[2].heart_rate = Some(150);
+        // 心率 100 + 100 个坐标 10 + 海拔 20 + 踏频 20 + 汇总距离 10
+        assert_eq!(a.quality(), 160);
+    }
+
+    #[test]
+    fn 什么都没有的活动质量分是0() {
+        let a = mk("2026-11-01T01:00:00Z", 1800, 0.0);
+        assert_eq!(a.quality(), 0, "距离写 0 不该白送 10 分");
+    }
+
+    /// 边界一次全测掉：180 秒 / 60 秒 / 100 米这三道界都是闭区间，
+    /// 而 5% 的距离差必须判成两次。
+    #[test]
+    fn 同一次运动的边界都对得上() {
+        let t = 1_800_000_000;
+        assert!(same_run(t, 1800, 5000.0, t, 1800, 5000.0));
+        assert!(
+            same_run(t, 1800, 5000.0, t + 180, 1800, 5000.0),
+            "差 3 分钟还在"
+        );
+        assert!(
+            !same_run(t, 1800, 5000.0, t + 181, 1800, 5000.0),
+            "差 181 秒就不算了"
+        );
+        assert!(
+            same_run(t, 1800, 5000.0, t, 1860, 5000.0),
+            "时长差 60 秒算同一次"
+        );
+        assert!(!same_run(t, 1800, 5000.0, t, 1861, 5000.0));
+        assert!(
+            same_run(t, 1800, 0.0, t, 1800, 100.0),
+            "短距离按 100 米兜底"
+        );
+        assert!(
+            !same_run(t, 1800, 20_000.0, t, 1800, 21_000.0),
+            "20 公里和 21 公里差 5%，超过 2% 的容差"
+        );
+    }
+
+    // ------------------------------------------------------------ 格式化输出
+
+    #[test]
+    fn 时长格式按时分秒来() {
+        assert_eq!(format_duration(0), "0:00");
+        assert_eq!(format_duration(59), "0:59");
+        assert_eq!(format_duration(600), "10:00");
+        assert_eq!(format_duration(3599), "59:59");
+        assert_eq!(format_duration(3600), "1:00:00");
+        assert_eq!(format_duration(3661), "1:01:01");
+    }
+
+    #[test]
+    fn 文件名带日期类型和距离() {
+        let a = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
+        let local = a
+            .start
+            .with_timezone(&Local)
+            .format("%Y-%m-%d-%H%M")
+            .to_string();
+        assert_eq!(a.file_stem(), format!("{local}-跑步-5.00km"));
+    }
+
+    #[test]
+    fn 调试输出只说点数不说整条轨迹() {
+        let a = mk("2026-11-01T01:00:00Z", 1800, 5000.0);
+        let s = format!("{a:?}");
+        assert!(s.contains("points: 0"), "{s}");
+        assert!(s.contains("source: \"x\""), "{s}");
+    }
+
+    // ------------------------------------------------------------ 大圆距离
+
+    /// 参考值用 python 独立算过（同一个 R=6371000，教科书公式），
+    /// 不是从这份实现里抄的——抄的话公式改坏了也照样绿。
+    #[test]
+    fn 大圆距离对得上独立算出来的参考值() {
+        // 赤道上 1 度经度 = 2πR/360 ≈ 111194.93 米
+        assert!((haversine_m(0.0, 0.0, 0.0, 1.0) - 111_194.93).abs() < 1.0);
+        // 北京 (39.9,116.4) → (40.0,116.5) ≈ 14010.93 米
+        assert!((haversine_m(39.9, 116.4, 40.0, 116.5) - 14_010.93).abs() < 1.0);
+        // 同一个点当然是 0
+        assert_eq!(haversine_m(39.9, 116.4, 39.9, 116.4), 0.0);
+    }
+
+    // ------------------------------------------------------------ 时区猜测
+
+    #[test]
+    fn 超前六小时以上才算本地时间被当成utc() {
+        assert!(!looks_local(0));
+        assert!(!looks_local(6), "正好 6 小时还不算");
+        assert!(looks_local(7));
+        assert!(!looks_local(-8), "比现在早的不动它");
+    }
+
+    #[test]
+    fn 东八区的本地时间要减八小时() {
+        let t = at("2026-11-01T11:00:00Z");
+        assert_eq!(shift_local_to_utc(t, 8 * 3600), at("2026-11-01T03:00:00Z"));
+        // 西五区是负时差，得往回加
+        assert_eq!(shift_local_to_utc(t, -5 * 3600), at("2026-11-01T16:00:00Z"));
     }
 }
