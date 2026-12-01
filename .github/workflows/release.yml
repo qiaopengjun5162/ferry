@@ -2,6 +2,13 @@ name: release
 
 # 推一个 v* 标签就出可下载的二进制。
 # 目的只有一个：让没有 Rust 工具链的人也能用上——否则「上线」只是开发者自己能装。
+#
+# 注意：2026-12-01 实测本仓库用 `macos-14` 会被拒（配置 unsupported），
+# 所以这里用 `macos-latest`。如果托管 runner 仍不可用，走本地兜底：
+#   cargo build --release --locked
+#   cd target/release && tar czf ferry-vX.Y.Z-arm64.tar.gz ferry
+#   gh release create vX.Y.Z ferry-vX.Y.Z-arm64.tar.gz --notes-file CHANGELOG.md
+# v0.2.0 就是这样发出去的，不要因为 CI 挂了就以为没发布。
 
 on:
   push:
@@ -12,7 +19,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
