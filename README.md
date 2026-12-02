@@ -4,23 +4,39 @@
 
 源码：[github.com/qiaopengjun5162/ferry](https://github.com/qiaopengjun5162/ferry)
 
-装一次，之后在任何目录都能直接敲 `ferry`。
+装一次，之后在任何目录都能直接敲 `ferry`。三种装法，按「你手上有什么」选：
 
-**不想装 Rust 工具链？** 到 [Releases](https://github.com/qiaopengjun5162/ferry/releases)
-下载 `ferry-*-arm64.tar.gz`（Apple 芯片的 Mac），解压后放进 `~/.cargo/bin`：
+### 1. 最省事：双击安装包（推荐给不写代码的人）
+
+到 [Releases](https://github.com/qiaopengjun5162/ferry/releases) 下载
+`ferry-*-arm64.pkg`，**双击 → 输一次开机密码 → 完成**。
+
+它只做一件事：把 `ferry` 放进 `/usr/local/bin`。那个目录本来就在系统的命令搜索路径里，
+装完不用改任何配置，打开终端敲 `ferry` 就能用。删掉也只有一个文件：
+`sudo rm /usr/local/bin/ferry`。
+
+> **第一次打开会被 macOS 拦一下。** 没买 Apple 开发者证书（99 美元/年），包是未签名的，
+> 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次「仍要打开」，
+> 之后不再问。这一步绕不过去，只能花那 99 美元消掉。
+
+### 2. 有 Rust 工具链
+
+```bash
+just install            # 装到 ~/.cargo/bin
+```
+
+如果装完提示找不到命令，把 `~/.cargo/bin` 加进 `PATH`（安装脚本最后一行会告诉你加什么）。
+
+### 3. 只想要一个文件
+
+下载 `ferry-*-arm64.tar.gz`，解压后放进 `~/.cargo/bin`：
 
 ```bash
 mkdir -p ~/.cargo/bin
 tar xzf ferry-v*-arm64.tar.gz -C ~/.cargo/bin
 ```
 
-**有 Rust 工具链？** 在源码目录里跑：
-
-```bash
-just install            # 装到 ~/.cargo/bin
-```
-
-两条路都**不需要先装 libmtp，也不需要 Homebrew 的 C 库**——送歌、写运动记录
+三种装法都**不需要先装 libmtp，也不需要 Homebrew 的 C 库**——送歌、写运动记录
 走的是纯 Rust 的 MTP 实现，零系统依赖，也不往终端打英文日志。
 
 `libmtp` 那套老实现留作退路，但**默认不编进来**（这也是为什么不用装 C 库）。
@@ -33,8 +49,6 @@ FERRY_MTP_BACKEND=libmtp ferry 歌.mp3
 ```
 
 没装退路却设了 `FERRY_MTP_BACKEND=libmtp` 也不会卡住——会自动退回 pure。
-
-如果装完提示找不到命令，按它最后一行说的，把 `~/.cargo/bin` 加进 `PATH` 即可。
 
 ```bash
 ferry 歌.mp3            # 歌 → 手表

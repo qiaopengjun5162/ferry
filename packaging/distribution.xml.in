@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  安装界面用的说明书（productbuild 读这个文件决定装哪一个组件、显示哪段话）。
+  @VERSION@ 由 scripts/build-pkg.sh 在打包前替换成 Cargo.toml 里的版本号。
+
+  hostArchitectures 锁 arm64：包里只有 Apple 芯片的二进制，与其让 Intel 机器装上一个
+  跑不起来的命令，不如当场说清楚。
+-->
+<installer-gui-script minSpecVersion="1">
+    <title>Ferry</title>
+    <organization>com.qintopia</organization>
+    <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <pkg-ref id="com.qintopia.ferry" version="@VERSION@" onConclusion="none">ferry-component.pkg</pkg-ref>
+    <choices-outline>
+        <line choice="default"/>
+    </choices-outline>
+    <choice id="default" visible="false">
+        <pkg-ref id="com.qintopia.ferry"/>
+    </choice>
+</installer-gui-script>

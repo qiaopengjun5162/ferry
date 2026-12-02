@@ -1,0 +1,24 @@
+#!/bin/sh
+# 装完立刻做的事：把系统给这个二进制打的「隔离」标记清掉。
+#
+# 为什么非做不可（2026-12-02 实测）：
+# 从浏览器下载的包会被 macOS 打上 com.apple.quarantine。带这个标记的二进制，
+# 如果不是 Apple 公证过的，一执行就被系统直接杀掉——退出码 137，连一句人话都没有。
+# ad-hoc 签名也没用，实测照样 137。没有 99 美元/年的开发者账号，就过不了公证，
+# 所以只能在装完的第一时间把标记擦掉，让用户拿到一个立刻能跑的 ferry。
+#
+# 删不掉也不算错：说明本来就没有标记。
+
+set -u
+
+BIN=/usr/local/bin/ferry
+
+xattr -d com.apple.quarantine "$BIN" 2>/dev/null || true
+
+if "$BIN" --version >/dev/null 2>&1; then
+    echo "ferry 就位：$("$BIN" --version 2>/dev/null)"
+else
+    echo "ferry 已放到 ${BIN}，但自检没通过。在终端里跑 ferry --version 看具体报错。"
+fi
+
+exit 0

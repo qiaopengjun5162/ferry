@@ -980,3 +980,32 @@ FIT 的定义消息本来就把「字段顺序 + 每段多长」写在文件里�
   1 小时余量都有测试守着，继续自己用。要睡眠 / HRV 那些 endpoint 是另一个
   项目的事，不是 Ferry 的依赖。
 - 和 FIT SDK 那次是同一个教训：**先 `cargo search` 再决定要不要造轮子**。
+
+## 分包：Gatekeeper 的三条实测事实（2026-12-02）
+
+做 `.pkg` 双击安装是为了少一步终端操作，但 macOS 这边有三件事必须知道，都是本地测出来的：
+
+- **带 `com.apple.quarantine` 的二进制，没公证就一执行被系统杀掉**：退出码 137，
+  终端不给任何提示。`codesign --sign -`（ad-hoc）**不管用**，实测照样 137。
+  要彻底消掉只能买 Apple 开发者证书（99 美元/年）做 Developer ID 签名 + 公证。
+- **清标记必须在第一次执行之前**。先跑一次被拒、再清标记，之后照样被杀——
+  syspolicyd 已经按文件记了「拒绝」。所以 `packaging/scripts/postinstall` 里那行
+  `xattr -d com.apple.quarantine` 是刻意放的，删了就会退化成「装好了，一跑就被杀」。
+- **`pkgbuild` 对每个文件都会多记一条 0 字节的 `._名字` 附带条目**，跟扩展属性无关
+  （拿纯文本文件试也一样）。别去"修"它，那玩意的作者是 pkgbuild。
+
+装到 `/usr/local/bin`：这个目录在 `/etc/paths` 里，装完不用改 `PATH`，也不用重开终端。
+所以**桌面快捷方式不能只认 `~/.cargo/bin`**——`scripts/make-shortcut.sh` 现在依次找
+`~/.cargo/bin`、`/usr/local/bin`、`/opt/homebrew/bin`，只认一个的话，换个装法
+快捷方式就一口咬定「还没装」。
+
+## 中文文案里，变量后面紧跟标点要加花括号（2026-12-02）
+
+```sh
+echo "编译 release 二进制（$VERSION）"      # 错：报 VERSION?: unbound variable
+echo "编译 release 二进制（${VERSION}）"    # 对
+```
+
+`set -u` 下会直接炸。原因是 `$VERSION）` 里全角括号的字节被 shell 当成了变量名的一部分，
+报错信息还会带乱码，第一眼根本看不出是标点的问题。这个项目的脚本提示语几乎全是中文，
+**凡是变量后面紧跟中文标点的，一律写 `${VAR}`**。

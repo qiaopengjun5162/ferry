@@ -89,6 +89,10 @@ install-libmtp:
     @echo "装好了带 libmtp 退路的版本。要用老后端：FERRY_MTP_BACKEND=libmtp ferry ..."
     @command -v ferry >/dev/null && echo "路径：$(command -v ferry)" || echo '~/.cargo/bin 不在 PATH 里，加：export PATH="$HOME/.cargo/bin:$PATH"'
 
+# pkg: 打 macOS 双击安装包（装到 /usr/local/bin，不用终端、不改 PATH）
+pkg:
+    @sh scripts/build-pkg.sh
+
 # clean-help: 显示所有可用命令
 clean-help:
     @just --list

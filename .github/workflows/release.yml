@@ -1,14 +1,19 @@
 name: release
 
-# 推一个 v* 标签就出可下载的二进制。
+# 推一个 v* 标签就出两样可下载的东西：一个 tar.gz（单个文件）和一个 .pkg（双击安装）。
 # 目的只有一个：让没有 Rust 工具链的人也能用上——否则「上线」只是开发者自己能装。
 #
-# 注意：2026-12-01 实测本仓库用 `macos-14` 会被拒（配置 unsupported），
+# 注意一：2026-12-01 实测本仓库用 `macos-14` 会被拒（配置 unsupported），
 # 所以这里用 `macos-latest`。如果托管 runner 仍不可用，走本地兜底：
 #   cargo build --release --locked
-#   cd target/release && tar czf ferry-vX.Y.Z-arm64.tar.gz ferry
-#   gh release create vX.Y.Z ferry-vX.Y.Z-arm64.tar.gz --notes-file CHANGELOG.md
+#   just pkg
+#   cd target/release && tar czf ferry-0.2.0-arm64.tar.gz ferry
+#   gh release create vX.Y.Z target/release/ferry-X.Y.Z-arm64.tar.gz \
+#       target/ferry-X.Y.Z-arm64.pkg --notes-file CHANGELOG.md
 # v0.2.0 就是这样发出去的，不要因为 CI 挂了就以为没发布。
+#
+# 注意二：.pkg 是未签名的（没有 Apple 开发者证书），用户首次打开会被 Gatekeeper
+# 拦一次。这是平台事实，不是打包打错了，别试图在 CI 里绕过去。
 
 on:
   push:
@@ -25,15 +30,34 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # 标签和 Cargo.toml 不一致时，打出来的包版本号跟发布页对不上——
+      # 这种事只能靠用户碰到才发现，所以在最早的地方拦住。
+      - name: 版本号要和标签一致
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "${{ github.ref_name }}" ]; then
+            echo "标签 ${{ github.ref_name }} 与 Cargo.toml 的 $version 不一致"
+            exit 1
+          fi
+
       # --locked：跟着仓库里的 Cargo.lock 编，别在发布时悄悄升依赖。
       - run: cargo build --release --locked
 
-      - name: 打包
+      - name: 打包（单个文件）
         run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           cd target/release
-          tar czf "ferry-${{ github.ref_name }}-arm64.tar.gz" ferry
+          tar czf "ferry-$version-arm64.tar.gz" ferry
+
+      # 复用本地那套打包脚本，别把 pkgbuild 的参数在 CI 里再抄一遍。
+      - name: 打包（双击安装）
+        run: sh scripts/build-pkg.sh
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: target/release/ferry-${{ github.ref_name }}-arm64.tar.gz
+          files: |
+            target/release/ferry-*-arm64.tar.gz
+            target/ferry-*-arm64.pkg
           generate_release_notes: true
