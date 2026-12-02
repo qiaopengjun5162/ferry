@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferry · 渡 —— 从一句抱怨到一条船</title>
+<style>
+  :root{
+    --ink:#0B1B3B; --navy:#041133; --blue:#334EAC; --soft:#A3AFDA;
+    --paper:#F7F8FC; --line:#DCE1EF; --muted:#6B7694; --green:#1E7A5A;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.75;-webkit-font-smoothing:antialiased}
+  article{max-width:1080px;margin:0 auto;padding:0 28px 100px}
+  .hero{padding:90px 0 60px;text-align:center}
+  .hero .kicker{font-size:13px;letter-spacing:.28em;color:var(--blue);font-weight:700}
+  .hero h1{font-size:76px;line-height:1.1;margin:18px 0 8px;letter-spacing:.02em}
+  .hero .sub{font-size:22px;color:var(--soft)}
+  .hero .meta{margin-top:26px;font-size:14px;color:var(--muted)}
+  figure{margin:34px 0 30px;background:#fff;border:1px solid var(--line);border-radius:14px;
+    overflow:hidden;box-shadow:0 6px 26px rgba(11,27,59,.06)}
+  figure svg{display:block;width:100%;height:auto}
+  figcaption{padding:14px 22px 18px;font-size:15px;color:#42506F;border-top:1px solid var(--line)}
+  figcaption b{color:var(--ink)}
+  h2{font-size:30px;margin:64px 0 6px;line-height:1.35}
+  h2 .n{color:var(--soft);font-weight:400;margin-right:12px}
+  .lead{font-size:17px;color:#42506F;max-width:820px;margin:0 0 6px}
+  p.note{font-size:15px;color:var(--muted);max-width:820px;margin:0 0 18px}
+  .rule{height:1px;background:var(--line);margin:70px 0 0}
+  .quote{font-size:26px;line-height:1.5;text-align:center;margin:40px auto;padding:32px;
+    color:var(--navy);font-weight:600;max-width:820px}
+  footer{text-align:center;padding:60px 0 20px;color:var(--muted);font-size:14px}
+  code{font-family:ui-monospace,Menlo,monospace;background:#EEF1F8;padding:2px 6px;border-radius:4px;font-size:.92em}
+  /* SVG 通用文字样式 */
+  .t{font-family:-apple-system,"PingFang SC",sans-serif}
+  .h1{font-size:44px;font-weight:700;fill:var(--navy)}
+  .h2{font-size:30px;font-weight:700;fill:var(--navy)}
+  .h3{font-size:21px;font-weight:700;fill:var(--ink)}
+  .body{font-size:16px;fill:#42506F}
+  .small{font-size:13px;fill:var(--muted)}
+  .num{font-size:64px;font-weight:700;fill:var(--blue)}
+  .white{font-size:34px;font-weight:700;fill:#fff}
+  .kick{font-size:13px;font-weight:700;fill:var(--blue);letter-spacing:.16em}
+  .card{fill:#fff;stroke:var(--line);stroke-width:1.5}
+  .cardblue{fill:#EEF2FC;stroke:var(--blue);stroke-width:1.5}
+  .cardnavy{fill:var(--navy)}
+  .stroke{stroke:var(--blue);stroke-width:2;fill:none}
+  .stroke-soft{stroke:var(--soft);stroke-width:2;fill:none;stroke-dasharray:5 5}
+  .ok{fill:var(--green)} .bad{fill:#C0392B}
+</style>
+</head>
+<body>
+<article>
+
+<div class="hero">
+  <div class="kicker">一次真实的项目复盘 · 2026.11.17 → 12.02</div>
+  <h1>Ferry · 渡</h1>
+  <div class="sub">从一句「传歌怎么这么难」，到一条能用的船</div>
+  <div class="meta">14 天 · 111 次提交 · 580 条测试 · 一个可以双击安装的 v0.2.0</div>
+</div>
+
+<!-- ============ 图 1：一句话起点 ============ -->
+<figure>
+<svg viewBox="0 0 1080 340" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="340" fill="#041133"/>
+  <text x="70" y="80" class="t kick" fill="#8A93B8">起点 · 一句话</text>
+  <text x="70" y="160" class="t" style="font-size:40px;font-weight:700;fill:#F5F5F5">「我只是想把几首歌，</text>
+  <text x="70" y="218" class="t" style="font-size:40px;font-weight:700;fill:#F5F5F5">放进我的佳明表里。」</text>
+  <text x="70" y="292" class="t" style="font-size:18px;fill:#8A93B8">结果这件事，在 macOS 上没有一条省心的路。</text>
+  <circle cx="930" cy="170" r="86" fill="none" stroke="#2A3A6E" stroke-width="2"/>
+  <circle cx="930" cy="170" r="58" fill="none" stroke="#334EAC" stroke-width="2"/>
+  <text x="930" y="185" text-anchor="middle" class="t" style="font-size:40px;font-weight:700;fill:#A3AFDA">渡</text>
+</svg>
+<figcaption><b>一切的起点。</b>不是想做一个产品，是自己被一件小事卡住了——买了 Music 版的表，歌却一直没进去。</figcaption>
+</figure>
+
+<p class="lead">这个项目没有需求文档，也没有立项会。它从三个很具体的「卡住」开始。</p>
+
+<!-- ============ 图 2：三个处境 ============ -->
+<figure>
+<svg viewBox="0 0 1080 420" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">谁在卡住</text>
+  <!-- card 1 -->
+  <rect x="50" y="76" width="310" height="300" rx="14" class="card"/>
+  <rect x="50" y="76" width="310" height="6" rx="3" fill="#334EAC"/>
+  <text x="76" y="126" class="t h3">处境一</text>
+  <text x="76" y="172" class="t body">表是 Music 版，</text>
+  <text x="76" y="200" class="t body">歌却一直没进去。</text>
+  <text x="76" y="244" class="t small">要装 Express、要切模式、</text>
+  <text x="76" y="268" class="t small">要自己找 Music 文件夹。</text>
+  <text x="76" y="320" class="t" style="font-size:15px;fill:#C0392B;font-weight:700">三次里失败一次就不想弄了</text>
+  <!-- card 2 -->
+  <rect x="385" y="76" width="310" height="300" rx="14" class="card"/>
+  <rect x="385" y="76" width="310" height="6" rx="3" fill="#334EAC"/>
+  <text x="411" y="126" class="t h3">处境二</text>
+  <text x="411" y="172" class="t body">跑完只留下一个 GPX，</text>
+  <text x="411" y="200" class="t body">想在表上复盘那段配速。</text>
+  <text x="411" y="244" class="t small">导出文件不知道往哪儿放，</text>
+  <text x="411" y="268" class="t small">别家只从佳明读、不往里写。</text>
+  <text x="411" y="320" class="t" style="font-size:15px;fill:#C0392B;font-weight:700">导出的文件躺在下载目录里</text>
+  <!-- card 3 -->
+  <rect x="720" y="76" width="310" height="300" rx="14" class="card"/>
+  <rect x="720" y="76" width="310" height="6" rx="3" fill="#334EAC"/>
+  <text x="746" y="126" class="t h3">处境三</text>
+  <text x="746" y="172" class="t body">六场马拉松的成绩，</text>
+  <text x="746" y="200" class="t body">佳明里一条都没有。</text>
+  <text x="746" y="244" class="t small">成绩单不是活动，佳明不收；</text>
+  <text x="746" y="268" class="t small">手机 App 里连入口都没有。</text>
+  <text x="746" y="320" class="t" style="font-size:15px;fill:#C0392B;font-weight:700">只能一项一项手抄</text>
+</svg>
+<figcaption><b>三个真实处境。</b>它们看起来是三件事，后来被证明是同一件事：电脑里、纸上、别家 App 里的东西，送不进佳明。</figcaption>
+</figure>
+
+<h2><span class="n">01</span>先做出来，再想明白</h2>
+<p class="lead">第一个版本朴素得可以：一个 Rust 命令行，插上表，把 mp3 写进去。11 月 17 日，当天就跑通了。</p>
+
+<!-- ============ 图 3：第一版时间点 ============ -->
+<figure>
+<svg viewBox="0 0 1080 360" xmlns="http://www.w3.org/2000/svg">
+  <rect x="40" y="40" width="1000" height="290" rx="12" fill="#0B1736"/>
+  <circle cx="70" cy="72" r="6" fill="#C0392B"/><circle cx="92" cy="72" r="6" fill="#B8860B"/><circle cx="114" cy="72" r="6" fill="#1E7A5A"/>
+  <text x="150" y="78" class="t" style="font-size:14px;fill:#6B7694">~/garmin-music  —  ferry 0.1</text>
+  <text x="80" y="130" class="t" style="font-family:ui-monospace,monospace;font-size:17px;fill:#8A93B8">$ ferry ~/Music/跑步歌单</text>
+  <text x="80" y="170" class="t" style="font-family:ui-monospace,monospace;font-size:16px;fill:#D6E0FF">扫描 12 首 · 跳过已传 3 首 · 待传 9 首</text>
+  <text x="80" y="200" class="t" style="font-family:ui-monospace,monospace;font-size:16px;fill:#D6E0FF">写入 GARMIN/Music ... 9/9</text>
+  <text x="80" y="230" class="t" style="font-family:ui-monospace,monospace;font-size:16px;fill:#2ECC8F">逐字节读回校验：9/9 对上</text>
+  <text x="80" y="282" class="t" style="font-size:15px;fill:#8A93B8">从这一刻起，「读回校验」就不是可选项，而是默认动作。</text>
+</svg>
+<figcaption><b>第一天就踩到的坑：</b>MTP 说「成功」不等于文件真的在表上。所以第一版就带上了逐字节读回校验——这条规矩后来救了好几次。</figcaption>
+</figure>
+
+<!-- ============ 图 4：14 天时间线 ============ -->
+<figure>
+<svg viewBox="0 0 1080 470" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">14 天，一条时间线</text>
+  <line x1="70" y1="150" x2="1020" y2="150" stroke="#DCE1EF" stroke-width="3"/>
+  <g class="t">
+    <circle cx="90" cy="150" r="8" fill="#334EAC"/><text x="90" y="120" text-anchor="middle" class="small">11/17</text>
+    <text x="90" y="196" text-anchor="middle" class="h3" style="font-size:16px">v0.1 传歌</text>
+    <text x="90" y="222" text-anchor="middle" class="small">第一版跑通</text>
+
+    <circle cx="225" cy="150" r="8" fill="#334EAC"/><text x="225" y="120" text-anchor="middle" class="small">11/18</text>
+    <text x="225" y="196" text-anchor="middle" class="h3" style="font-size:16px">三条航线</text>
+    <text x="225" y="222" text-anchor="middle" class="small">跑记录 + 成绩单</text>
+
+    <circle cx="360" cy="150" r="8" fill="#334EAC"/><text x="360" y="120" text-anchor="middle" class="small">11/28</text>
+    <text x="360" y="196" text-anchor="middle" class="h3" style="font-size:16px">做减法</text>
+    <text x="360" y="222" text-anchor="middle" class="small">删掉一堆功能</text>
+
+    <circle cx="495" cy="150" r="8" fill="#334EAC"/><text x="495" y="120" text-anchor="middle" class="small">11/29</text>
+    <text x="495" y="196" text-anchor="middle" class="h3" style="font-size:16px">真表验证</text>
+    <text x="495" y="222" text-anchor="middle" class="small">双击入口出现</text>
+
+    <circle cx="630" cy="150" r="8" fill="#334EAC"/><text x="630" y="120" text-anchor="middle" class="small">11/30</text>
+    <text x="630" y="196" text-anchor="middle" class="h3" style="font-size:16px">真账号 6/6</text>
+    <text x="630" y="222" text-anchor="middle" class="small">零系统依赖</text>
+
+    <circle cx="765" cy="150" r="8" fill="#334EAC"/><text x="765" y="120" text-anchor="middle" class="small">12/01</text>
+    <text x="765" y="196" text-anchor="middle" class="h3" style="font-size:16px">发布 v0.2.0</text>
+    <text x="765" y="222" text-anchor="middle" class="small">580 条测试</text>
+
+    <circle cx="900" cy="150" r="8" fill="#1E7A5A"/><text x="900" y="120" text-anchor="middle" class="small">12/02</text>
+    <text x="900" y="196" text-anchor="middle" class="h3" style="font-size:16px">双击安装包</text>
+    <text x="900" y="222" text-anchor="middle" class="small">真正能装上</text>
+  </g>
+  <rect x="50" y="282" width="980" height="130" rx="12" fill="#EEF2FC"/>
+  <text x="78" y="322" class="t h3">一句话概括这 14 天</text>
+  <text x="78" y="360" class="t body">前四天拼命加东西，第五天开始拼命删东西，最后一周才明白：</text>
+  <text x="78" y="390" class="t body">难的不是功能，是让人真的用上。</text>
+</svg>
+<figcaption><b>不是线性变复杂，是先扩张再收缩。</b>从「什么都能做」收回到「一句话讲得清」，花了整整两周。</figcaption>
+</figure>
+
+<h2><span class="n">02</span>想清楚：它到底是什么</h2>
+<p class="lead">三条航线越做越多之后，必须回答一个问题：这是三个产品，还是一个？最后压成了一句话。</p>
+
+<!-- ============ 图 5：一句话 ============ -->
+<figure>
+<svg viewBox="0 0 1080 340" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="340" fill="#EEF2FC"/>
+  <text x="540" y="76" text-anchor="middle" class="t kick">产品定位 · 只许一句话</text>
+  <text x="540" y="168" text-anchor="middle" class="t" style="font-size:50px;font-weight:700;fill:#041133">把电脑上的东西送进佳明</text>
+  <text x="540" y="222" text-anchor="middle" class="t body">歌是货 · 旧跑步记录是货 · 纸面成绩也是货</text>
+  <line x1="250" y1="258" x2="830" y2="258" stroke="#DCE1EF" stroke-width="2"/>
+  <text x="540" y="300" text-anchor="middle" class="t" style="font-size:17px;fill:#334EAC;font-weight:700">品类会换，「送」不变 —— 这就是 Ferry 名字的来历</text>
+</svg>
+<figcaption><b>Ferry / 渡。</b>它描述的是角色，不是品类。一头是散在电脑里、纸上、别人 App 里的东西，另一头是表和 Connect。</figcaption>
+</figure>
+
+<!-- ============ 图 6：形态决策 ============ -->
+<figure>
+<svg viewBox="0 0 1080 440" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">形态决策 · 为什么不是 App / 小程序</text>
+  <rect x="370" y="76" width="340" height="70" rx="12" class="cardnavy"/>
+  <text x="540" y="120" text-anchor="middle" class="t" style="font-size:21px;font-weight:700;fill:#fff">要碰的东西是 USB 和账号密码</text>
+
+  <line x1="540" y1="146" x2="540" y2="190" class="stroke"/>
+  <line x1="200" y1="190" x2="880" y2="190" class="stroke"/>
+  <line x1="200" y1="190" x2="200" y2="220" class="stroke"/>
+  <line x1="540" y1="190" x2="540" y2="220" class="stroke"/>
+  <line x1="880" y1="190" x2="880" y2="220" class="stroke"/>
+
+  <rect x="70" y="220" width="260" height="170" rx="14" class="card"/>
+  <text x="200" y="258" text-anchor="middle" class="t h3">网页 / 小程序</text>
+  <text x="200" y="300" text-anchor="middle" class="t body">碰不到 USB 线</text>
+  <text x="200" y="330" text-anchor="middle" class="t small">做不到，不是取舍</text>
+  <text x="200" y="368" text-anchor="middle" class="t" style="font-size:26px;fill:#C0392B">✕</text>
+
+  <rect x="410" y="220" width="260" height="170" rx="14" class="card"/>
+  <text x="540" y="258" text-anchor="middle" class="t h3">服务端 App</text>
+  <text x="540" y="300" text-anchor="middle" class="t body">文件要先上传</text>
+  <text x="540" y="330" text-anchor="middle" class="t small">跟「东西留在本机」冲突</text>
+  <text x="540" y="368" text-anchor="middle" class="t" style="font-size:26px;fill:#C0392B">✕</text>
+
+  <rect x="750" y="220" width="260" height="170" rx="14" class="cardblue"/>
+  <text x="880" y="258" text-anchor="middle" class="t h3">本地命令行</text>
+  <text x="880" y="300" text-anchor="middle" class="t body">直接碰 USB / 文件</text>
+  <text x="880" y="330" text-anchor="middle" class="t small">钥匙始终在自己手里</text>
+  <text x="880" y="368" text-anchor="middle" class="t" style="font-size:26px;fill:#1E7A5A">✓</text>
+</svg>
+<figcaption><b>刻意不做网页和小程序。</b>浏览器碰不到 USB；一旦有服务端，歌、成绩单照片、密码就都得先上传——那正好违反了项目最重要的承诺。</figcaption>
+</figure>
+
+<h2><span class="n">03</span>怎么实现的：一个入口，三条航线</h2>
+<p class="lead">所有复杂度都被挡在一条命令后面。用户只需要把东西递给它。</p>
+
+<!-- ============ 图 7：架构总图 ============ -->
+<figure>
+<svg viewBox="0 0 1080 640" xmlns="http://www.w3.org/2000/svg">
+  <rect x="350" y="30" width="380" height="72" rx="14" class="cardnavy"/>
+  <text x="540" y="76" text-anchor="middle" class="t" style="font-size:28px;font-weight:700;fill:#fff">ferry &lt;东西&gt;</text>
+
+  <line x1="540" y1="102" x2="540" y2="140" class="stroke"/>
+  <line x1="200" y1="140" x2="880" y2="140" class="stroke"/>
+  <line x1="200" y1="140" x2="200" y2="168" class="stroke"/>
+  <line x1="540" y1="140" x2="540" y2="168" class="stroke"/>
+  <line x1="880" y1="140" x2="880" y2="168" class="stroke"/>
+
+  <rect x="60" y="168" width="280" height="130" rx="14" class="cardblue"/>
+  <text x="200" y="205" text-anchor="middle" class="t h3">航线一 · 媒体</text>
+  <text x="200" y="238" text-anchor="middle" class="t body">mp3 / flac / m4a</text>
+  <text x="200" y="266" text-anchor="middle" class="t small">去重、定名、读回校验</text>
+
+  <rect x="400" y="168" width="280" height="130" rx="14" class="cardblue"/>
+  <text x="540" y="205" text-anchor="middle" class="t h3">航线二 · 旧数据</text>
+  <text x="540" y="238" text-anchor="middle" class="t body">gpx / tcx / fit / zip</text>
+  <text x="540" y="266" text-anchor="middle" class="t small">判重、整理、转 FIT</text>
+
+  <rect x="740" y="168" width="280" height="130" rx="14" class="cardblue"/>
+  <text x="880" y="205" text-anchor="middle" class="t h3">航线三 · 纸面成绩</text>
+  <text x="880" y="238" text-anchor="middle" class="t body">完赛证书图片</text>
+  <text x="880" y="266" text-anchor="middle" class="t small">本机 OCR、写账号</text>
+
+  <line x1="200" y1="298" x2="200" y2="340" class="stroke-soft"/>
+  <line x1="540" y1="298" x2="540" y2="340" class="stroke-soft"/>
+  <line x1="880" y1="298" x2="880" y2="340" class="stroke-soft"/>
+
+  <rect x="60" y="340" width="960" height="120" rx="14" class="card"/>
+  <text x="540" y="378" text-anchor="middle" class="t kick">三条航线共用同一套底子</text>
+  <text x="540" y="416" text-anchor="middle" class="t body">MTP 设备层 · 内容指纹 · 文件名账本 · 读回核对 · 报告计数</text>
+  <text x="540" y="444" text-anchor="middle" class="t small">判断只写一遍，两个设备后端共用 —— 这是它跟「一堆脚本」的区别</text>
+
+  <line x1="360" y1="460" x2="360" y2="496" class="stroke"/>
+  <line x1="720" y1="460" x2="720" y2="496" class="stroke"/>
+  <rect x="220" y="496" width="280" height="86" rx="14" class="cardnavy"/>
+  <text x="360" y="532" text-anchor="middle" class="t" style="font-size:21px;font-weight:700;fill:#fff">手表</text>
+  <text x="360" y="562" text-anchor="middle" class="t small" fill="#A3AFDA">USB / MTP · 纯 Rust 实现</text>
+  <rect x="580" y="496" width="280" height="86" rx="14" class="cardnavy"/>
+  <text x="720" y="532" text-anchor="middle" class="t" style="font-size:21px;font-weight:700;fill:#fff">Garmin Connect</text>
+  <text x="720" y="562" text-anchor="middle" class="t small" fill="#A3AFDA">登录态 · 只读接口核对</text>
+
+  <text x="540" y="622" text-anchor="middle" class="t" style="font-size:14px;fill:#6B7694">不上云 · 不建账号 · 不托管用户文件</text>
+</svg>
+<figcaption><b>一个入口，三条航线，一套底子。</b>看起来是三个功能，其实共用同一套设备层、指纹、账本和核对逻辑。</figcaption>
+</figure>
+
+<!-- ============ 图 8：四步流程 ============ -->
+<figure>
+<svg viewBox="0 0 1080 320" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">使用流程 · 四步，其中三步它自己做</text>
+  <g class="t">
+    <rect x="50" y="90" width="220" height="150" rx="14" class="card"/>
+    <text x="160" y="128" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#334EAC">01</text>
+    <text x="160" y="162" text-anchor="middle" class="h3">决定送什么</text>
+    <text x="160" y="196" text-anchor="middle" class="small">一个文件，或混装文件夹</text>
+    <text x="160" y="220" text-anchor="middle" class="small">不用先分类</text>
+
+    <rect x="300" y="90" width="220" height="150" rx="14" class="card"/>
+    <text x="410" y="128" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#334EAC">02</text>
+    <text x="410" y="162" text-anchor="middle" class="h3">给它路径</text>
+    <text x="410" y="196" text-anchor="middle" class="small">双击图标拖进去</text>
+    <text x="410" y="220" text-anchor="middle" class="small">或终端里打一个路径</text>
+
+    <rect x="550" y="90" width="220" height="150" rx="14" class="cardblue"/>
+    <text x="660" y="128" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#334EAC">03</text>
+    <text x="660" y="162" text-anchor="middle" class="h3">自己认、自己送</text>
+    <text x="660" y="196" text-anchor="middle" class="small">认类型、去重、定名</text>
+    <text x="660" y="220" text-anchor="middle" class="small">写进手表 / 账号</text>
+
+    <rect x="800" y="90" width="230" height="150" rx="14" class="cardblue"/>
+    <text x="915" y="128" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#334EAC">04</text>
+    <text x="915" y="162" text-anchor="middle" class="h3">读回核对</text>
+    <text x="915" y="196" text-anchor="middle" class="small">逐字节哈希 / 回列表查</text>
+    <text x="915" y="220" text-anchor="middle" class="small">不说没验上的话</text>
+
+    <text x="275" y="172" text-anchor="middle" style="font-size:26px;fill:#8A93B8">→</text>
+    <text x="525" y="172" text-anchor="middle" style="font-size:26px;fill:#8A93B8">→</text>
+    <text x="775" y="172" text-anchor="middle" style="font-size:26px;fill:#8A93B8">→</text>
+  </g>
+  <text x="540" y="292" text-anchor="middle" class="t" style="font-size:15px;fill:#1E7A5A;font-weight:700">用户真正要做的，只有「把东西递给它」</text>
+</svg>
+<figcaption><b>把复杂留在里面。</b>分类、去重、定名、校验都是它的事；人只负责递东西和确认关键节点。</figcaption>
+</figure>
+
+<h2><span class="n">04</span>真跑起来，才知道坑在哪</h2>
+<p class="lead">单元测试全绿的时候，真表、真账号上依然翻车。下面这几张图，是这个项目最值钱的部分。</p>
+
+<!-- ============ 图 9：幽灵条目 ============ -->
+<figure>
+<svg viewBox="0 0 1080 400" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">坑一 · 佳明的幽灵条目</text>
+  <rect x="50" y="80" width="290" height="120" rx="14" class="card"/>
+  <text x="195" y="122" text-anchor="middle" class="t h3">传一个同名文件</text>
+  <text x="195" y="156" text-anchor="middle" class="t body">song.mp3</text>
+  <text x="195" y="182" text-anchor="middle" class="t small">第二次再传，名字一样</text>
+  <line x1="340" y1="140" x2="410" y2="140" class="stroke"/>
+  <rect x="410" y="80" width="260" height="120" rx="14" class="card"/>
+  <text x="540" y="122" text-anchor="middle" class="t h3">MTP 返回成功</text>
+  <text x="540" y="158" text-anchor="middle" class="t" style="font-size:20px;fill:#C0392B;font-weight:700">但表上什么都没有</text>
+  <text x="540" y="184" text-anchor="middle" class="t small">静默丢弃，不报错</text>
+  <line x1="670" y1="140" x2="740" y2="140" class="stroke"/>
+  <rect x="740" y="80" width="290" height="120" rx="14" class="cardblue"/>
+  <text x="885" y="122" text-anchor="middle" class="t h3">解法：文件名账本</text>
+  <text x="885" y="156" text-anchor="middle" class="t body">song-1.mp3 · song-2.mp3</text>
+  <text x="885" y="182" text-anchor="middle" class="t small">名字永不复用</text>
+  <rect x="50" y="240" width="980" height="120" rx="14" fill="#EEF2FC"/>
+  <text x="78" y="282" class="t h3">顺带发现：「文件不存在」和「文件读不了」是两件事</text>
+  <text x="78" y="318" class="t body">原来账本读失败就当空账本 → 序号退回 1 → 名字复用 → 正好踩回幽灵条目。</text>
+  <text x="78" y="346" class="t body">现在只有「文件不存在」算空账本，其它错误一律停下报错。</text>
+</svg>
+<figcaption><b>最阴的一种失败：它说成功了。</b>文件名账本就是为了防这个；后来发现账本自身的容错逻辑会把防护关掉，又补了一刀。</figcaption>
+</figure>
+
+<!-- ============ 图 10：PID ============ -->
+<figure>
+<svg viewBox="0 0 1080 360" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">坑二 · 插着表却找不到</text>
+  <text x="50" y="92" class="t body">枚举到的「第一台设备」常常是手机；而佳明表在不同状态下 PID 会变。</text>
+  <rect x="50" y="122" width="470" height="190" rx="14" class="card"/>
+  <text x="285" y="164" text-anchor="middle" class="t h3">091e:0003</text>
+  <text x="285" y="206" text-anchor="middle" class="t" style="font-size:22px;fill:#C0392B;font-weight:700">充电态</text>
+  <text x="285" y="244" text-anchor="middle" class="t body">MTP 起不来 · libusb 报 pipe stalled</text>
+  <text x="285" y="278" text-anchor="middle" class="t small">看 bDeviceClass 也没用，佳明自定义成 255</text>
+
+  <rect x="560" y="122" width="470" height="190" rx="14" class="cardblue"/>
+  <text x="795" y="164" text-anchor="middle" class="t h3">091e:50a1</text>
+  <text x="795" y="206" text-anchor="middle" class="t" style="font-size:22px;fill:#1E7A5A;font-weight:700">MTP 模式</text>
+  <text x="795" y="244" text-anchor="middle" class="t body">这才是能读写表的状态</text>
+  <text x="795" y="278" text-anchor="middle" class="t small">判据只看 PID，不看设备类号</text>
+</svg>
+<figcaption><b>硬件的坑不在代码里。</b>同时插着手机和表时不能「打开第一台」；表的 PID 会随状态变，判据找了一圈才定下来。</figcaption>
+</figure>
+
+<!-- ============ 图 11：202 坑 ============ -->
+<figure>
+<svg viewBox="0 0 1080 380" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">坑三 · 202 不等于成功</text>
+  <rect x="50" y="82" width="260" height="140" rx="14" class="card"/>
+  <text x="180" y="124" text-anchor="middle" class="t h3">上传请求</text>
+  <text x="180" y="162" text-anchor="middle" class="t body">非官方通道</text>
+  <text x="180" y="192" text-anchor="middle" class="t small">带登录态</text>
+  <line x1="310" y1="152" x2="390" y2="152" class="stroke"/>
+  <rect x="390" y="82" width="260" height="140" rx="14" class="card"/>
+  <text x="520" y="124" text-anchor="middle" class="t h3">服务器回 202</text>
+  <text x="520" y="162" text-anchor="middle" class="t body">「已接受」</text>
+  <text x="520" y="192" text-anchor="middle" class="t small">很多人到这里就报成功</text>
+  <line x1="650" y1="152" x2="730" y2="152" class="stroke"/>
+  <rect x="730" y="82" width="300" height="140" rx="14" class="cardblue"/>
+  <text x="880" y="124" text-anchor="middle" class="t h3">回列表真查一遍</text>
+  <text x="880" y="162" text-anchor="middle" class="t" style="font-size:20px;fill:#1E7A5A;font-weight:700">6 场，一条不落</text>
+  <text x="880" y="192" text-anchor="middle" class="t small">连活动编号都记下来</text>
+  <rect x="50" y="256" width="980" height="92" rx="14" fill="#EEF2FC"/>
+  <text x="78" y="296" class="t h3">作者字段、上传路径、202 怎么读 —— 三个坑只有真账号跑一遍才露出来</text>
+  <text x="78" y="328" class="t body">单测和假服务器全绿的时候，真账号上传是 100% 失败的。</text>
+</svg>
+<figcaption><b>回执、页面、账本三者要对齐。</b>现在「上传成功」的定义是：回到列表里真找到那一场，才算数。</figcaption>
+</figure>
+
+<!-- ============ 图 12：六场核对 ============ -->
+<figure>
+<svg viewBox="0 0 1080 340" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">真账号核对 · 2026-11-30</text>
+  <text x="50" y="88" class="t body">六场马拉松，在 Connect 里逐条核对，全在。</text>
+  <g class="t">
+    <rect x="50" y="112" width="300" height="62" rx="10" class="cardblue"/><text x="74" y="152" style="font-size:18px;font-weight:700;fill:#0B1B3B">延安半马</text><text x="326" y="152" text-anchor="end" style="font-size:22px;fill:#1E7A5A">✓</text>
+    <rect x="390" y="112" width="300" height="62" rx="10" class="cardblue"/><text x="414" y="152" style="font-size:18px;font-weight:700;fill:#0B1B3B">嘉峪关</text><text x="666" y="152" text-anchor="end" style="font-size:22px;fill:#1E7A5A">✓</text>
+    <rect x="730" y="112" width="300" height="62" rx="10" class="cardblue"/><text x="754" y="152" style="font-size:18px;font-weight:700;fill:#0B1B3B">兰州新区</text><text x="1006" y="152" text-anchor="end" style="font-size:22px;fill:#1E7A5A">✓</text>
+
+    <rect x="50" y="188" width="300" height="62" rx="10" class="cardblue"/><text x="74" y="228" style="font-size:18px;font-weight:700;fill:#0B1B3B">鄂尔多斯半马</text><text x="326" y="228" text-anchor="end" style="font-size:22px;fill:#1E7A5A">✓</text>
+    <rect x="390" y="188" width="300" height="62" rx="10" class="cardblue"/><text x="414" y="228" style="font-size:18px;font-weight:700;fill:#0B1B3B">榆林</text><text x="666" y="228" text-anchor="end" style="font-size:22px;fill:#1E7A5A">✓</text>
+    <rect x="730" y="188" width="300" height="62" rx="10" class="cardblue"/><text x="754" y="228" style="font-size:18px;font-weight:700;fill:#0B1B3B">西马</text><text x="1006" y="228" text-anchor="end" style="font-size:22px;fill:#1E7A5A">✓</text>
+  </g>
+  <text x="540" y="298" text-anchor="middle" class="t" style="font-size:19px;fill:#334EAC;font-weight:700">6 / 6 · 活动编号记在 races.json</text>
+</svg>
+<figcaption><b>真账号，六场全在。</b>成绩单 OCR 认出的日期、项目、成绩，逐条核对；不伪造轨迹，只走佳明认可的「手动活动」。</figcaption>
+</figure>
+
+<h2><span class="n">05</span>做减法，比做加法重要</h2>
+<p class="lead">功能一度多到讲不清。11 月 28 日，一口气删掉了一半。</p>
+
+<!-- ============ 图 13：做减法 ============ -->
+<figure>
+<svg viewBox="0 0 1080 420" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">11/28 · 删掉这些</text>
+  <g class="t" style="font-size:17px;fill:#8A93B8">
+    <rect x="50" y="80" width="160" height="52" rx="10" class="card"/><text x="130" y="113" text-anchor="middle"><tspan style="text-decoration:line-through">TUI 界面</tspan></text>
+    <rect x="226" y="80" width="160" height="52" rx="10" class="card"/><text x="306" y="113" text-anchor="middle"><tspan style="text-decoration:line-through">歌单 m3u8</tspan></text>
+    <rect x="402" y="80" width="160" height="52" rx="10" class="card"/><text x="482" y="113" text-anchor="middle"><tspan style="text-decoration:line-through">主动巡检</tspan></text>
+    <rect x="578" y="80" width="160" height="52" rx="10" class="card"/><text x="658" y="113" text-anchor="middle"><tspan style="text-decoration:line-through">播客目录</tspan></text>
+    <rect x="754" y="80" width="160" height="52" rx="10" class="card"/><text x="834" y="113" text-anchor="middle"><tspan style="text-decoration:line-through">scan / info</tspan></text>
+    <rect x="930" y="80" width="100" height="52" rx="10" class="card"/><text x="980" y="113" text-anchor="middle"><tspan style="text-decoration:line-through">plan…</tspan></text>
+  </g>
+  <line x1="540" y1="140" x2="540" y2="180" class="stroke"/>
+  <rect x="330" y="180" width="420" height="96" rx="16" class="cardnavy"/>
+  <text x="540" y="222" text-anchor="middle" class="t" style="font-size:30px;font-weight:700;fill:#fff">ferry &lt;东西&gt;</text>
+  <text x="540" y="254" text-anchor="middle" class="t" style="font-size:15px;fill:#A3AFDA">唯一入口 · 其余从帮助里藏起来</text>
+  <rect x="50" y="312" width="980" height="76" rx="14" fill="#EEF2FC"/>
+  <text x="78" y="348" class="t h3">用不上的直接删，不是藏起来。</text>
+  <text x="78" y="376" class="t body">判断标准：一句话讲不清，就是项目没想清。撑不起那句话的功能，不该留。</text>
+</svg>
+<figcaption><b>删掉一半功能，是项目最重要的一次进步。</b>裸跑 <code>ferry</code> 进向导，命令行只是给「已经知道要干什么的人」的快捷方式。</figcaption>
+</figure>
+
+<h2><span class="n">06</span>怎么保证它不是「看着能用」</h2>
+<p class="lead">580 条测试只是入场券。真正防自欺的是变异测试——把源码故意改坏，看有没有测试会叫。</p>
+
+<!-- ============ 图 14：质量数字 ============ -->
+<figure>
+<svg viewBox="0 0 1080 400" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">质量 · 2026-12-02</text>
+  <rect x="50" y="80" width="300" height="180" rx="16" class="card"/>
+  <text x="200" y="170" text-anchor="middle" class="t num">580</text>
+  <text x="200" y="218" text-anchor="middle" class="t body">条测试，双配置全过</text>
+  <rect x="390" y="80" width="300" height="180" rx="16" class="card"/>
+  <text x="540" y="170" text-anchor="middle" class="t num">88.8<span style="font-size:30px">%</span></text>
+  <text x="540" y="218" text-anchor="middle" class="t body">行覆盖率 · 函数 91.3%</text>
+  <rect x="730" y="80" width="300" height="180" rx="16" class="card"/>
+  <text x="880" y="170" text-anchor="middle" class="t num">6 / 6</text>
+  <text x="880" y="218" text-anchor="middle" class="t body">真账号核对，全在</text>
+  <rect x="50" y="296" width="980" height="72" rx="14" fill="#EEF2FC"/>
+  <text x="78" y="334" class="t body">核心逻辑都在 93% 以上；低的两块是登录要真账号、交互编排（判断已抽到纯函数，那里 99.9%）。</text>
+</svg>
+<figcaption><b>覆盖率高不等于测试有用。</b>核心模块测得透，缺口集中在必须插线、必须登录才能跑到的地方——那些用真表、真账号补上了。</figcaption>
+</figure>
+
+<!-- ============ 图 15：变异测试 ============ -->
+<figure>
+<svg viewBox="0 0 1080 380" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">变异测试 · 最后一次扫描</text>
+  <text x="50" y="92" class="t body">运动聚合层 467 行，此前只跑过 5 条测试。故意把代码改坏之后：</text>
+  <rect x="50" y="120" width="300" height="140" rx="16" class="card"/>
+  <text x="200" y="196" text-anchor="middle" class="t" style="font-size:64px;font-weight:700;fill:#C0392B">28</text>
+  <text x="200" y="234" text-anchor="middle" class="t body">变异体漏网 · 改坏了没人发现</text>
+  <text x="365" y="205" text-anchor="middle" class="t" style="font-size:44px;fill:#334EAC">→</text>
+  <rect x="410" y="120" width="300" height="140" rx="16" class="cardblue"/>
+  <text x="560" y="196" text-anchor="middle" class="t" style="font-size:64px;font-weight:700;fill:#1E7A5A">0</text>
+  <text x="560" y="234" text-anchor="middle" class="t body">补 12 条测试后，全部有归属</text>
+  <rect x="745" y="120" width="285" height="140" rx="16" class="card"/>
+  <text x="887" y="170" text-anchor="middle" class="t h3">顺手抓到真 bug</text>
+  <text x="887" y="206" text-anchor="middle" class="t body">注释说「绝不覆盖」</text>
+  <text x="887" y="234" text-anchor="middle" class="t body">实现却没查磁盘</text>
+  <rect x="50" y="290" width="980" height="70" rx="14" fill="#EEF2FC"/>
+  <text x="78" y="332" class="t body">60 个变异体：51 抓住 / 9 判定等价（逐条写明理由）/ 0 漏网 / 0 靠超时假通过。</text>
+</svg>
+<figcaption><b>变异测试比覆盖率更能防自欺。</b>它问的不是「这行跑过没有」，而是「这段逻辑改坏了，有测试会叫吗」。漏网的只有三种处理：补测试、删代码、写清等价理由。</figcaption>
+</figure>
+
+<h2><span class="n">07</span>最后一步：让人真的装上</h2>
+<p class="lead">代码发到 GitHub 之后才发现，真正的门槛不是功能，是「怎么装」。</p>
+
+<!-- ============ 图 16：双配置验收 ============ -->
+<figure>
+<svg viewBox="0 0 1080 300" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">发布前 · 两道门都过</text>
+  <rect x="50" y="80" width="470" height="160" rx="16" class="card"/>
+  <text x="285" y="130" text-anchor="middle" class="t h3">默认配置 · 零系统依赖</text>
+  <text x="285" y="180" text-anchor="middle" class="t" style="font-size:30px;font-weight:700;fill:#1E7A5A">全绿</text>
+  <text x="285" y="216" text-anchor="middle" class="t small">纯 Rust MTP · 不用装 libmtp / Homebrew C 库</text>
+  <rect x="560" y="80" width="470" height="160" rx="16" class="card"/>
+  <text x="795" y="130" text-anchor="middle" class="t h3">libmtp 退路 · 显式打开</text>
+  <text x="795" y="180" text-anchor="middle" class="t" style="font-size:30px;font-weight:700;fill:#1E7A5A">全绿</text>
+  <text x="795" y="216" text-anchor="middle" class="t small">给 trait 加方法，两边都得实现</text>
+  <text x="540" y="278" text-anchor="middle" class="t" style="font-size:15px;fill:#6B7694">格式检查 + 编译 + clippy -D warnings + 全部测试，两条配置都算绿才算绿</text>
+</svg>
+<figcaption><b>退路不能腐化。</b>默认编译不碰系统库，任何人 clone 下来一条命令就能装；但老后端依然有人守着，不会因为「默认不用」就悄悄坏掉。</figcaption>
+</figure>
+
+<!-- ============ 图 17：发布 ============ -->
+<figure>
+<svg viewBox="0 0 1080 360" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">v0.2.0 · 2026-12-01 上线</text>
+  <rect x="50" y="82" width="300" height="180" rx="16" class="cardnavy"/>
+  <text x="200" y="150" text-anchor="middle" class="t" style="font-size:40px;font-weight:700;fill:#fff">v0.2.0</text>
+  <text x="200" y="192" text-anchor="middle" class="t" style="font-size:16px;fill:#A3AFDA">第一个可以日常用的版本</text>
+  <text x="200" y="226" text-anchor="middle" class="t small" fill="#8A93B8">GitHub Release</text>
+  <line x1="350" y1="172" x2="430" y2="172" class="stroke"/>
+  <rect x="430" y="82" width="300" height="180" rx="16" class="cardblue"/>
+  <text x="580" y="138" text-anchor="middle" class="t h3">ferry-*.pkg</text>
+  <text x="580" y="176" text-anchor="middle" class="t body">双击 → 输密码 → 完成</text>
+  <text x="580" y="210" text-anchor="middle" class="t small">装进 /usr/local/bin</text>
+  <text x="580" y="238" text-anchor="middle" class="t small">不用改 PATH</text>
+  <line x1="730" y1="172" x2="810" y2="172" class="stroke"/>
+  <rect x="810" y="82" width="220" height="180" rx="16" class="card"/>
+  <text x="920" y="138" text-anchor="middle" class="t h3">终端敲</text>
+  <text x="920" y="182" text-anchor="middle" class="t" style="font-family:ui-monospace,monospace;font-size:17px;fill:#334EAC">ferry</text>
+  <text x="920" y="224" text-anchor="middle" class="t body">一个命令，三条航线</text>
+  <rect x="50" y="296" width="980" height="52" rx="12" fill="#EEF2FC"/>
+  <text x="540" y="329" text-anchor="middle" class="t" style="font-size:16px;fill:#42506F">不用装 Rust、不用解压、不用配环境变量 —— 这是「上线」和「自己能装」的区别</text>
+</svg>
+<figcaption><b>真正的产品化是最后一步。</b>此前「上线」只是开发者自己能装；补上双击安装包，才轮到别人也能用。</figcaption>
+</figure>
+
+<!-- ============ 图 18：Gatekeeper ============ -->
+<figure>
+<svg viewBox="0 0 1080 400" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">最后一道坎 · macOS 的 Gatekeeper</text>
+  <text x="50" y="90" class="t body">没有 Apple 开发者证书（99 美元/年），包未签名。实测出三条硬结论：</text>
+  <rect x="50" y="120" width="980" height="72" rx="12" class="card"/>
+  <text x="78" y="162" class="t h3">① 带隔离标记 + 未公证 → 一执行就被杀</text>
+  <text x="900" y="162" text-anchor="end" class="t" style="font-size:24px;font-weight:700;fill:#C0392B">退出码 137</text>
+  <rect x="50" y="204" width="980" height="72" rx="12" class="card"/>
+  <text x="78" y="246" class="t h3">② ad-hoc 签名也挡不住</text>
+  <text x="900" y="246" text-anchor="end" class="t" style="font-size:18px;fill:#C0392B">照样 137</text>
+  <rect x="50" y="288" width="980" height="72" rx="12" class="cardblue"/>
+  <text x="78" y="330" class="t h3">③ 先清标记再首次运行 → 能跑；先被拒再清 → 还是被杀</text>
+  <text x="900" y="330" text-anchor="end" class="t" style="font-size:18px;fill:#1E7A5A">退出码 0</text>
+</svg>
+<figcaption><b>第 ③ 条决定了安装脚本怎么写。</b>清隔离标记必须在第一次运行之前发生；这一步写在安装脚本里，删了就会退化成「装好了，一跑就被杀」。</figcaption>
+</figure>
+
+<!-- ============ 图 19：三条不做 ============ -->
+<figure>
+<svg viewBox="0 0 1080 380" xmlns="http://www.w3.org/2000/svg">
+  <text x="50" y="52" class="t kick">比做什么更重要的：三条不做</text>
+  <rect x="50" y="82" width="310" height="230" rx="16" class="card"/>
+  <text x="205" y="130" text-anchor="middle" class="t h3">不伪造记录</text>
+  <text x="205" y="174" text-anchor="middle" class="t body">没有轨迹，就绝不拼</text>
+  <text x="205" y="202" text-anchor="middle" class="t body">一个假的 FIT 塞进表</text>
+  <text x="205" y="254" text-anchor="middle" class="t small">会污染 PR 和训练负荷</text>
+  <text x="205" y="282" text-anchor="middle" class="t small">看着漂亮，实际是脏数据</text>
+
+  <rect x="385" y="82" width="310" height="230" rx="16" class="card"/>
+  <text x="540" y="130" text-anchor="middle" class="t h3">不上云</text>
+  <text x="540" y="174" text-anchor="middle" class="t body">没有注册、没有服务器</text>
+  <text x="540" y="202" text-anchor="middle" class="t body">没有订阅</text>
+  <text x="540" y="254" text-anchor="middle" class="t small">成绩单在本机认</text>
+  <text x="540" y="282" text-anchor="middle" class="t small">图片一张都不外传</text>
+
+  <rect x="720" y="82" width="310" height="230" rx="16" class="card"/>
+  <text x="875" y="130" text-anchor="middle" class="t h3">不碰不开放的接口</text>
+  <text x="875" y="174" text-anchor="middle" class="t body">官方只读就只读</text>
+  <text x="875" y="202" text-anchor="middle" class="t body">非官方通道留退路</text>
+  <text x="875" y="254" text-anchor="middle" class="t small">佳明改版可能失效</text>
+  <text x="875" y="282" text-anchor="middle" class="t small">失效就退回手抄清单</text>
+
+  <text x="540" y="352" text-anchor="middle" class="t" style="font-size:18px;fill:#334EAC;font-weight:700">不经过佳明的云，钥匙在你手里。</text>
+</svg>
+<figcaption><b>这三条从第一天就定下，一次都没破。</b>它们比功能更稳定——功能会改，边界不会。</figcaption>
+</figure>
+
+<div class="rule"></div>
+
+<!-- ============ 图 20：结尾 ============ -->
+<figure style="border:none;box-shadow:none;background:none">
+<svg viewBox="0 0 1080 420" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1080" height="420" rx="18" fill="#041133"/>
+  <text x="540" y="150" text-anchor="middle" class="t" style="font-size:44px;font-weight:700;fill:#F5F5F5">它做的事很小：把东西送进去。</text>
+  <text x="540" y="218" text-anchor="middle" class="t" style="font-size:44px;font-weight:700;fill:#A3AFDA">小到不值得为它开一个 App。</text>
+  <line x1="440" y1="270" x2="640" y2="270" stroke="#334EAC" stroke-width="2"/>
+  <text x="540" y="330" text-anchor="middle" class="t" style="font-size:17px;fill:#8A93B8">Ferry · 渡　｜　v0.2.0　｜　2026-12-02</text>
+  <text x="540" y="372" text-anchor="middle" class="t" style="font-size:14px;fill:#60709B">一个命令 · 没有账号 · 没有云端</text>
+</svg>
+</figure>
+
+<div class="quote">「全绿只是入场券。真的成了没有，得看有人能不能自己装上、用起来。」</div>
+
+<footer>
+  Ferry · 渡 — 从一句抱怨到一条船<br>
+  源码：github.com/qiaopengjun5162/ferry · 发布：v0.2.0
+</footer>
+
+</article>
+</body>
+</html>
