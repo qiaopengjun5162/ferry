@@ -10,7 +10,7 @@
     </Box>
 
     <Box style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', borderTop: '1px solid #1B2A5C', paddingTop: 20 }}>
-        <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>2026-11-30</Text>
+        <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>2026-12-02</Text>
         <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>一个命令 · 没有账号 · 没有云端</Text>
     </Box>
 </Slide>

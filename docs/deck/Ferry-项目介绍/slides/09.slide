@@ -1,6 +1,6 @@
 <Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
     <Box style={{ flexDirection: 'column', gap: 14 }}>
-        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>覆盖率 67.2%，缺口在插线和登录那一段</Text>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>覆盖率 88.8%，缺口还是在插线和登录那一段</Text>
         <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
     </Box>
 
@@ -11,10 +11,14 @@
                 chartType='barChart'
                 barDirection='column'
                 data={[
-                    ['分组', '行覆盖率'],
-                    ['纯逻辑 · 解析 / 去重 / 定名 / 渲染', 88],
-                    ['本机文件与标签写入', 66],
-                    ['网络与硬件 · Connect / MTP', 37],
+                    ['分组', '行覆盖率 %'],
+                    ['传输计划', 99.2],
+                    ['扫描', 98.6],
+                    ['路由', 97.5],
+                    ['文件名账本', 96.9],
+                    ['成绩单核对', 93.1],
+                    ['命令层编排', 37.8],
+                    ['Connect 登录', 11.6],
                 ]}
                 colors={['#334EAC']}
                 showLegend={false}
@@ -27,32 +31,32 @@
 
         <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'space-between' }}>
             <Box style={{ flexDirection: 'column', gap: 8 }}>
-                <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.05 }}>67.2<span style={{ fontSize: 30 }}>%</span></Text>
-                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 9680 行里测到 6509 行</Text>
+                <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.05 }}>88.8<span style={{ fontSize: 30 }}>%</span></Text>
+                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 函数 91.3% · 580 条测试</Text>
             </Box>
 
             <Box style={{ flexDirection: 'column', gap: 12, borderTop: '1px solid #D4D7E0', paddingTop: 16 }}>
                 <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.7 }}>
-                    <span style={{ fontWeight: 'bold', color: '#081F5C' }}>纯逻辑层 88%</span>——解析、去重、定名这些不碰外界的东西，测得比较透。
+                    <span style={{ fontWeight: 'bold', color: '#081F5C' }}>核心逻辑都在 93% 以上</span>——解析、去重、定名、账本、核对，这些不碰外界的东西测得比较透。
                 </Text>
                 <Text style={{ fontSize: 17, color: '#20346B', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.7 }}>
-                    <span style={{ fontWeight: 'bold', color: '#081F5C' }}>网络与硬件 37%</span>——能自动测的只有回执判读和错误分类，再往前就要插线、要密码。
+                    <span style={{ fontWeight: 'bold', color: '#081F5C' }}>低的两块不是没测</span>——登录要真账号真网络；命令层的判断已经抽到 summary.rs，那里是 99.9%。
                 </Text>
             </Box>
 
             <Box style={{ flexDirection: 'column', gap: 8, borderTop: '1px solid #D4D7E0', paddingTop: 12 }}>
                 <Text style={{ fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>
-                    剩下的缺口不是「没跑过」。<span style={{ color: '#334EAC', fontWeight: 'bold' }}>是跑一次得插线、得登录——用假服务器验到边界，用真账号验到结果。</span>
+                    覆盖率只说明「代码被执行过」。<span style={{ color: '#334EAC', fontWeight: 'bold' }}>变异测试把源码故意改坏，看有没有测试会叫。</span>
                 </Text>
                 <Text style={{ fontSize: 13, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.55 }}>
-                    变异测试（把源码故意改坏，看测试抓不抓得住）：connect/records.rs 的 62 个变异体，补完测试后 0 个漏网。
+                    最新一轮：运动聚合层 59 个变异体、漏网 28，补测后 60 个全部有归属（51 抓住 / 9 不可存活 / 0 漏网 / 0 超时）。
                 </Text>
             </Box>
         </Box>
     </Box>
 
     <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>数据：cargo llvm-cov + cargo mutants · 2026-11-30</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>数据：cargo llvm-cov + cargo mutants · 2026-12-02</Text>
         <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>09</Text>
     </Box>
 </Slide>

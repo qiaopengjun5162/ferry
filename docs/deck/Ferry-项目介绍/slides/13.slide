@@ -1,10 +1,38 @@
-<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
-    <Box style={{ flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.42, textAlign: 'center' }}>它做的事很小：把东西送进去。</Text>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.42, textAlign: 'center' }}>小到不值得为它开一个 App。</Text>
+<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.2 }}>最后一步不是写代码，是让人装得上</Text>
+        <Box style={{ width: '100%', height: 1, background: '#2A3A6E' }} />
     </Box>
 
-    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 48, marginBottom: 26 }} />
+    <Box style={{ flexDirection: 'row', gap: 36, marginTop: 34, height: 424 }}>
+        <Box style={{ width: 250, flexDirection: 'column', justifyContent: 'center', gap: 18 }}>
+            <Text style={{ fontSize: 15, color: '#A3AFDA', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>交付</Text>
+            <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.05 }}>v0.2.0</Text>
+            <Text style={{ fontSize: 15, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>一个 GitHub Release<br />一个双击安装包</Text>
+            <Box style={{ width: 64, height: 1, background: '#2A3A6E', marginTop: 8 }} />
+            <Text style={{ fontSize: 15, color: '#A3AFDA', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>2026-12-01 上线</Text>
+        </Box>
 
-    <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>Ferry · 渡　｜　v0.2.0　｜　2026-11-30</Text>
+        <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'center', gap: 22 }}>
+            <Box style={{ flexDirection: 'column', gap: 8 }}>
+                <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#F5F5F5', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>双击 .pkg → 输一次密码 → 完成</Text>
+                <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65 }}>装进 /usr/local/bin，那个目录本来就在系统的命令搜索路径里。不用改配置，不用建账号。</Text>
+            </Box>
+
+            <Box style={{ flexDirection: 'column', gap: 8, borderTop: '1px solid #2A3A6E', paddingTop: 18 }}>
+                <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#F5F5F5', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>有一道坎只能说清楚，绕不过去</Text>
+                <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65 }}>没买 Apple 开发者证书（99 美元/年），包未签名。第一次打开系统会拦——去「隐私与安全性」点一次「仍要打开」。把它写在下载页，比藏起来强。</Text>
+            </Box>
+
+            <Box style={{ flexDirection: 'column', gap: 8, borderTop: '1px solid #2A3A6E', paddingTop: 18 }}>
+                <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#F5F5F5', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>安装脚本里那一行不能删</Text>
+                <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.65 }}>实测：带隔离标记的二进制第一次运行被系统直接杀掉，退出码 137，一句提示都没有。ad-hoc 签名也没用。所以装完就清标记——而且必须在第一次运行之前。</Text>
+            </Box>
+        </Box>
+    </Box>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 从代码到产品 · 2026-12-02</Text>
+        <Text style={{ fontSize: 14, color: '#60709B', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>13</Text>
+    </Box>
 </Slide>
