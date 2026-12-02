@@ -994,6 +994,9 @@ FIT 的定义消息本来就把「字段顺序 + 每段多长」写在文件里�
 - **`pkgbuild` 对每个文件都会多记一条 0 字节的 `._名字` 附带条目**，跟扩展属性无关
   （拿纯文本文件试也一样）。别去"修"它，那玩意的作者是 pkgbuild。
 
+`distribution.xml.in` 里 **`require-scripts="true"` 不能改回 false**：postinstall 是必需步骤，
+脚本被禁用的环境里宁可安装失败，也不要装出一个第一次运行就被杀的 ferry。
+
 装到 `/usr/local/bin`：这个目录在 `/etc/paths` 里，装完不用改 `PATH`，也不用重开终端。
 所以**桌面快捷方式不能只认 `~/.cargo/bin`**——`scripts/make-shortcut.sh` 现在依次找
 `~/.cargo/bin`、`/usr/local/bin`、`/opt/homebrew/bin`，只认一个的话，换个装法

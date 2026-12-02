@@ -10,7 +10,9 @@
     <title>Ferry</title>
     <organization>com.qintopia</organization>
     <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
-    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <!-- require-scripts 必须是 true：postinstall 负责清隔离标记，不跑它装出来的
+         ferry 第一次执行就被系统杀掉。脚本被禁用的环境里宁愿失败，也别装个坏的。 -->
+    <options customize="never" require-scripts="true" hostArchitectures="arm64"/>
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
     <pkg-ref id="com.qintopia.ferry" version="@VERSION@" onConclusion="none">ferry-component.pkg</pkg-ref>
