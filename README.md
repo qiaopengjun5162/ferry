@@ -13,7 +13,8 @@
 
 它只做一件事：把 `ferry` 放进 `/usr/local/bin`。那个目录本来就在系统的命令搜索路径里，
 装完不用改任何配置，打开终端敲 `ferry` 就能用。删掉也只有一个文件：
-`sudo rm /usr/local/bin/ferry`。
+`sudo rm /usr/local/bin/ferry`（以前用 `just install` 装过的，`~/.cargo/bin/ferry`
+还在，要一起删）。
 
 > **第一次打开会被 macOS 拦一下。** 没买 Apple 开发者证书（99 美元/年），包是未签名的，
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次「仍要打开」，
