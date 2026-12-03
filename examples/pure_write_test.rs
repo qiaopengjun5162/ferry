@@ -80,6 +80,9 @@ fn main() {
     for (n, e) in &report.mismatch {
         println!("    读回不符：{n} — {e}");
     }
+    for (n, e) in &report.unverified {
+        println!("    没读出来：{n} — {e}");
+    }
 
     // 只有逐字节校验通过才算真的写进去了——和项目其他地方的口径一致。
     let wrote = report
