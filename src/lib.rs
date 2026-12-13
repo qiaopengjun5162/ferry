@@ -25,6 +25,7 @@ pub mod ledger;
 pub mod model;
 pub mod personal;
 pub mod plan;
+pub mod playlist;
 pub mod route;
 pub mod scanner;
 pub mod sent;

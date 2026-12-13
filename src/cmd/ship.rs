@@ -158,6 +158,9 @@ pub(crate) fn ship_music(
             println!("{hint}");
         }
 
+        // 播放清单必须最后发布：先有歌再有目录，手表才不会先建一个空壳清单。
+        ferry::playlist::move_playlists_last(&mut plan.send);
+
         if dry_run {
             for item in &plan.send {
                 let rename = rename_arrow(&item.remote_name, &item.local_name);

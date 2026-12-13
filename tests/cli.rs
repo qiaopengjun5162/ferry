@@ -552,3 +552,58 @@ fn race_flag_overrides_what_the_reader_guessed() {
         "机器猜的标签串不该出现：{t}"
     );
 }
+
+/// 同一份计划能导出 Intervals 文本，不需要插表。
+#[test]
+fn workout_intervals_exports_text_without_watch() {
+    let s = Sandbox::new("workout-intervals");
+    let plan = s.file(
+        "plan.json",
+        r#"{
+  "name": "800m x6 间歇",
+  "sport": "running",
+  "steps": [
+    { "name": "热身", "type": "time", "seconds": 600 },
+    { "name": "间歇 800m", "type": "distance", "meters": 800 }
+  ]
+}"#
+        .as_bytes(),
+    );
+
+    let o = s.ferry_args(&["workout", plan.to_str().unwrap(), "--format", "intervals"]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("800m x6 间歇"), "{t}");
+    assert!(t.contains("热身"), "{t}");
+    assert!(t.contains("- 10m"), "{t}");
+    assert!(t.contains("- 0.8km"), "{t}");
+}
+
+/// 播放清单用绝对路径和 CRLF，别让手表自己修路径写出幽灵歌单。
+#[test]
+fn playlist_uses_absolute_paths_and_crlf() {
+    let s = Sandbox::new("playlist");
+    let music = s.dir("music");
+    std::fs::write(music.join("晴天.mp3"), vec![0u8; 600_000]).unwrap();
+    std::fs::write(music.join("夜曲.mp3"), vec![1u8; 600_000]).unwrap();
+    let out = s.dir("out");
+
+    let o = s.ferry_args(&[
+        "run",
+        "playlist",
+        music.to_str().unwrap(),
+        "--name",
+        "晨跑",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+
+    let body = std::fs::read(out.join("晨跑.m3u8")).unwrap();
+    let body = String::from_utf8(body).unwrap();
+    assert!(body.starts_with("#EXTM3U\r\n"), "清单头 {body:?}");
+    assert!(body.contains("0:/MUSIC/晴天.mp3\r\n"), "{body:?}");
+    assert!(body.contains("0:/MUSIC/夜曲.mp3\r\n"), "{body:?}");
+}

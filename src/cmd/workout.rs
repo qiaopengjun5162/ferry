@@ -54,6 +54,7 @@ pub(crate) fn dispatch(
     plan_path: Option<PathBuf>,
     out: Option<PathBuf>,
     dry_run: bool,
+    intervals: bool,
     device: Arc<dyn MusicDevice>,
 ) -> Result<()> {
     // 没给路径、又是真终端时别卡住等 stdin——先说清楚怎么给
@@ -65,6 +66,23 @@ pub(crate) fn dispatch(
     }
 
     let plan = load_plan(plan_path.as_deref())?;
+
+    if intervals {
+        ferry::workout::validate(&plan).map_err(|e| anyhow::anyhow!("{}", e.message()))?;
+        let text = ferry::workout::to_intervals(&plan);
+        match out.as_deref() {
+            Some(p) => {
+                std::fs::write(p, text).with_context(|| format!("写课表失败：{}", p.display()))?;
+                println!(
+                    "计划「{}」的 Intervals 课表写好了：{}",
+                    plan.name,
+                    p.display()
+                );
+            }
+            None => print!("{text}"),
+        }
+        return Ok(());
+    }
 
     // --example：打一份能直接改的模板（在 load 之后判断会误读 stdin，
     // 所以在 main.rs 里单独拦截；这里只做正常路径）

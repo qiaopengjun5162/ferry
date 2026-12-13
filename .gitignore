@@ -1,4 +1,5 @@
 /target
+/gui-prototype/target
 *.bak
 *.bak-*
 # cargo-mutants 的产物

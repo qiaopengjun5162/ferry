@@ -1,0 +1,9 @@
+[package]
+name = "ferry-gui-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"

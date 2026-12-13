@@ -9,8 +9,10 @@
 //! 编译层是纯函数、人类单位输入，Kani/Aeneas 可直接翻译成 Lean 4 证明。
 
 mod encode;
+pub mod intervals;
 pub mod plan;
 
+pub use intervals::to_intervals;
 pub use plan::{Duration, Plan, PlanError, Sport, Step, validate};
 
 use std::path::Path;

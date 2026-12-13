@@ -5,7 +5,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use ferry::device::open_device_backend;
 use ferry::{Config, MusicDevice, SentLog, TargetFolder};
 use std::io::IsTerminal;
@@ -24,6 +24,14 @@ pub(crate) struct RunOptions {
     pub force: bool,
     pub date: Option<chrono::NaiveDate>,
     pub start: Option<chrono::NaiveTime>,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum WorkoutFormat {
+    /// 编成 FIT workout，送进佳明手表
+    Fit,
+    /// 渲染成 Intervals.icu 的纯文本课表
+    Intervals,
 }
 
 #[derive(Parser, Debug)]
@@ -75,6 +83,9 @@ enum Command {
         /// 打一份能直接改的计划模板
         #[arg(long)]
         example: bool,
+        /// 导出格式：fit 送手表，intervals 贴进 Intervals.icu
+        #[arg(long, value_enum, default_value_t = WorkoutFormat::Fit)]
+        format: WorkoutFormat,
     },
     /// 账号相关的内部命令（一般用不到）
     #[command(hide = true, subcommand)]
@@ -154,6 +165,18 @@ enum RunCmd {
         as_of: Option<String>,
         /// 写到文件而不是屏幕
         #[arg(long, value_name = "文件")]
+        out: Option<PathBuf>,
+    },
+    /// 生成佳明认得的播放清单（0:/MUSIC/ 绝对路径 + CRLF）
+    Playlist {
+        /// 歌，或装着歌的文件夹（可多个）
+        #[arg(value_name = "路径", required = true)]
+        paths: Vec<PathBuf>,
+        /// 清单名（会写成 <名字>.m3u8）
+        #[arg(long, value_name = "名称", required = true)]
+        name: String,
+        /// 写到哪儿（默认 ~/.ferry/playlists）
+        #[arg(long, value_name = "目录")]
         out: Option<PathBuf>,
     },
     /// 看一眼运动数据账本
@@ -276,11 +299,18 @@ fn real_main() -> Result<()> {
             out,
             dry_run,
             example,
+            format,
         }) => {
             if example {
                 print!("{}", cmd::workout::example_json());
             } else {
-                cmd::workout::dispatch(plan, out, dry_run, device)?;
+                cmd::workout::dispatch(
+                    plan,
+                    out,
+                    dry_run,
+                    matches!(format, WorkoutFormat::Intervals),
+                    device,
+                )?;
             }
         }
         Some(Command::Run(action)) => {

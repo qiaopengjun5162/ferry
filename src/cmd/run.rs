@@ -661,6 +661,37 @@ pub(crate) fn dispatch(
                 None => println!("{text}"),
             }
         }
+        RunCmd::Playlist { paths, name, out } => {
+            use ferry::plan::sanitize_remote_name;
+            let cfg = ferry::Config::discover(paths);
+            let (songs, _) = ferry::scan_songs(&cfg);
+            if songs.is_empty() {
+                anyhow::bail!("没找到歌。给 mp3 / m4a 文件或装着歌的文件夹。");
+            }
+            let names: Vec<String> = songs
+                .iter()
+                .map(|s| sanitize_remote_name(&s.name))
+                .collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let text = ferry::playlist::render(&refs);
+            let dir = out.unwrap_or_else(|| state_dir.join("playlists"));
+            std::fs::create_dir_all(&dir)
+                .with_context(|| format!("创建清单目录失败：{}", dir.display()))?;
+            let safe = sanitize_remote_name(&name);
+            let stem = safe.rsplit_once('.').map_or(safe.as_str(), |(s, _)| s);
+            let file = dir.join(format!("{stem}.m3u8"));
+            std::fs::write(&file, text)
+                .with_context(|| format!("写播放清单失败：{}", file.display()))?;
+            println!(
+                "写了 {} 首歌的清单：{}（{} 字节，绝对路径 + CRLF）",
+                names.len(),
+                file.display(),
+                std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0)
+            );
+            println!(
+                "注意：如果还要让 Ferry 送这些歌，它会在传之前给每首歌烧新文件名；清单里的名字要对烧完的名字才有效。"
+            );
+        }
         RunCmd::Metrics { paths, as_of, out } => {
             use chrono::{NaiveDate, Utc};
             let as_of = match as_of {
