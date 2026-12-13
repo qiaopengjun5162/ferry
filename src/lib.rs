@@ -30,6 +30,8 @@ pub mod sent;
 pub mod tag;
 pub mod usb;
 pub mod util;
+/// 训练计划 → FIT workout：AI 出计划，Ferry 送进佳明的「训练」目录。
+pub mod workout;
 
 pub use config::Config;
 #[cfg(feature = "libmtp")]

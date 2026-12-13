@@ -9,13 +9,13 @@ use super::{PROFILE_VERSION, crc16, fit_time};
 
 // ---------------------------------------------------------------- 编码
 
-pub(super) struct Def {
-    pub(super) local: u8,
-    pub(super) global: u16,
-    pub(super) fields: Vec<(u8, u8, u8)>, // (字段号, 字节数, 基础类型)
+pub(crate) struct Def {
+    pub(crate) local: u8,
+    pub(crate) global: u16,
+    pub(crate) fields: Vec<(u8, u8, u8)>, // (字段号, 字节数, 基础类型)
 }
 
-pub(super) fn push_def(out: &mut Vec<u8>, d: &Def) {
+pub(crate) fn push_def(out: &mut Vec<u8>, d: &Def) {
     out.push(0x40 | d.local);
     out.push(0);
     out.push(0); // 小端
@@ -28,7 +28,7 @@ pub(super) fn push_def(out: &mut Vec<u8>, d: &Def) {
     }
 }
 
-pub(super) fn push_data(out: &mut Vec<u8>, local: u8, body: &[u8]) {
+pub(crate) fn push_data(out: &mut Vec<u8>, local: u8, body: &[u8]) {
     out.push(local);
     out.extend_from_slice(body);
 }

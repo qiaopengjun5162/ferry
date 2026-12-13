@@ -61,6 +61,21 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// 把训练计划（JSON）编成 FIT 送进佳明，表上「训练 → 训练计划」里执行
+    Workout {
+        /// 计划 JSON 文件；不写就从标准输入读（给 AI 脚本用）
+        #[arg(value_name = "计划.json")]
+        plan: Option<PathBuf>,
+        /// 只生成 FIT 文件到这个路径，不送手表
+        #[arg(long, value_name = "文件")]
+        out: Option<PathBuf>,
+        /// 只编译看看，不写文件也不送表
+        #[arg(long)]
+        dry_run: bool,
+        /// 打一份能直接改的计划模板
+        #[arg(long)]
+        example: bool,
+    },
     /// 账号相关的内部命令（一般用不到）
     #[command(hide = true, subcommand)]
     Run(RunCmd),
@@ -113,6 +128,21 @@ enum RunCmd {
         /// 从标准输入读一行当密码（给脚本用；手动登录别加这个，密码会留在命令历史里）
         #[arg(long)]
         password_stdin: bool,
+    },
+    /// 把本地活动文件压成喂给 AI 的紧凑 JSON（汇总+每公里分段，默认不导GPS）
+    Brief {
+        /// GPX / TCX / FIT 文件或文件夹
+        #[arg(value_name = "路径", required = true)]
+        paths: Vec<PathBuf>,
+        /// 每隔几个轨迹点采一个（默认不导；1=全导，慎用）
+        #[arg(long, value_name = "间隔")]
+        samples: Option<usize>,
+        /// 最多输出几段每公里分段（默认 20）
+        #[arg(long, value_name = "段数")]
+        max_splits: Option<usize>,
+        /// 写到文件而不是屏幕
+        #[arg(long, value_name = "文件")]
+        out: Option<PathBuf>,
     },
     /// 看一眼运动数据账本
     Status,
@@ -228,6 +258,18 @@ fn real_main() -> Result<()> {
             println!("\n它只做一件事：把东西送进佳明。格式不对、要开会员的，它会当场直说。");
             println!("看全部开关：ferry --help");
             return Ok(());
+        }
+        Some(Command::Workout {
+            plan,
+            out,
+            dry_run,
+            example,
+        }) => {
+            if example {
+                print!("{}", cmd::workout::example_json());
+            } else {
+                cmd::workout::dispatch(plan, out, dry_run, device)?;
+            }
         }
         Some(Command::Run(action)) => {
             cmd::run::dispatch(action, &state_dir, &run_opts, &race, device)?

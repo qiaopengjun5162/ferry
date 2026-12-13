@@ -6,6 +6,7 @@
 //!
 //! 这一层只做「文件 → 统一活动模型」，不碰网络、不碰设备，方便测试。
 
+pub mod brief;
 pub mod fit;
 pub mod gpx;
 pub mod ledger;

@@ -193,6 +193,15 @@ pub trait MusicDevice: Send + Sync {
         files: &[std::path::PathBuf],
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<ActivityPushReport>;
+
+    /// 把编译好的训练计划（.fit workout）塞进手表的 Workouts 目录。
+    /// 表上「训练 → 训练计划」里能看到，按步骤引导执行。
+    /// 和活动共用同一套「写入后读回哈希」的校验，只是目标目录不同。
+    fn push_workouts(
+        &self,
+        files: &[std::path::PathBuf],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<ActivityPushReport>;
 }
 
 /// 佳明的 USB 厂商号。接了好几台 MTP 设备时靠它认出手表——

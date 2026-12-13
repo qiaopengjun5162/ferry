@@ -467,6 +467,26 @@ impl MusicDevice for LibMtpDevice {
         files: &[std::path::PathBuf],
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<ActivityPushReport> {
+        push_to_data_folder(files, ACTIVITY_DIR_NAMES, "Activity", on_progress)
+    }
+
+    fn push_workouts(
+        &self,
+        files: &[std::path::PathBuf],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<ActivityPushReport> {
+        push_to_data_folder(files, WORKOUT_DIR_NAMES, "Workouts", on_progress)
+    }
+}
+
+/// 活动记录和训练计划共用写入通道，只有目标目录不同。
+fn push_to_data_folder(
+    files: &[std::path::PathBuf],
+    names: &[&str],
+    create_as: &str,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<ActivityPushReport> {
+    {
         let mut device = open_device()?;
         device
             .update_storage(StorageSort::ByFreeSpace)
@@ -476,7 +496,7 @@ impl MusicDevice for LibMtpDevice {
         let (folder_id, folder_label) = {
             let pool = device.storage_pool();
             let storage = pool.by_id(storage_id).context("手表无存储")?;
-            ensure_activity_folder(storage)?
+            ensure_data_folder(storage, names, create_as)?
         };
 
         let mut report = ActivityPushReport {
@@ -582,27 +602,30 @@ fn child_folder_id(storage: &Storage, parent: Parent, names: &[&str]) -> Option<
 ///
 /// 不同固件摆的位置不一样：有的是 `GARMIN/Activity`，有的直接在根目录。
 /// 先认现成的，实在没有才创建，避免把文件丢进一个手表根本不看的地方。
-fn ensure_activity_folder(storage: &Storage) -> Result<(u32, String)> {
-    const NAMES: [&str; 3] = ["Activity", "Activities", "ACTIVITY"];
-
+fn ensure_data_folder(storage: &Storage, names: &[&str], create_as: &str) -> Result<(u32, String)> {
     if let Some((gid, gname)) = child_folder_id(storage, Parent::Root, &["GARMIN", "Garmin"]) {
-        if let Some((id, name)) = child_folder_id(storage, Parent::Folder(gid), &NAMES) {
+        if let Some((id, name)) = child_folder_id(storage, Parent::Folder(gid), names) {
             return Ok((id, format!("{gname}/{name}")));
         }
         let (id, name) = storage
-            .create_folder("Activity", Parent::Folder(gid))
-            .map_err(|e| anyhow::anyhow!("无法在 {gname} 下创建 Activity 目录: {e}"))?;
+            .create_folder(create_as, Parent::Folder(gid))
+            .map_err(|e| anyhow::anyhow!("无法在 {gname} 下创建 {create_as} 目录: {e}"))?;
         return Ok((id, format!("{gname}/{name}")));
     }
 
-    if let Some((id, name)) = child_folder_id(storage, Parent::Root, &NAMES) {
+    if let Some((id, name)) = child_folder_id(storage, Parent::Root, names) {
         return Ok((id, name));
     }
     let (id, name) = storage
-        .create_folder("Activity", Parent::Root)
-        .map_err(|e| anyhow::anyhow!("无法创建 Activity 目录: {e}"))?;
+        .create_folder(create_as, Parent::Root)
+        .map_err(|e| anyhow::anyhow!("无法创建 {create_as} 目录: {e}"))?;
     Ok((id, name.to_string()))
 }
+
+/// 与 pure 后端一致：活动记录写 Activity，训练计划写 Workouts
+/// （佳明官方 profile 里 workout 文件类型的 `Directory=Workouts`）。
+const ACTIVITY_DIR_NAMES: &[&str] = &["Activity", "Activities", "ACTIVITY"];
+const WORKOUT_DIR_NAMES: &[&str] = &["Workouts", "Workout", "WORKOUTS"];
 
 #[cfg(test)]
 mod tests {

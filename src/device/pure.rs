@@ -295,76 +295,95 @@ impl MusicDevice for PureDevice {
         files: &[std::path::PathBuf],
         on_progress: &mut dyn FnMut(usize, usize, &str),
     ) -> Result<ActivityPushReport> {
-        pollster::block_on(async {
-            let device = open_device()?;
-            let storages = device.storages().await.map_err(|e| anyhow!(describe(&e)))?;
-            let storage = pick_storage(&storages)?;
-            let (folder_handle, folder_label) = ensure_activity_folder(storage).await?;
+        push_to_data_folder(files, ACTIVITY_DIR_NAMES, "Activity", on_progress)
+    }
 
-            let mut report = ActivityPushReport {
-                folder: folder_label.clone(),
-                ..Default::default()
+    fn push_workouts(
+        &self,
+        files: &[std::path::PathBuf],
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<ActivityPushReport> {
+        push_to_data_folder(files, WORKOUT_DIR_NAMES, "Workouts", on_progress)
+    }
+}
+
+/// 活动记录和训练计划走同一条写入通道，只有目标目录不同。
+/// 写完全部走 readback_hash 逐字节核对——不信「接口说成功」（见文件头注释）。
+fn push_to_data_folder(
+    files: &[std::path::PathBuf],
+    names: &[&str],
+    create_as: &str,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<ActivityPushReport> {
+    pollster::block_on(async {
+        let device = open_device()?;
+        let storages = device.storages().await.map_err(|e| anyhow!(describe(&e)))?;
+        let storage = pick_storage(&storages)?;
+        let (folder_handle, folder_label) = ensure_data_folder(storage, names, create_as).await?;
+
+        let mut report = ActivityPushReport {
+            folder: folder_label.clone(),
+            ..Default::default()
+        };
+        report.notes.push(format!(
+            "文件已写进 {folder_label}，拔线后重启手表才会重新索引"
+        ));
+
+        for (idx, path) in files.iter().enumerate() {
+            let name = match path.file_name().and_then(|n| n.to_str()) {
+                Some(n) => n.to_string(),
+                None => {
+                    report.fail_once(&path.display().to_string(), "文件名不是合法 UTF-8");
+                    continue;
+                }
             };
-            report.notes.push(format!(
-                "文件已写进 {folder_label}，拔线后重启手表才会重新索引"
-            ));
+            on_progress(idx + 1, files.len(), &name);
 
-            for (idx, path) in files.iter().enumerate() {
-                let name = match path.file_name().and_then(|n| n.to_str()) {
-                    Some(n) => n.to_string(),
-                    None => {
-                        report.fail_once(&path.display().to_string(), "文件名不是合法 UTF-8");
-                        continue;
-                    }
-                };
-                on_progress(idx + 1, files.len(), &name);
+            let (file, size, local_hash) = match open_staged(path) {
+                Ok(v) => v,
+                Err(why) => {
+                    report.fail_once(&name, why);
+                    continue;
+                }
+            };
 
-                let (file, size, local_hash) = match open_staged(path) {
-                    Ok(v) => v,
-                    Err(why) => {
-                        report.fail_once(&name, why);
-                        continue;
-                    }
-                };
-
-                let info = NewObjectInfo::file(name.clone(), size);
-                match storage
-                    .upload_with_progress(Some(folder_handle), info, file_stream(file), |_p| {
-                        ControlFlow::Continue(())
-                    })
-                    .await
-                {
-                    Ok(handle) => {
-                        match judge_readback(
-                            VS_LOCAL,
-                            &local_hash,
-                            readback_hash(storage, handle).await,
-                        ) {
-                            Readback::Match => report.ok += 1,
-                            Readback::Mismatch(_) => {
-                                report.fail_once(&name, "读回内容和本地不一致");
-                            }
-                            Readback::Unreadable(e) => {
-                                // 读回通道不可用时只确认「文件在」，不谎报校验通过
-                                report.ok += 1;
-                                report
-                                    .notes
-                                    .push(format!("{name} 已写入，但没能读回校验：{e}"));
-                            }
+            let info = NewObjectInfo::file(name.clone(), size);
+            match storage
+                .upload_with_progress(Some(folder_handle), info, file_stream(file), |_p| {
+                    ControlFlow::Continue(())
+                })
+                .await
+            {
+                Ok(handle) => {
+                    match judge_readback(
+                        VS_LOCAL,
+                        &local_hash,
+                        readback_hash(storage, handle).await,
+                    ) {
+                        Readback::Match => report.ok += 1,
+                        Readback::Mismatch(_) => {
+                            report.fail_once(&name, "读回内容和本地不一致");
                         }
-                    }
-                    Err(e) => {
-                        if let Some(partial) = e.partial {
-                            let _ = storage.delete(partial).await;
+                        Readback::Unreadable(e) => {
+                            // 读回通道不可用时只确认「文件在」，不谎报校验通过
+                            report.ok += 1;
+                            report
+                                .notes
+                                .push(format!("{name} 已写入，但没能读回校验：{e}"));
                         }
-                        report.fail_once(&name, describe(&e.source));
                     }
                 }
+                Err(e) => {
+                    if let Some(partial) = e.partial {
+                        let _ = storage.delete(partial).await;
+                    }
+                    report.fail_once(&name, describe(&e.source));
+                }
             }
+        }
 
-            Ok(report)
-        })
-    }
+        Ok(report)
+    })
 }
 
 /// 打开手表。接了好几台 MTP 设备时靠 `device::find_garmin` 认出手表，别把歌传进手机。
@@ -478,33 +497,40 @@ async fn ensure_folder(
 ///
 /// 不同固件摆的位置不一样：有的是 `GARMIN/Activity`，有的直接在根目录。
 /// 先认现成的，实在没有才创建，避免把文件丢进一个手表根本不看的地方。
-async fn ensure_activity_folder(storage: &Storage) -> Result<(ObjectHandle, String)> {
-    const NAMES: [&str; 3] = ["Activity", "Activities", "ACTIVITY"];
-
+async fn ensure_data_folder(
+    storage: &Storage,
+    names: &[&str],
+    create_as: &str,
+) -> Result<(ObjectHandle, String)> {
     if let Some(gid) = child_folder(storage, None, "GARMIN").await? {
-        for name in NAMES {
+        for name in names {
             if let Some(id) = child_folder(storage, Some(gid), name).await? {
                 return Ok((id, format!("GARMIN/{name}")));
             }
         }
         let id = storage
-            .create_folder(Some(gid), "Activity")
+            .create_folder(Some(gid), create_as)
             .await
-            .map_err(|e| anyhow!("无法在 GARMIN 下创建 Activity 目录: {}", describe(&e)))?;
-        return Ok((id, "GARMIN/Activity".into()));
+            .map_err(|e| anyhow!("无法在 GARMIN 下创建 {create_as} 目录: {}", describe(&e)))?;
+        return Ok((id, format!("GARMIN/{create_as}")));
     }
 
-    for name in NAMES {
+    for name in names {
         if let Some(id) = child_folder(storage, None, name).await? {
             return Ok((id, name.to_string()));
         }
     }
     let id = storage
-        .create_folder(None, "Activity")
+        .create_folder(None, create_as)
         .await
-        .map_err(|e| anyhow!("无法创建 Activity 目录: {}", describe(&e)))?;
-    Ok((id, "Activity".into()))
+        .map_err(|e| anyhow!("无法创建 {create_as} 目录: {}", describe(&e)))?;
+    Ok((id, create_as.into()))
 }
+
+/// 佳明官方 profile 里 workout 文件类型的 `Directory=Workouts`。
+/// 别名按固件大小写差异多列几个，找不到才创建 Workouts。
+const ACTIVITY_DIR_NAMES: &[&str] = &["Activity", "Activities", "ACTIVITY"];
+const WORKOUT_DIR_NAMES: &[&str] = &["Workouts", "Workout", "WORKOUTS"];
 
 /// 把本地文件读成一个字节流，交给 `mtp-rs` 分块发出去。
 /// 分块读是为了不把整首歌读进内存——有声书动辄几百兆。

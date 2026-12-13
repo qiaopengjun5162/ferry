@@ -22,6 +22,7 @@ mod encode;
 
 pub use decode::{parse_bytes, parse_path};
 pub use encode::encode;
+pub(crate) use encode::{Def, push_data, push_def};
 
 use chrono::{DateTime, TimeZone, Utc};
 
@@ -38,7 +39,8 @@ fn utc(secs: u32) -> Option<DateTime<Utc>> {
 }
 
 /// FIT 的 CRC-16（多项式 0x8005 反射形式，初值 0）。
-fn crc16(data: &[u8]) -> u16 {
+/// `pub(crate)`：workout 编译器也用同一份——CRC 写两遍就等于没测。
+pub(crate) fn crc16(data: &[u8]) -> u16 {
     let mut crc: u16 = 0;
     for &b in data {
         crc ^= u16::from(b);

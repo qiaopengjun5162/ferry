@@ -616,6 +616,51 @@ pub(crate) fn dispatch(
                 println!("没删掉的那几条还在 Connect 里，可以再跑一次。");
             }
         }
+        RunCmd::Brief {
+            paths,
+            samples,
+            max_splits,
+            out,
+        } => {
+            use ferry::activity::brief::{self, BriefOptions};
+            let opts = BriefOptions {
+                sample_every: samples.unwrap_or(0),
+                max_splits: max_splits.unwrap_or(20),
+            };
+            // 展开文件夹：复用的扫描入口，但不碰去重账本——喂回 AI 要看真实跑的，
+            // 传过的记录也该能再导出。
+            let scan = activity::scan_inputs(&paths);
+            let mut briefer = Vec::new();
+            for p in &scan.files {
+                match activity::parse_file(p) {
+                    Ok(acts) => briefer.extend(acts),
+                    Err(e) => eprintln!("跳过 {}：{e}", p.display()),
+                }
+            }
+            if briefer.is_empty() {
+                anyhow::bail!("没读到运动记录。给 GPX / TCX / FIT 文件或文件夹。");
+            }
+            let lines: Vec<String> = briefer
+                .iter()
+                .map(|a| {
+                    brief::to_json(&brief::brief(a, opts))
+                        .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+                })
+                .collect();
+            let text = if lines.len() == 1 {
+                lines[0].clone()
+            } else {
+                format!("[{}]", lines.join(","))
+            };
+            match out {
+                Some(p) => {
+                    std::fs::write(&p, format!("{text}\n"))
+                        .with_context(|| format!("写摘要失败：{}", p.display()))?;
+                    println!("写了 {} 条摘要到 {}", briefer.len(), p.display());
+                }
+                None => println!("{text}"),
+            }
+        }
         RunCmd::Status => {
             let ledger = RunLedger::load(RunLedger::default_path(state_dir));
             if ledger.is_empty() {
