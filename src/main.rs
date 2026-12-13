@@ -144,6 +144,18 @@ enum RunCmd {
         #[arg(long, value_name = "文件")]
         out: Option<PathBuf>,
     },
+    /// 把训练负荷算成确定的数（ACWR/CTL/ATL/VDOT），给 AI 当输入
+    Metrics {
+        /// GPX / TCX / FIT 文件或文件夹
+        #[arg(value_name = "路径", required = true)]
+        paths: Vec<PathBuf>,
+        /// 算到哪天为止（YYYY-MM-DD）；不写就用今天
+        #[arg(long, value_name = "日期")]
+        as_of: Option<String>,
+        /// 写到文件而不是屏幕
+        #[arg(long, value_name = "文件")]
+        out: Option<PathBuf>,
+    },
     /// 看一眼运动数据账本
     Status,
     /// 导不出文件时：把记录抄成清单，照着在 Connect 里手动录入

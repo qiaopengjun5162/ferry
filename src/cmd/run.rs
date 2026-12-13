@@ -661,6 +661,36 @@ pub(crate) fn dispatch(
                 None => println!("{text}"),
             }
         }
+        RunCmd::Metrics { paths, as_of, out } => {
+            use chrono::{NaiveDate, Utc};
+            let as_of = match as_of {
+                Some(text) => NaiveDate::parse_from_str(&text, "%Y-%m-%d")
+                    .map_err(|_| anyhow::anyhow!("日期写成 YYYY-MM-DD，例如 2026-12-13"))?,
+                None => Utc::now().date_naive(),
+            };
+            let scan = activity::scan_inputs(&paths);
+            let mut acts = Vec::new();
+            for p in &scan.files {
+                match activity::parse_file(p) {
+                    Ok(mut found) => acts.append(&mut found),
+                    Err(e) => eprintln!("跳过 {}：{e}", p.display()),
+                }
+            }
+            if acts.is_empty() {
+                anyhow::bail!("没读到运动记录。给 GPX / TCX / FIT 文件或文件夹。");
+            }
+            let report = ferry::coach::summarize(&acts, as_of);
+            let text =
+                ferry::coach::to_json(&report).map_err(|e| anyhow::anyhow!("整理指标失败：{e}"))?;
+            match out {
+                Some(p) => {
+                    std::fs::write(&p, format!("{text}\n"))
+                        .with_context(|| format!("写指标失败：{}", p.display()))?;
+                    println!("写了 {} 次运动的指标到 {}", report.activities, p.display());
+                }
+                None => println!("{text}"),
+            }
+        }
         RunCmd::Status => {
             let ledger = RunLedger::load(RunLedger::default_path(state_dir));
             if ledger.is_empty() {

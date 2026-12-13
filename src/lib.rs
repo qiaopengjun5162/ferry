@@ -16,6 +16,7 @@
 
 pub mod activity;
 pub mod cert;
+pub mod coach;
 pub mod config;
 pub mod connect;
 pub mod device;
