@@ -11,19 +11,50 @@
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次
 > 「仍要打开」，再双击一次就好。**只问这一次。**
 
-装完打开终端敲 `ferry --version`，看到 `ferry 0.3.0` 就成了。
+装完打开终端敲 `ferry --version`，看到 `ferry 0.3.1` 就成了。
 
 下面另一个文件 `ferry-*.tar.gz` 是给会用终端的人：解压后把 `ferry` 放进
 `~/.cargo/bin`。两个文件里的程序一模一样，**选一个就行，不用都下**。
 
+## [0.3.1] - 2026-12-21
+
+一句话：修掉「插上表却连不上」的根因，连接判定补上形式化验证，Workouts 真机写入验证通过。
+
+### 修了什么
+
+- **连接判定**：对照 libmtp 真机日志和 GarminSync 确认 `091e:50a1` 才是 Forerunner 265 的
+  MTP 模式，`091e:0003` 是 Garmin USB 模式（非 MTP）；`mtp-rs` 的端点布局兜底会把 `0003`
+  误判成 MTP，导致 `OpenSession` 卡 30 秒超时。现在 `device/attach.rs` 纯状态机跳过 `0003`
+  并最多等 5 秒让手表切到 `50a1`，等不到明确报错；单次传输超时缩到 8 秒，只对瞬时
+  `Disconnected` 重试一次。绝不打开 `0003`，也不会把歌传进同时插着的手机。
+- **运动计划真机验证**：在 Forerunner 265 上写入 225 字节 FIT workout，读回哈希一致；
+  拔线重启后在「训练 → 训练计划」看到计划名；测试计划已从手表清理（记录见
+  `docs/hardware-test.md`）。
+- **形式化验证**：Kani 5 条有界证明 + Lean 3 条全称定理（仅依赖 `propext`）+ 228 组
+  Lean↔Rust 对账 + `proof-honesty` 四方门禁（承诺↔证据↔源码↔文档台账，含 10 个必须能红的
+  负向样本）。`just formal-check` 一键复核；说明与诚实边界见 `docs/connection.md`、
+  `proofs/gaps.json`。
+
+### 装
+
+Release 提供 `ferry-0.3.1-arm64.pkg`（双击安装到 `/usr/local/bin`）和
+`ferry-0.3.1-arm64.tar.gz`（解压放进 `~/.cargo/bin`），也可源码安装。
+装完 `ferry --version` 应显示 `ferry 0.3.1`。
+
+### 质量
+
+- `just verify` 全绿（默认 + libmtp 退路两条配置 + proof-honesty 门禁）。
+- 新增 `src/device/attach.rs` 变异测试：23 个变异体 / 22 caught / 1 unviable / 0 missed。
+- 真表只读探测通过：Forerunner 265、剩余 4.61 GB、Music 102 / Podcasts 2。
+
 ## [0.3.0] - 2026-12-20
 
-一句话：训练计划能编成课表并已写入真表（Forerunner 265 验证通过）、跑后数据能在本地算成指标和摘要。
+一句话：训练计划能编成课表、跑后数据能在本地算成指标和摘要。
 
 ### 能做
 
 - **训练计划（Workouts）**：`ferry workout --example` 拿模板；`--dry-run` 只校验；
-  `--out plan.fit` 离线生成 FIT；`ferry workout plan.json` 写入手表 `Workouts`（2026-12-21 已在 Forerunner 265 上真机验证：拔线重启后「训练 → 训练计划」可见）。
+  `--out plan.fit` 离线生成 FIT；`ferry workout plan.json` 写入手表 `Workouts`（真机写入验证在 0.3.1 完成）。
 - **课表区间导出**：`ferry workout plan.json --format intervals` 输出可读的分段表。
 - **跑后指标**：`ferry run metrics <文件或目录> --as-of YYYY-MM-DD`，本地算 CTL / ATL / ACWR / VDOT，
   支持 GPX / TCX / FIT，`--out` 可写 JSON。
@@ -49,17 +80,9 @@
   `.cargo/mutants.toml` 写明等价原因与前提失效条件。
 - `tests/cli.rs` 为训练计划、跑后指标、跑后摘要、播放清单补了端到端用例。
 
-### 已知边界 / 真机记录
+### 已知边界 / 待验证（0.3.1 已处理）
 
-- **Workouts 写入已在 Forerunner 265 上验证通过（2026-12-21）**，记录见 `docs/hardware-test.md`。
-  测试计划（手表重命名为 `800m_x6_间歇_workout.fit`，225 字节）验证后已从手表删除。
-- **连接判定修正（2026-12-21）**：对照 libmtp 真机日志和 GarminSync 确认 `091e:50a1` 才是
-  Forerunner 265 的 MTP 模式，`091e:0003` 是 Garmin USB 模式（非 MTP）；`mtp-rs` 的端点布局
-  兜底会把 `0003` 误判成 MTP，导致 `OpenSession` 卡 30 秒超时。现在 `device/attach.rs` 纯状态机
-  跳过并最多等 5 秒让手表切到 `50a1`，等不到明确报错；单次传输超时缩到 8 秒，只对瞬时
-  `Disconnected` 重试一次。Kani 5 条有界证明 + Lean 3 条全称定理 + 228 组 Lean↔Rust 对账 +
-  proof-honesty 门禁（`just formal-check`），说明见 `docs/connection.md`；真实固件/IOKit 时序
-  不在证明范围（诚实边界登记在 `proofs/gaps.json`）。
+- **Workouts 实际写入 Forerunner 265 待真机验证**（0.3.1 已通过，见上）。
 - Ferry 不内置 LLM、不存对话；`run metrics` / `run brief` 只读本地文件、不联网。
 - `gui-prototype/`、`zkp-prototype/` 为独立 crate，不随主程序安装；ZKP 原型不能防作弊。
 
