@@ -216,15 +216,17 @@ mtp-detect | head -20
 ## 训练计划（Workouts）写入（真机验证通过，2026-12-21）
 
 **当前状态：通过。** 2026-12-21 在 Forerunner 265 上执行了写入，拔线重启后在「训练 → 训练计划」里看到「800m x6 间歇」。
-实测还遇到 MTP 会话不稳定（打开超时 / Disconnected，USB 描述符回落到 `091e:0003`；重插后可恢复），原因未定位，遇到时先解锁屏幕、重新插拔再试。写入命令返回成功但手表里看不到，仍按失败记录。
+实测中也遇到设备回落到 Garmin USB 模式（`091e:0003`，不是 MTP）；根因与连接卡住已定位并修复：
+`device/attach.rs` 纯状态机跳过 `0003`，最多等 5 秒让它切到 `091e:50a1`，等不到就明确报错，
+说明与形式化证据见 `docs/connection.md`。写入命令返回成功但手表里看不到，仍按失败记录。
 
 ### 设备与前置条件
 
 - 设备：Forerunner 265；能传数据的 USB 线。
 - 关闭 Garmin Express 和 Garmin Connect 桌面版；默认用纯 Rust 后端。
-- 早期记录：MTP 模式 USB PID 为 `091e:50a1`；`091e:0003` 曾对应充电态。
-  2026-12-21 复测发现 PID 不能单独作为判据：重插后 `0003` 状态下也曾可写入，
-  随后又会打开超时；以实际能否探测/写入为准，遇到超时就重插并解锁屏幕。
+- Forerunner 265 的 MTP 模式 USB PID 是 `091e:50a1`（interface 字符串 "MTP"，见 libmtp 真机日志）；
+  `091e:0003` 是 Garmin USB 模式，不是 MTP（见 GarminSync / BigHeart）。
+  Ferry 会跳过 `0003`，最多等 5 秒看它是否切到 `50a1`，等不到就明确报 Garmin USB 模式，不再卡 30 秒。
 - 只有走 libmtp 退路时才需要装带退路的版本（`just install-libmtp`）。
 
 ### 执行步骤
@@ -268,13 +270,16 @@ ferry workout plan.json
 - `ferry workout --example`、`--dry-run`、`--out plan.fit`：均 225 字节，文件头 `.FIT`。
 - `ferry workout plan.json`：退出码 0，输出「写进 GARMIN/Workouts」，并提示「文件已写进 GARMIN/Workouts，拔线后重启手表才会重新索引」。
 - 用户拔线重启后确认：「训练 → 训练计划」里出现「800m x6 间歇」。
-- 不稳定现象：写入后再次探测出现 `Disconnected` / `Timeout`，USB 描述符为 `091e:0003`；重新插拔后恢复。原因未定位。
-- 表上残留的测试计划文件名：`plan.ferry-workout.fit`。
+- 故障复现：设备曾回落到 Garmin USB 模式 `091e:0003`，此时打开 MTP 会出现
+  `Disconnected` / `Timeout`；已定位为 mtp-rs 端点猜测误判并修复（跳过/等待 `0003`），
+  详见 `docs/connection.md`。重插切回 `091e:50a1` 后恢复正常。
+- 手表把写入的文件重命名为 `800m_x6_间歇_workout.fit`（225 字节，与本地一致）；
+  验证后已从手表删除，原有 12 项训练计划未动。
 
 ### 结论记录表
 
 | 设备型号 | USB PID | 执行时间 | 执行人 | 实际现象 | 结论 |
 |---|---|---|---|---|---|
-| Forerunner 265 | 成功时未单独记录（前后为 `091e:0003`；见上方不稳定说明） | 2026-12-21 | 用户（操作/重启确认）+ AI（命令执行） | 写入回执 `GARMIN/Workouts/plan.ferry-workout.fit`（225 字节，读回哈希一致）；拔线重启后「训练 → 训练计划」可见「800m x6 间歇」 | 通过 |
+| Forerunner 265 | 写入时未单独记录；后续复测 MTP 为 `091e:50a1`，故障阶段曾回落 `091e:0003` | 2026-12-21 | 用户（操作/重启确认）+ AI（命令执行） | 写入回执 `GARMIN/Workouts/plan.ferry-workout.fit`（225 字节，读回哈希一致）；拔线重启后「训练 → 训练计划」可见「800m x6 间歇」；手表重命名文件已清理 | 通过 |
 
 > 结论只能是 `待验证` / `通过` / `失败`；未执行前保持 `待验证`，只有确认手表「训练 → 训练计划」可见后才可填 `通过`。

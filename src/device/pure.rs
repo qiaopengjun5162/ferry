@@ -11,9 +11,10 @@
 //! `mtp-rs` 是 async 的，而这个 trait 是同步的（上层是命令行，不需要并发）。桥接用
 //! `pollster::block_on`，每个方法体包一层 async 块，不引入运行时。
 
+use super::attach::{Candidate, OpenPlan, PlanError, plan_scan};
 use super::{
     BackHasher, MusicDevice, NoteBuffer, Readback, StorageFacts, UsbId, VS_LEDGER, VS_LOCAL,
-    describe_usb, find_garmin, hash_local_file, is_named_folder, judge_readback,
+    describe_usb, garmin_rank, hash_local_file, is_named_folder, judge_readback,
     pick_storage_index, should_delete, wanted_set,
 };
 use crate::activity::model::ActivityPushReport;
@@ -36,6 +37,16 @@ use std::pin::Pin;
 
 /// 分块大小。和 CLI 那边一致：太小 USB 来回次数多，太大了占内存。
 const CHUNK: usize = 256 * 1024;
+
+/// 打开 MTP 会话和每次 USB 传输的超时。`mtp-rs` 默认 30 秒，表卡住时太难等；
+/// 256KB 一块的传输 8 秒足够，失败时更快提示重插。
+const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// 只对立刻返回的 `Disconnected` 重试一次；`Timeout` 往往要等超时且重试救不回来。
+const OPEN_ATTEMPTS: usize = 2;
+const OPEN_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+/// 手表切到 MTP（`091e:50a1`）有时要几秒；最多等 5 秒，每 250ms 重新枚举。
+const GARMIN_READY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const GARMIN_READY_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 type ByteStream = Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>;
 
@@ -388,41 +399,118 @@ fn push_to_data_folder(
 
 /// 打开手表。接了好几台 MTP 设备时靠 `device::find_garmin` 认出手表，别把歌传进手机。
 fn open_device() -> Result<MtpDevice> {
-    let devices = MtpDevice::list_devices().context("读不到 USB 上的设备列表")?;
-    let ids: Vec<UsbId> = devices
-        .iter()
-        .map(|d| UsbId {
-            vendor_id: d.vendor_id,
-            product_id: d.product_id,
-            vendor: d.manufacturer.as_deref(),
-            product: d.product.as_deref(),
-        })
-        .collect();
+    let deadline = std::time::Instant::now() + GARMIN_READY_WAIT;
+    let mut waiting_garmin = false;
+    loop {
+        let time_left = std::time::Instant::now() < deadline;
+        let devices = match MtpDevice::list_devices() {
+            Ok(d) => d,
+            Err(_) if waiting_garmin && time_left => {
+                std::thread::sleep(GARMIN_READY_POLL);
+                continue;
+            }
+            Err(e) => return Err(e).context("读不到 USB 上的设备列表"),
+        };
 
-    let pick = &devices[pick_device(&ids, devices.len())?];
+        let ids: Vec<UsbId> = devices
+            .iter()
+            .map(|d| UsbId {
+                vendor_id: d.vendor_id,
+                product_id: d.product_id,
+                vendor: d.manufacturer.as_deref(),
+                product: d.product.as_deref(),
+            })
+            .collect();
+        let scan: Vec<Candidate> = devices
+            .iter()
+            .zip(&ids)
+            .map(|(d, id)| Candidate {
+                garmin_rank: garmin_rank(id),
+                product_id: d.product_id,
+                endpoint_guess_only: matches!(
+                    d.match_reason,
+                    mtp_rs::MtpMatchReason::OpenedDescriptorScan
+                ),
+            })
+            .collect();
 
-    let opened = pollster::block_on(async {
-        match open_by(pick.serial_number.as_deref(), pick.location_id) {
-            OpenBy::Serial(s) => MtpDevice::open_by_serial(s).await,
-            OpenBy::Location(l) => MtpDevice::open_by_location(l).await,
+        let plan = match plan_scan(&scan, waiting_garmin, time_left) {
+            Ok(plan) => plan,
+            Err(PlanError::NoDevice | PlanError::Ambiguous) => return Err(no_watch_error(&ids)),
+        };
+        match plan {
+            OpenPlan::WaitGarminMode => {
+                waiting_garmin = true;
+                std::thread::sleep(GARMIN_READY_POLL);
+            }
+            OpenPlan::GarminModeNotReady {
+                vendor_id,
+                product_id,
+            } => {
+                // `091e:0003` 是 Garmin USB 模式，不是 MTP。mtp-rs 按端点布局兜底
+                // 会把它误当成 MTP，`OpenSession` 一直等到超时；libmtp 的 Garmin
+                // 真机日志里 MTP 模式是 `091e:50a1` + interface 字符串 "MTP"。
+                anyhow::bail!(
+                    "电脑看到手表还在 Garmin USB 模式（{:04x}:{:04x}），MTP 还没就绪，打不开。\n\
+                     如果手表屏幕上显示的是 MTP，拔掉数据线等 2 秒再插紧；\
+                     否则请在手表上把 USB 模式设为「MTP / 媒体传输」。",
+                    vendor_id,
+                    product_id
+                );
+            }
+            OpenPlan::Open(idx) => {
+                let pick = &devices[idx];
+                let opened = open_with_retry(
+                    || {
+                        pollster::block_on(async {
+                            match open_by(pick.serial_number.as_deref(), pick.location_id) {
+                                OpenBy::Serial(s) => {
+                                    MtpDevice::builder()
+                                        .timeout(OPEN_TIMEOUT)
+                                        .open_by_serial(s)
+                                        .await
+                                }
+                                OpenBy::Location(l) => {
+                                    MtpDevice::builder()
+                                        .timeout(OPEN_TIMEOUT)
+                                        .open_by_location(l)
+                                        .await
+                                }
+                            }
+                        })
+                    },
+                    || std::thread::sleep(OPEN_RETRY_DELAY),
+                );
+                return opened.map_err(|e| anyhow!(describe(&e)));
+            }
         }
-    });
-    opened.map_err(|e| anyhow!(describe(&e)))
+    }
 }
 
-/// 从枚举到的设备里挑出手表的下标。`count` 是枚举到的设备总数。
-///
-/// 认不出厂商、但 USB 上只有一台设备——那就是它。两台以上又认不出来就报错：
-/// 猜错会把歌传进手机的存储里。这段判断不碰硬件，抽出来才测得动。
-fn pick_device(ids: &[UsbId<'_>], count: usize) -> Result<usize> {
-    match find_garmin(ids) {
-        Some(i) => Ok(i),
-        None if count == 1 => Ok(0),
-        None => {
-            let extra = describe_usb(ids).unwrap_or_default();
-            Err(anyhow!(
-                "没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}"
-            ))
+/// 没找到可打开的手表时给用户的提示；认不出手表时把看到的设备列出来。
+fn no_watch_error(ids: &[UsbId<'_>]) -> anyhow::Error {
+    let extra = describe_usb(ids).unwrap_or_default();
+    anyhow!("没连上手表。请确认：数据线已连、手表处于 MTP 模式（如果屏幕弹「允许」就点它）{extra}")
+}
+
+/// 只对瞬时断开重试一次；没设备、被占用、权限拒绝、超时再试也一样，直接报。
+fn should_retry_open(e: &mtp_rs::Error) -> bool {
+    matches!(e, mtp_rs::Error::Disconnected)
+}
+
+/// 有上限地重试打开 MTP 会话：每次失败后先 `wait` 再试；用尽后把最后一次
+/// 错误原样交回去，不吞掉原因。
+fn open_with_retry<T>(
+    mut attempt_open: impl FnMut() -> std::result::Result<T, mtp_rs::Error>,
+    mut wait: impl FnMut(),
+) -> std::result::Result<T, mtp_rs::Error> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match attempt_open() {
+            Ok(device) => return Ok(device),
+            Err(e) if should_retry_open(&e) && attempt < OPEN_ATTEMPTS => wait(),
+            Err(e) => return Err(e),
         }
     }
 }
@@ -596,10 +684,8 @@ fn describe(e: &mtp_rs::Error) -> String {
             "手表被别的程序占着。关掉佳明 Express、访达窗口或 Android File Transfer 再试".into()
         }
         mtp_rs::Error::PermissionDenied => "系统不允许访问这个 USB 设备（权限问题）".into(),
-        mtp_rs::Error::Timeout => {
-            "手表没回应。先看表是不是锁屏了（解锁后在弹窗里点「允许」）".into()
-        }
-        mtp_rs::Error::Disconnected => "手表断开了，检查一下线".into(),
+        mtp_rs::Error::Timeout => "手表没回应。先解锁屏幕；还不行就拔掉数据线重插".into(),
+        mtp_rs::Error::Disconnected => "手表断开了，拔掉数据线重插".into(),
         mtp_rs::Error::StorageFull => "手表空间不够了".into(),
         mtp_rs::Error::AccessDenied => "手表拒绝了这次写入（存储可能是只读的）".into(),
         mtp_rs::Error::Unsupported => "这块手表不支持这个操作".into(),
@@ -730,11 +816,12 @@ mod tests {
     #[test]
     fn 每种错误都说人话且指出去哪解决() {
         // 命令行用户看到的是这一句，不是 `Timeout` 那个词。
-        assert!(describe(&mtp_rs::Error::Timeout).contains("锁屏"));
+        assert!(describe(&mtp_rs::Error::Timeout).contains("重插"));
         assert!(describe(&mtp_rs::Error::ExclusiveAccess).contains("Express"));
         assert!(describe(&mtp_rs::Error::NoDevice).contains("MTP"));
         assert!(describe(&mtp_rs::Error::StorageFull).contains("空间"));
         assert!(describe(&mtp_rs::Error::Disconnected).contains("线"));
+        assert!(describe(&mtp_rs::Error::Disconnected).contains("重插"));
         assert!(describe(&mtp_rs::Error::AccessDenied).contains("只读"));
         assert!(describe(&mtp_rs::Error::PermissionDenied).contains("USB"));
         assert!(describe(&mtp_rs::Error::Unsupported).contains("不支持"));
@@ -746,6 +833,73 @@ mod tests {
         assert_eq!(
             describe(&mtp_rs::Error::Cancelled),
             mtp_rs::Error::Cancelled.to_string()
+        );
+    }
+
+    #[test]
+    fn 只有瞬时断开才重试() {
+        assert!(should_retry_open(&mtp_rs::Error::Disconnected));
+        assert!(!should_retry_open(&mtp_rs::Error::Timeout));
+        assert!(!should_retry_open(&mtp_rs::Error::NoDevice));
+        assert!(!should_retry_open(&mtp_rs::Error::ExclusiveAccess));
+        assert!(!should_retry_open(&mtp_rs::Error::PermissionDenied));
+    }
+
+    #[test]
+    fn 瞬时断开重试后能打开() {
+        let mut calls = 0;
+        let mut waits = 0;
+        let result: std::result::Result<u8, mtp_rs::Error> = open_with_retry(
+            || {
+                calls += 1;
+                if calls < OPEN_ATTEMPTS {
+                    Err(mtp_rs::Error::Disconnected)
+                } else {
+                    Ok(42)
+                }
+            },
+            || waits += 1,
+        );
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(calls, OPEN_ATTEMPTS);
+        assert_eq!(waits, OPEN_ATTEMPTS - 1);
+    }
+
+    #[test]
+    fn 重试用尽后把最后一次错误交回去() {
+        let mut calls = 0;
+        let mut waits = 0;
+        let result: std::result::Result<u8, mtp_rs::Error> = open_with_retry(
+            || {
+                calls += 1;
+                Err(mtp_rs::Error::Disconnected)
+            },
+            || waits += 1,
+        );
+        assert_eq!(calls, OPEN_ATTEMPTS);
+        assert_eq!(waits, OPEN_ATTEMPTS - 1);
+        assert!(matches!(result, Err(mtp_rs::Error::Disconnected)));
+    }
+
+    #[test]
+    fn 超时和非瞬时错误一次都不重试() {
+        fn attempt_once(open: fn() -> mtp_rs::Error) -> (usize, usize, bool) {
+            let mut calls = 0;
+            let mut waits = 0;
+            let result: std::result::Result<u8, mtp_rs::Error> = open_with_retry(
+                || {
+                    calls += 1;
+                    Err(open())
+                },
+                || waits += 1,
+            );
+            (calls, waits, result.is_err())
+        }
+        assert_eq!(attempt_once(|| mtp_rs::Error::Timeout), (1, 0, true));
+        assert_eq!(attempt_once(|| mtp_rs::Error::NoDevice), (1, 0, true));
+        assert_eq!(
+            attempt_once(|| mtp_rs::Error::ExclusiveAccess),
+            (1, 0, true)
         );
     }
 
@@ -765,13 +919,14 @@ mod tests {
             usb(0x04e8, 0x6860, Some("Samsung"), Some("Galaxy S21")),
             usb(0x091e, 0x0003, Some("Garmin"), Some("Forerunner 955")),
         ];
-        assert_eq!(pick_device(&ids, 2).unwrap(), 1);
+        let idx =
+            crate::device::attach::pick_index(crate::device::find_garmin(&ids), ids.len()).unwrap();
+        assert_eq!(idx, 1);
     }
 
     #[test]
     fn 认不出厂商但只有一台设备就用它() {
-        let ids = [usb(0x1234, 0x5678, None, None)];
-        assert_eq!(pick_device(&ids, 1).unwrap(), 0);
+        assert_eq!(crate::device::attach::pick_index(None, 1).unwrap(), 0);
     }
 
     #[test]
@@ -781,7 +936,11 @@ mod tests {
             usb(0x04e8, 0x6860, Some("Samsung"), Some("Galaxy S21")),
             usb(0x18d1, 0x4ee1, Some("Google"), Some("Pixel 7")),
         ];
-        let err = pick_device(&ids, 2).unwrap_err().to_string();
+        assert_eq!(
+            crate::device::attach::pick_index(None, 2),
+            Err(PlanError::Ambiguous)
+        );
+        let err = no_watch_error(&ids).to_string();
         assert!(err.contains("没连上手表"), "{err}");
         assert!(
             err.contains("Galaxy S21") && err.contains("Pixel 7"),
@@ -791,7 +950,11 @@ mod tests {
 
     #[test]
     fn 一台也没插时不念设备清单() {
-        let err = pick_device(&[], 0).unwrap_err().to_string();
+        assert_eq!(
+            crate::device::attach::pick_index(None, 0),
+            Err(PlanError::NoDevice)
+        );
+        let err = no_watch_error(&[]).to_string();
         assert!(err.contains("MTP"), "{err}");
         assert!(
             !err.contains("USB 上有这些设备"),

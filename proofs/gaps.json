@@ -1,0 +1,23 @@
+{
+  "allowed_core_axioms": ["propext", "Classical.choice", "Quot.sound"],
+  "gaps": [
+    {
+      "id": "G1",
+      "scope": "hardware",
+      "statement": "真实 Garmin 固件、USB 线材与 macOS IOKit 的枚举时序/会话稳定性不在 Kani 或 Lean 证明范围内；证明只覆盖纯连接决策逻辑。",
+      "mitigation": "遇到 091e:0003（Garmin USB 模式）只等待最多 5 秒后明确报错，绝不打开；真机验证记录见 docs/hardware-test.md。"
+    },
+    {
+      "id": "G2",
+      "scope": "bounded",
+      "statement": "Kani 的设备列表上限是符号化的 2～3 台；Garmin 优先选择（认出 Garmin 时只打开 Garmin）在 Kani ≤2 台符号域与 228 组 Lean/Rust 对账中成立，未写成 Lean 对任意列表的全称定理（Lean 全称只覆盖 opened_never_garmin_mode 等 3 条）。",
+      "mitigation": "Kani 有界模型检查 + Lean 全称定理 + 228 组对账 + Rust 穷举测试四层互补；列表长度扩大时可调整 harness/harness 预算重跑。"
+    },
+    {
+      "id": "G3",
+      "scope": "timing",
+      "statement": "真实时间等待循环（5 秒预算、每 250ms 重新枚举）没有在 Kani/Lean 中建模；证明的是 plan_scan 在 waiting/time_left 两个抽象布尔参数下的决策。",
+      "mitigation": "生产循环固定常量并有单元测试覆盖布尔边界；硬件掉线只能靠真机验证，不宣称时序已形式化证明。"
+    }
+  ]
+}

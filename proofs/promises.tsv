@@ -1,0 +1,8 @@
+id	level	status	promise	evidence
+C1	kernel	PROVED	plan_scan 永不把 Garmin USB 模式（091e:0003 或仅端点猜测）作为 Open 返回	K1,L1,T01,T04,T05,P01
+C2	kernel	PROVED	认出 Garmin 时只打开 Garmin（绝不打开手机/其他设备）；打开的设备一定不是 Garmin USB 模式（Kani ≤2 台符号域 + 穷举）	K1,T01,P01
+C3	kernel	PROVED	认不出 Garmin 且设备多于一台时必报 Ambiguous，绝不猜；单台设备则打开它	K2,K5,T01,P01
+C4	kernel	PROVED	Garmin USB 模式：等待预算内只 WaitGarminMode，耗尽明确报 GarminModeNotReady；等待中空列表预算内继续等、耗尽报 NoDevice	K3,K4,L2,L3,T01,T06,P01
+C5	kernel	TESTED	打开会话只对 Disconnected 重试一次；Timeout/NoDevice/ExclusiveAccess/权限拒绝不重试；单次传输超时 8 秒	T02,T03
+C6	hardware	TESTED	Forerunner 265 真机：workout 写入 225 字节读回一致、拔线重启手表可见、测试计划已清理（人工验证，非 CI 自动化）	M01
+C7	boundary	HEURISTIC	真实 Garmin 固件/macOS IOKit 枚举时序与 MTP 会话稳定性不在 Kani/Lean 证明范围，只由保守等待与真机验证兜底	M01

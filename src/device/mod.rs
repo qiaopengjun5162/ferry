@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 // libmtp 后端默认不编：它是显式退路，不是默认路径。开 feature 才有。
+pub(crate) mod attach;
 #[cfg(feature = "libmtp")]
 pub mod libmtp;
 pub mod pure;
@@ -206,7 +207,7 @@ pub trait MusicDevice: Send + Sync {
 
 /// 佳明的 USB 厂商号。接了好几台 MTP 设备时靠它认出手表——
 /// 不能「打开第一台」，那可能是一台手机。
-pub(crate) const GARMIN_VID: u16 = 0x091E;
+pub(crate) use attach::GARMIN_VID;
 
 /// USB 上看到的一台设备，只留挑选要用的几项。
 /// 两个后端各自把自己的结构映射过来，挑的规矩只有这里一份。
@@ -218,21 +219,27 @@ pub(crate) struct UsbId<'a> {
     pub product: Option<&'a str>,
 }
 
+/// 每个设备按什么依据认成 Garmin（优先级从高到低）。
+pub(crate) fn garmin_rank(d: &UsbId<'_>) -> Option<attach::GarminRank> {
+    if d.vendor_id == GARMIN_VID {
+        Some(attach::GarminRank::VendorId)
+    } else if d.vendor.is_some_and(|v| v.eq_ignore_ascii_case("garmin")) {
+        Some(attach::GarminRank::VendorName)
+    } else if d
+        .product
+        .is_some_and(|p| p.to_ascii_lowercase().contains("garmin"))
+    {
+        Some(attach::GarminRank::ProductName)
+    } else {
+        None
+    }
+}
+
 /// 哪一台是手表。先按厂商号，再按厂商名，最后看产品名里有没有 garmin。
 /// 找不到就返回 `None`——宁可报「没找到」，也不猜。
+#[cfg(any(feature = "libmtp", test))]
 pub(crate) fn find_garmin(list: &[UsbId<'_>]) -> Option<usize> {
-    list.iter()
-        .position(|d| d.vendor_id == GARMIN_VID)
-        .or_else(|| {
-            list.iter()
-                .position(|d| d.vendor.is_some_and(|v| v.eq_ignore_ascii_case("garmin")))
-        })
-        .or_else(|| {
-            list.iter().position(|d| {
-                d.product
-                    .is_some_and(|p| p.to_ascii_lowercase().contains("garmin"))
-            })
-        })
+    attach::find_garmin_ranked(list.iter().map(garmin_rank))
 }
 
 /// 认不出手表时给用户看的清单。空列表返回 `None`——没插东西就别念一串空话。

@@ -265,7 +265,7 @@ ferry workout plan.json                    # 写进手表 Workouts（要插表�
 
 - 写入前先用 `--out` 离线生成一遍，确认计划能编出 FIT；再按「插表」一节把表切到 MTP 模式。
 - 这一步已在 Forerunner 265 上验证：屏幕说成功之后，拔线重启在手表「训练 → 训练计划」里亲眼看到了计划名。屏幕说成功但重启后看不到，仍按失败算。
-- 传不进去先检查表是否能被实际探测到（MTP 会话不稳定，遇到打开超时就解锁屏幕、重插数据线再试；USB PID 不能单独作为判据），再来是重启手表；最后才试 `FERRY_MTP_BACKEND=libmtp ferry workout plan.json`（需装带 libmtp 退路的版本）。
+- 传不进去先确认手表是 MTP 模式（USB 为 `091e:50a1`；`091e:0003` 是 Garmin USB 模式，不是 MTP，Ferry 会最多等 5 秒再明确报错），再检查数据线/口、重启手表；最后才试 `FERRY_MTP_BACKEND=libmtp ferry workout plan.json`（需装带 libmtp 退路的版本）。
 
 ## 跑后数据：把运动算成指标和摘要
 
@@ -324,7 +324,7 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 - 不伪造设备记录。不做「重放轨迹在表上生成一场马拉松」——那会污染训练负荷和 PR。
 - 官方接口只读就只读。写活动的通道是非官方的，失败时一定退回到「生成清单、人手填」。
 - 不做订阅、不做 SaaS。
-- 训练计划由你自己写或由外部 AI 生成；Ferry 只负责校验、编译 FIT 和送进手表，**不内置 LLM、不存对话**；写入 Workouts 已在 Forerunner 265 上验证（2026-12-21），MTP 会话偶有不稳定，详见 `docs/hardware-test.md`。
+- 训练计划由你自己写或由外部 AI 生成；Ferry 只负责校验、编译 FIT 和送进手表，**不内置 LLM、不存对话**；写入 Workouts 已在 Forerunner 265 上验证（2026-12-21）；连接判定按 `libmtp` / `GarminSync` 的 Garmin USB 模式事实做成纯状态机，并有 Kani、Lean 与穷举证据（见 [docs/connection.md](docs/connection.md)）。
 - `run metrics` / `run brief` 只在本地读文件并计算，不联网、不上传；指标是给外部 AI 或自己看的原料，不构成训练或医疗建议。
 - `gui-prototype/`、`zkp-prototype/` 是独立 crate，不进入主程序依赖；ZKP 原型只证明计算完整性、**不能防作弊**；Lean 4 证明位于外部仓库，本仓库只引用路径与定理数量。
 
@@ -380,6 +380,11 @@ just clean-help   # 看全部命令
 
 `just bench-fit` 是给「这次改完更快了吗」用的：同一份 5 万点 FIT 反复解码，
 输出中位和最快耗时。**同一份代码连跑两次能差 8%**，差得比这小的改动就别报百分比了。
+
+连接判定另有三层形式化证据：`just formal-check` 跑 Lean 独立规格与全称定理
+（`formal/connection/`）、Kani 有界模型检查（`proofs/connection_kani.rs`）、228 组
+Lean↔Rust 对账，以及 `proof-honesty` 四方核对门禁（承诺 ↔ 证据 ↔ 源码 ↔ 文档台账，
+含 10 个必须能红的负向样本）。说明和诚实边界见 [docs/connection.md](docs/connection.md)。
 
 libmtp 退路要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的
 pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编译根本不碰它们。

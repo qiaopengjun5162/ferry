@@ -52,8 +52,14 @@
 ### 已知边界 / 真机记录
 
 - **Workouts 写入已在 Forerunner 265 上验证通过（2026-12-21）**，记录见 `docs/hardware-test.md`。
-  实测时 MTP 会话不稳定：打开会话偶发 Disconnected / Timeout，USB 描述符回落到 `091e:0003`，
-  重新插拔后可恢复；原因未定位，USB PID 不能单独作为判据。表上残留测试计划 `plan.ferry-workout.fit`，可按需删除。
+  测试计划（手表重命名为 `800m_x6_间歇_workout.fit`，225 字节）验证后已从手表删除。
+- **连接判定修正（2026-12-21）**：对照 libmtp 真机日志和 GarminSync 确认 `091e:50a1` 才是
+  Forerunner 265 的 MTP 模式，`091e:0003` 是 Garmin USB 模式（非 MTP）；`mtp-rs` 的端点布局
+  兜底会把 `0003` 误判成 MTP，导致 `OpenSession` 卡 30 秒超时。现在 `device/attach.rs` 纯状态机
+  跳过并最多等 5 秒让手表切到 `50a1`，等不到明确报错；单次传输超时缩到 8 秒，只对瞬时
+  `Disconnected` 重试一次。Kani 5 条有界证明 + Lean 3 条全称定理 + 228 组 Lean↔Rust 对账 +
+  proof-honesty 门禁（`just formal-check`），说明见 `docs/connection.md`；真实固件/IOKit 时序
+  不在证明范围（诚实边界登记在 `proofs/gaps.json`）。
 - Ferry 不内置 LLM、不存对话；`run metrics` / `run brief` 只读本地文件、不联网。
 - `gui-prototype/`、`zkp-prototype/` 为独立 crate，不随主程序安装；ZKP 原型不能防作弊。
 

@@ -1,0 +1,17 @@
+id	kind	ref	file	count	statement
+K1	kani	proof_open_never_garmin_usb_mode_and_never_phone	proofs/connection_kani.rs	-	Kani（≤2 台符号设备）：Open(i) 不越界、非 Garmin USB 模式；认出 Garmin 时只打开 Garmin
+K2	kani	proof_ambiguous_unrecognized_never_opens	proofs/connection_kani.rs	-	Kani（2..=3 台符号设备）：没有 Garmin 且多于一台必报 Ambiguous
+K3	kani	proof_garmin_usb_mode_waits_then_reports_never_opens	proofs/connection_kani.rs	-	Kani：Garmin USB 模式在预算内 Wait、耗尽报 notReady，绝不 Open
+K4	kani	proof_wait_survives_empty_list_until_budget_exhausted	proofs/connection_kani.rs	-	Kani：等待中空列表预算内 Wait、耗尽 NoDevice
+K5	kani	proof_single_ready_device_opens	proofs/connection_kani.rs	-	Kani：单台非 Garmin USB 模式设备必打开
+L1	lean	opened_never_garmin_mode	formal/connection/ConnectionSpec.lean	-	Lean 全称：planScan 返回 opened i ⇒ i 指向设备不是 Garmin USB 模式（公理仅 propext）
+L2	lean	single_garmin_usb_waits_or_reports	formal/connection/ConnectionSpec.lean	-	Lean 全称：单台 Garmin USB 模式设备，预算内 Wait / 耗尽 notReady（公理仅 propext）
+L3	lean	empty_list_wait_or_no_device	formal/connection/ConnectionSpec.lean	-	Lean 全称：空列表等待预算内 Wait，否则 NoDevice（公理仅 propext）
+P01	parity	connection_parity	formal/connection/parity_table.csv	228	Lean 独立规格 ↔ Rust plan_scan 穷举对账：228 组组合逐行一致（CSV 由 lake exe parity 生成）
+T01	test	连接决策状态机穷举所有设备组合	src/device/attach.rs	-	Rust 穷举设备组合：不打开 Garmin USB 模式、有表只开表、多台未知报错
+T02	test	只有瞬时断开才重试	src/device/pure.rs	-	打开会话只对 Disconnected 重试；Timeout/NoDevice/ExclusiveAccess 不重试
+T03	test	超时和非瞬时错误一次都不重试	src/device/pure.rs	-	确认只重试一次，进一步钉死重试范围
+T04	test	lean独立规格与rust实现逐组合对账	src/device/attach.rs	-	Rust 测试逐行用 plan_scan 重算 parity_table.csv 并比对 Lean 输出，要求恰好 228 组
+T05	test	garmin_usb_mode不是mtp就绪	src/device/attach.rs	-	0003 / 端点猜测 Garmin 判为未就绪；50a1 有可靠 MTP 证据才就绪
+T06	test	等待期间从garmin_usb切到mtp后自动打开	src/device/attach.rs	-	等待期间 0003 → 空窗 → 50a1 能自动打开；预算耗尽报 notReady
+M01	manual	训练计划（Workouts）写入（真机验证通过，2026-12-21）	docs/hardware-test.md	-	Forerunner 265 真机写入 225 字节 FIT、读回一致、重启后手表可见、测试计划已清理（非 CI 自动化）

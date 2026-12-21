@@ -67,9 +67,9 @@ lint-libmtp:
 test-libmtp:
     cargo test {{ cargo_flags }} --features libmtp
 
-# verify: 提交前跑这一条 = 格式 + 两条配置各自编译/lint/测试
+# verify: 提交前跑这一条 = 格式 + 两条配置各自编译/lint/测试 + 证明诚实门禁
 # 默认（纯 Rust，零系统依赖）+ libmtp（显式退路）。两条都绿才算绿。
-verify: fmt-check check lint test check-libmtp lint-libmtp test-libmtp
+verify: fmt-check check lint test check-libmtp lint-libmtp test-libmtp proof-honesty
     @echo "全部通过：默认 + libmtp 退路两条配置。"
 
 # release: 发布版编译
@@ -105,6 +105,45 @@ shortcut:
 # 已判定等价的变异写在 .cargo/mutants.toml，跑完剩下的每一条都该有说法。
 mutants:
     cargo mutants --jobs 4 {{ if FEATURES == "" { "" } else { "--features " + FEATURES } }} {{ if FILE == "" { "" } else { "--file " + FILE } }}
+
+# kani: 连接状态机 Kani 有界模型检查（逐条隔离；结果绑源码 sha256 写 proofs/kani_results.tsv）
+kani:
+    bash scripts/kani.sh
+# kani-force: 忽略已有 PASS 记录，全部重跑
+kani-force:
+    bash scripts/kani.sh --force
+
+# lean-build: 编译 Lean 独立规格 + 全称定理，并核对 #print axioms 与 axioms.txt 一致
+lean-build:
+    #!/usr/bin/env sh
+    set -eu
+    cd formal/connection
+    lake build
+    tmp=$(mktemp)
+    trap 'rm -f "$tmp"' EXIT
+    printf 'import ConnectionSpec\n#print axioms Ferry.Connection.opened_never_garmin_mode\n#print axioms Ferry.Connection.single_garmin_usb_waits_or_reports\n#print axioms Ferry.Connection.empty_list_wait_or_no_device\n' | lake env lean --stdin > "$tmp"
+    diff -u axioms.txt "$tmp"
+
+# parity-table: 从 Lean 独立规格重新生成 228 组对账表（成功才覆盖旧表）
+parity-table:
+    #!/usr/bin/env sh
+    set -eu
+    cd formal/connection
+    tmp=$(mktemp)
+    trap 'rm -f "$tmp"' EXIT
+    lake exe parity > "$tmp"
+    mv "$tmp" parity_table.csv
+
+# proof-honesty: 承诺 ↔ 证据 ↔ 源码 ↔ 文档台账 四方核对（含 10 个负向样本必须能红）
+proof-honesty:
+    cargo test {{ cargo_flags }} --test proof_honesty
+
+# proof-status: 从 proofs/promises.tsv + ledger.tsv 重新生成 docs/connection.md 的台账块
+proof-status:
+    FERRY_PROOF_WRITE=1 cargo test {{ cargo_flags }} --test proof_honesty -- --exact 证明诚实门禁
+
+# formal-check: 形式化层本机全量复核（Lean 编译 + Kani + proof-honesty）
+formal-check: lean-build kani proof-honesty
 
 # bench-fit: FIT 解码基准（默认 5 万点；N=200000 加量）。改解码逻辑前后各跑一次对比
 bench-fit:

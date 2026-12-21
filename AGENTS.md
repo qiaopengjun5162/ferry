@@ -60,13 +60,15 @@ clone 下来一条 `just install` 就能装。**但退路不能因此腐化**：
 要装带退路的版本用 `just install-libmtp`（先 `brew install libmtp`），
 运行时照旧 `FERRY_MTP_BACKEND=libmtp`。没编退路却设了该变量会安全退回 pure。
 
-佳明表的 **USB PID 与 MTP 状态不是一一对应**（2026-12-21 真机复测修正）：早期
-记录说 `091e:0003` 是充电态（MTP 起不来，libusb 报 pipe stalled）、`091e:50a1` 才是
-Forerunner 265 的 MTP 模式；但 2026-12-21 写入 Workouts 前后实测：重插后 `mtp-rs`
-能正常打开并写入，之后设备又回落到 `091e:0003`，打开会话报 `Disconnected` / `Timeout`，
-重新插拔后可恢复。所以**别单凭 PID 判断 MTP 能不能用**，以 `ferry` / 纯后端能否实际
-打开为准；也别把 `bDeviceClass=255` 当标准判据（佳明自定义 MTP 就是 255，踩过）。
-这种不稳定现象原因尚未定位；遇到超时就解锁屏幕、重插数据线再试。
+佳明表的 **USB 模式看 PID**（2026-12-21 对照 libmtp 真机日志与 GarminSync 确认）：
+- `091e:50a1` = Forerunner 265 的 MTP 模式（interface 字符串 "MTP"、`bDeviceClass=0`）；
+- `091e:0003` = Garmin USB 模式（不是 MTP）。`mtp-rs` 会按端点布局把它猜成 MTP，
+  `OpenSession` 卡到 30 秒超时；**不能直接拿 `list_devices()` 的结果就去打开**。
+  也别把 `bDeviceClass=255` 当标准判据（佳明自定义 MTP 就是 255，踩过）。
+连接判定在 `src/device/attach.rs`（纯函数状态机）：看到 `0003` 或 Garmin 只是端点
+猜测时先等最多 5 秒（每 250ms 重枚举），等到 `50a1` 再开，等不到就明确报 Garmin USB
+模式，绝不打开。`just formal-check` 跑 Kani + Lean 独立规格 + 228 组对账 + proof-honesty
+门禁；证据台账在 `proofs/`，说明见 `docs/connection.md`。
 
 纯 Rust 那份用 `pollster::block_on` 把 async 的 mtp-rs 桥成同步（上层是命令行，
 不需要并发），别为此引入 tokio。另外 mtp-rs 的 `upload` 要的是
@@ -97,6 +99,9 @@ Forerunner 265 的 MTP 模式；但 2026-12-21 写入 Workouts 前后实测：�
   和 `ferry <东西>` 一模一样。改交互时两边一起想，否则迟早说法不一致。
 - 交互只在真终端里做（`stdin().is_terminal()`）。管道、脚本、CI 里必须能无声跑完，
   绝不能卡在等输入上。
+- **结果不确定的动作不自动重试**（借自 qintopia-agent-os）：打开会话可以重试一次瞬时
+  的 `Disconnected`，但写歌/写课表/删记录一旦回执不明，绝不自作主张重播；把不确定
+  状态原样告诉用户下一步。
 
 ## 开发流程
 
