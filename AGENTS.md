@@ -60,9 +60,13 @@ clone 下来一条 `just install` 就能装。**但退路不能因此腐化**：
 要装带退路的版本用 `just install-libmtp`（先 `brew install libmtp`），
 运行时照旧 `FERRY_MTP_BACKEND=libmtp`。没编退路却设了该变量会安全退回 pure。
 
-佳明表的 **PID 会变**：`091e:0003` 是充电态（MTP 起不来，libusb 报 pipe stalled），
-`091e:50a1` 才是 Forerunner 265 的 MTP 模式。判断表有没有进 MTP 看 PID，别看
-`bDeviceClass`（佳明自定义 MTP 是 255，标准 USB 类号判据在这里不成立，踩过）。
+佳明表的 **USB PID 与 MTP 状态不是一一对应**（2026-12-21 真机复测修正）：早期
+记录说 `091e:0003` 是充电态（MTP 起不来，libusb 报 pipe stalled）、`091e:50a1` 才是
+Forerunner 265 的 MTP 模式；但 2026-12-21 写入 Workouts 前后实测：重插后 `mtp-rs`
+能正常打开并写入，之后设备又回落到 `091e:0003`，打开会话报 `Disconnected` / `Timeout`，
+重新插拔后可恢复。所以**别单凭 PID 判断 MTP 能不能用**，以 `ferry` / 纯后端能否实际
+打开为准；也别把 `bDeviceClass=255` 当标准判据（佳明自定义 MTP 就是 255，踩过）。
+这种不稳定现象原因尚未定位；遇到超时就解锁屏幕、重插数据线再试。
 
 纯 Rust 那份用 `pollster::block_on` 把 async 的 mtp-rs 桥成同步（上层是命令行，
 不需要并发），别为此引入 tokio。另外 mtp-rs 的 `upload` 要的是

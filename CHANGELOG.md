@@ -18,12 +18,12 @@
 
 ## [0.3.0] - 2026-12-20
 
-一句话：训练计划能编成课表、跑后数据能在本地算成指标和摘要；真机写入待验证。
+一句话：训练计划能编成课表并已写入真表（Forerunner 265 验证通过）、跑后数据能在本地算成指标和摘要。
 
 ### 能做
 
 - **训练计划（Workouts）**：`ferry workout --example` 拿模板；`--dry-run` 只校验；
-  `--out plan.fit` 离线生成 FIT；`ferry workout plan.json` 写入手表 `Workouts`（**待真机验证**）。
+  `--out plan.fit` 离线生成 FIT；`ferry workout plan.json` 写入手表 `Workouts`（2026-12-21 已在 Forerunner 265 上真机验证：拔线重启后「训练 → 训练计划」可见）。
 - **课表区间导出**：`ferry workout plan.json --format intervals` 输出可读的分段表。
 - **跑后指标**：`ferry run metrics <文件或目录> --as-of YYYY-MM-DD`，本地算 CTL / ATL / ACWR / VDOT，
   支持 GPX / TCX / FIT，`--out` 可写 JSON。
@@ -49,10 +49,11 @@
   `.cargo/mutants.toml` 写明等价原因与前提失效条件。
 - `tests/cli.rs` 为训练计划、跑后指标、跑后摘要、播放清单补了端到端用例。
 
-### 已知边界 / 待验证
+### 已知边界 / 真机记录
 
-- **Workouts 实际写入 Forerunner 265 待真机验证**，清单见 `docs/hardware-test.md`；
-  验证前请先用 `--out` 离线生成确认。
+- **Workouts 写入已在 Forerunner 265 上验证通过（2026-12-21）**，记录见 `docs/hardware-test.md`。
+  实测时 MTP 会话不稳定：打开会话偶发 Disconnected / Timeout，USB 描述符回落到 `091e:0003`，
+  重新插拔后可恢复；原因未定位，USB PID 不能单独作为判据。表上残留测试计划 `plan.ferry-workout.fit`，可按需删除。
 - Ferry 不内置 LLM、不存对话；`run metrics` / `run brief` 只读本地文件、不联网。
 - `gui-prototype/`、`zkp-prototype/` 为独立 crate，不随主程序安装；ZKP 原型不能防作弊。
 

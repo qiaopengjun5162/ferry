@@ -229,7 +229,7 @@ ferry run rm 667520585 --yes    # 备份详情后删掉
 
 歌、跑步记录、成绩单之外，训练计划和跑后数据也能走本地这一侧——见下面「训练计划」「跑后数据」两节。
 
-## 训练计划：写一份课表，送进手表（写入待真机验证）
+## 训练计划：写一份课表，送进手表（已在 Forerunner 265 真机验证）
 
 把一份结构化计划（JSON）编译成 FIT workout，送进手表的 `Workouts` 目录，在表上「训练 → 训练计划」里执行。计划由你自己写或外部 AI 生成，Ferry 只负责校验、编译和写入——**不内置 LLM，也不存对话**。
 
@@ -259,13 +259,13 @@ ferry workout plan.json                    # 写进手表 Workouts（要插表�
 
 - `--dry-run`：`--dry-run：计划「…」合法，编成 N 字节的 FIT workout，没写文件也没送表。`
 - `--out`：`计划「…」编好了：plan.fit（N 字节）`，目标文件存在，开头第 8~12 字节是 `.FIT` 魔数。
-- 写入：打印写入的目录与结果；**实际在 Forerunner 265 上写进「训练 → 训练计划」的效果待真机验证**，步骤见 [docs/hardware-test.md](docs/hardware-test.md)。
+- 写入：打印写入的目录与结果；已在 Forerunner 265 上写入并拔线重启，在「训练 → 训练计划」里看到计划名（2026-12-21 验证通过），步骤见 [docs/hardware-test.md](docs/hardware-test.md)。
 
 注意：
 
 - 写入前先用 `--out` 离线生成一遍，确认计划能编出 FIT；再按「插表」一节把表切到 MTP 模式。
-- 这一步是「待真机验证」的功能：屏幕说成功不算，要拔线重启后在手表「训练 → 训练计划」里亲眼看到计划名。
-- 传不进去先检查表是否进入 MTP 模式（USB PID 为 `091e:50a1`，充电态 `091e:0003` 不行），再来是重插数据线、重启手表；最后才试 `FERRY_MTP_BACKEND=libmtp ferry workout plan.json`（需装带 libmtp 退路的版本）。
+- 这一步已在 Forerunner 265 上验证：屏幕说成功之后，拔线重启在手表「训练 → 训练计划」里亲眼看到了计划名。屏幕说成功但重启后看不到，仍按失败算。
+- 传不进去先检查表是否能被实际探测到（MTP 会话不稳定，遇到打开超时就解锁屏幕、重插数据线再试；USB PID 不能单独作为判据），再来是重启手表；最后才试 `FERRY_MTP_BACKEND=libmtp ferry workout plan.json`（需装带 libmtp 退路的版本）。
 
 ## 跑后数据：把运动算成指标和摘要
 
@@ -324,7 +324,7 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 - 不伪造设备记录。不做「重放轨迹在表上生成一场马拉松」——那会污染训练负荷和 PR。
 - 官方接口只读就只读。写活动的通道是非官方的，失败时一定退回到「生成清单、人手填」。
 - 不做订阅、不做 SaaS。
-- 训练计划由你自己写或由外部 AI 生成；Ferry 只负责校验、编译 FIT 和送进手表，**不内置 LLM、不存对话**；写入 Workouts 的实际效果**待真机验证**。
+- 训练计划由你自己写或由外部 AI 生成；Ferry 只负责校验、编译 FIT 和送进手表，**不内置 LLM、不存对话**；写入 Workouts 已在 Forerunner 265 上验证（2026-12-21），MTP 会话偶有不稳定，详见 `docs/hardware-test.md`。
 - `run metrics` / `run brief` 只在本地读文件并计算，不联网、不上传；指标是给外部 AI 或自己看的原料，不构成训练或医疗建议。
 - `gui-prototype/`、`zkp-prototype/` 是独立 crate，不进入主程序依赖；ZKP 原型只证明计算完整性、**不能防作弊**；Lean 4 证明位于外部仓库，本仓库只引用路径与定理数量。
 
@@ -394,7 +394,7 @@ pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编
 - Lean 4 证明：位于外部路径 `/Users/qiaopengjun/Code/Lean/ZkProof/ZkProof/FerryWorkout.lean`，
   共 15 条 `^theorem`；本仓库不复制、不修改、不新增 tactic `sorry`（该文件第 12 行注释文字含
   `sorry` 字样，核对时按定理与 tactic 判定，不按裸 `grep sorry`）。
-- 真机交接：`docs/hardware-test.md` 的「训练计划（Workouts）写入（待真机验证）」含 7 步命令、
+- 真机验证记录：`docs/hardware-test.md` 的「训练计划（Workouts）写入（真机验证通过，2026-12-21）」含 7 步命令、
   预期现象、失败五步处置与回退命令。
 
 命令行只有一个入口：参数丢给 `src/route.rs` 认类型，再分给 `ship_music` / `ship_runs` / `ship_certs`。
