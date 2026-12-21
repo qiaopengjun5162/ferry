@@ -212,3 +212,57 @@ mtp-detect | head -20
 2. `ferry run connect --dry-run <目录>` 先确认清单。
 3. `ferry run connect <目录>`，看成功/失败/跳过（已存在）三档计数。
 4. 去 Connect 网页刷新活动列表确认。
+
+## 训练计划（Workouts）写入（待真机验证）
+
+**当前状态：待验证。** AI 没有在真机上执行过这一步，只有你亲手做完、并在手表上看到菜单项确认后，才能把结论改成「通过」。写入命令返回成功但手表「训练 → 训练计划」里看不到，一律按失败记录。
+
+### 设备与前置条件
+
+- 设备：Forerunner 265；能传数据的 USB 线。
+- 关闭 Garmin Express 和 Garmin Connect 桌面版；默认用纯 Rust 后端。
+- 手表进入 MTP 模式后的 USB PID 是 `091e:50a1`；`091e:0003` 是充电态，**不能**作为写入前置。
+- 只有走 libmtp 退路时才需要装带退路的版本（`just install-libmtp`）。
+
+### 执行步骤
+
+```bash
+# 步骤 0：在一个临时目录里准备计划文件
+ferry workout --example > plan.json
+# 用编辑器确认 name 是「800m x6 间歇」（避免和真实训练计划重名）
+
+# 步骤 1：离线校验与编译（不需要插表）
+ferry workout plan.json --dry-run
+ferry workout plan.json --out plan.fit
+# 记录两条输出里的字节数：二者应一致，且 plan.fit 存在
+
+# 步骤 2：插表并确认 MTP 模式
+# 插 USB，在手表上选「传输文件」；用系统 USB 列表确认 PID 为 091e:50a1
+# 例如 system_profiler SPUSBDataType | grep -A8 -i garmin
+# 看到 091e:0003 先切模式，不要执行写入
+
+# 步骤 3：写入手表（不带 --out 才会写入手表的 Workouts）
+ferry workout plan.json
+```
+
+### 验收与记录
+
+- 步骤 4：记录命令退出码、打印的写入结果 / 路径和任何报错原文。
+- 步骤 5：**拔线、重启手表**，进入「训练 → 训练计划」，确认能看到「800m x6 间歇」且步数 / 时长与计划一致——只有这一步到了才算通过。
+- 步骤 6（回退）：`ferry workout plan.json --out plan.fit` 仍可离线生成 FIT；不臆造手表端的删除命令，若表上有残留计划，记录现象再反馈。
+
+### 失败处置（按顺序试）
+
+1. 确认 PID 是否为 `091e:50a1`；不是就重新切 MTP 模式。
+2. 重新插拔数据线，确认手表屏幕上的信任提示已点允许。
+3. 重启手表后重试。
+4. 仍失败时改走 libmtp 退路：`FERRY_MTP_BACKEND=libmtp ferry workout plan.json`（前提：已用 `just install-libmtp` 装了带退路的版本；每步之后都应看到相同的写入回执）。
+5. 保留完整报错输出（命令、退出码、stdout/stderr）反馈；不要自行判定成功。
+
+### 结论记录表
+
+| 设备型号 | USB PID | 执行时间 | 执行人 | 实际现象 | 结论 |
+|---|---|---|---|---|---|
+| （未执行） | — | — | — | — | 待验证 |
+
+> 结论只能是 `待验证` / `通过` / `失败`；未执行前保持 `待验证`，只有确认手表「训练 → 训练计划」可见后才可填 `通过`。

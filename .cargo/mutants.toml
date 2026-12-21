@@ -105,4 +105,48 @@ exclude_re = [
   # ⚠️ 前提：将来若新增解析器、且它允许返回 Ok(vec![])，这条等价就不成立——
   # 删掉本条，补一条「解析出空列表要记 SkipNote」的测试。
   "src/activity/mod\\.rs:[0-9]+:[0-9]+: replace match guard !v.is_empty\\(\\) with true in load",
+
+  # ------------------------------------------------------- 教练算数层（coach/metrics.rs）
+  # 这四条不是「看一眼觉得没事」，是真的写不出会红的测试：前三条改了程序行为不变，
+  # 第四条只差在一个真实输入到不了的精确边界。前提变了就删对应条目重判。
+
+  # ewma_loads 过滤里 `item.load > 0.0` → `>=`。唯一差别是 load 恰好为 0 的日子
+  # 也会进 BTreeMap。零负荷日是中性的：它往当天累加 0（或建一个值为 0 的键），
+  # 而 EWMA 衰减是乘法——在 g1、g2 两段上分别衰减再乘 alpha*0=0，和一口气衰减
+  # g1+g2 完全相等（decay^g1 * decay^g2 = decay^(g1+g2)）。零日在最前/最后/
+  # 全是零也一样：全零时提前返回的 {0,0,None} 和走循环得到的 ctl=atl=0、
+  # acwr(0,0)=None 相同。
+  # 前提：ewma_loads 不数天数、不把「有记录但负荷为 0」当成休息日信号，
+  # 且衰减仍是乘法指数。若改成窗口求和/计数/非乘法衰减，删掉本条补测试。
+  "src/coach/metrics\\.rs:75:[0-9]+: replace > with >= in ewma_loads",
+
+  # load_from_activity 开头 `!minutes.is_finite() || minutes <= 0.0` 的 || → &&。
+  # minutes = f64::from(duration_secs()) / 60，而 duration_secs() 是 u32——恒有限、
+  # 恒非负，所以 !is_finite 这一项类型上就不可达，守卫实际等价于 minutes == 0。
+  # || 改 && 后守卫恒为 false（不再提前返回），但 minutes=0 落到 match：TRIMP 公式
+  # 乘了 minutes（0 * ... = 0），没心率或守卫不满足走 `_ => minutes` 也是 0。
+  # 结论和提前 return 0.0 完全相同（现有「时长为零不产生负荷」测试守着这个 0）。
+  # 前提：duration_secs 若改成能给出 NaN/inf/负数的 f64/Option，或 TRIMP/兜底在
+  # minutes=0 时不再为 0，提前返回就变成真闸——删本条，先补非有限/负时长测试。
+  "src/coach/metrics\\.rs:123:[0-9]+: replace \\|\\| with && in load_from_activity",
+
+  # vdot 输入校验链 `!dist.is_finite() || !dur.is_finite() || 距离越界 || 时长越界`
+  # 的第一个 ||（142 行，is_finite 两项之间）→ &&。RangeInclusive::contains 对
+  # NaN/±inf 一律返回 false，所以越界那两个子句本来就会拦下非有限值：距离非有限
+  # 时 C=true、时长非有限时 D=true。有限输入下 A=B=false，A||B 和 A&&B 都是 false。
+  # 改完四种非有限/有限组合结论都是 None，没有可观察差异。
+  # 注意只排除 142 行这个 junction：143/144 行越界子句之间的 || 被越界测试抓住，
+  # 不能一起放掉。前提：若删掉/收窄区间 contains 校验，或 contains 对非有限值改了
+  # 语义，本条失效——删掉并补 NaN/inf 直接打 vdot 的测试。
+  "src/coach/metrics\\.rs:142:[0-9]+: replace \\|\\| with && in vdot",
+
+  # vdot 输出端 `value.is_finite() && value > 0.0` 的 > → >=（158:35）。严格大于
+  # 和大于等于只在 value 恰好为 0.0 时不同：>0 给 None，>=0 会给 Some(0)。但
+  # oxygen_cost = -4.60 + 0.182258v + 0.000104v² 的零点是个无理数速度（约
+  # 25 米/分），真实活动的整数秒/米离散输入踩不到精确 0；更慢得到的是负值，
+  # 负值在 > 和 >= 下都是 false（已由「慢到负耗氧返回 none」测试钉住 &&→||）。
+  # 这不是严格等价，是真实输入到不了的边界——和 cert 里「真实证书触发不到」同档。
+  # 前提：若 vdot 接受任意外部 f64（fuzz/开放 API）或公式改成有有理零点，
+  # 删本条，构造精确零输入断言 None。
+  "src/coach/metrics\\.rs:158:[0-9]+: replace > with >= in vdot",
 ]

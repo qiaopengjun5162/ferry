@@ -136,6 +136,8 @@ fn ctl_为零时_acwr_是空不是无穷() {
     assert_eq!(acwr(10.0, -1.0), None);
     assert_eq!(acwr(f64::NAN, 1.0), None);
     assert_eq!(acwr(20.0, 10.0), Some(2.0));
+    // 正好等于 1e-9 门槛不算有慢性负荷（严格大于）
+    assert_eq!(acwr(1.0, 1e-9), None);
 }
 
 #[test]
@@ -225,6 +227,52 @@ fn 空输入给出零值而不是报错() {
     assert_eq!(report.ctl, 0.0);
     assert_eq!(report.atl, 0.0);
     assert_eq!(report.acwr, None);
+}
+
+#[test]
+fn 脏心率退回按分钟记负荷而不是算出零或虚高() {
+    let start = Utc
+        .with_ymd_and_hms(2026, 1, 1, 8, 0, 0)
+        .single()
+        .unwrap_or_else(|| panic!("bad time"));
+    // avg=0：文件把空缺心率写成 0，不能进 TRIMP（r=0 会得 0，等于把这场抹掉）
+    let zero_avg = act(start, Sport::Running, 600, 10_000.0, Some(0), Some(180));
+    assert_eq!(load_from_activity(&zero_avg), 10.0);
+    // max <= avg：最大心率不大于平均是脏数据，严格要求 max > avg
+    let equal_hr = act(start, Sport::Running, 600, 10_000.0, Some(150), Some(150));
+    assert_eq!(load_from_activity(&equal_hr), 10.0);
+}
+
+#[test]
+fn 慢到公式给负耗氧时返回none而不是负数() {
+    // 1km 走 6 小时：落在距离/时长的宽松区间内，但 Daniels 耗氧为负，
+    // 输出端 value > 0 是最后一道网，不能把负数当 VDOT 返回。
+    assert_eq!(vdot(1_000.0, 21_600.0), None);
+}
+
+#[test]
+fn 相同成绩的两场_vdot日期保留最早那场() {
+    let base = Utc
+        .with_ymd_and_hms(2026, 12, 1, 8, 0, 0)
+        .single()
+        .unwrap_or_else(|| panic!("bad time"));
+    let run1 = act(base, Sport::Running, 25 * 60, 5_000.0, None, None);
+    let run2 = act(
+        base + ChronoDuration::days(1),
+        Sport::Running,
+        25 * 60,
+        5_000.0,
+        None,
+        None,
+    );
+    let report = summarize(&[run1, run2], day(2026, 12, 10));
+    let vdot = report.vdot.unwrap_or_else(|| panic!("has vdot"));
+    assert!((vdot - 38.3).abs() < 0.1, "{vdot}");
+    assert_eq!(
+        report.vdot_date,
+        Some(day(2026, 12, 1)),
+        "严格大于才更新，平局保留最早日期"
+    );
 }
 
 #[test]

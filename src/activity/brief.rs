@@ -375,4 +375,77 @@ mod tests {
         let json = to_json(&brief(&a, BriefOptions::ai_default())).unwrap();
         assert!(!json.contains('\n'), "单行省 token");
     }
+
+    #[test]
+    fn ai_默认不导轨迹且分段封顶二十() {
+        let o = BriefOptions::ai_default();
+        assert_eq!(o.sample_every, 0);
+        // derive 的 Default 会把 max_splits 也置 0；ai_default 必须显式给 20，
+        // 否则变异成 Default::default() 时这里会是 0
+        assert_eq!(o.max_splits, 20);
+    }
+
+    #[test]
+    fn 配速距离门槛不到一米拒绝正好一米可用() {
+        // 0.5 米：距离无效返回 None，不能算出一个离谱配速
+        assert_eq!(pace_of(Some(0.5), Some(60)), None);
+        // 正好 1 米：门槛是严格 < 1.0 才拒，边界钉成 Some
+        assert_eq!(pace_of(Some(1.0), Some(1)), Some(1000));
+    }
+
+    #[test]
+    fn 配速溢出守卫严格大于上限正好边界仍接受() {
+        // 1 米 / u32::MAX 秒 → 配速约 4.29e12 秒/公里，超过 u32 装得下的秒/公里，
+        // 守卫返回 None，而不是 as u32 截断/饱和出一个假值。
+        assert_eq!(pace_of(Some(1.0), Some(u32::MAX)), None);
+        // 1000 米 / u32::MAX 秒 → 配速正好 u32::MAX。守卫是严格 >：等于上限不拦，
+        // 给 Some(MAX)。把 > 改成 >= 或 == 都会在这个边界错判成 None。
+        assert_eq!(pace_of(Some(1000.0), Some(u32::MAX)), Some(u32::MAX));
+    }
+
+    #[test]
+    fn 非有限距离的点被跳过且不污染后续分段() {
+        // +inf：is_finite 为 false 但 >= 0 为 true，专门钉住 && 不能改成 ||
+        let pts = vec![
+            point(0, 0.0, None),
+            point(10, f64::INFINITY, None),
+            point(20, 1000.0, None),
+        ];
+        let got = splits(&pts, 20);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].km, 1);
+        assert_eq!(got[0].secs, Some(20));
+    }
+
+    #[test]
+    fn 同公里首尾时间相同给null而不是零秒假分段() {
+        // 两个点在同一公里、同一时刻（重复时间戳）：delta=0 不能写成 Some(0)
+        let pts = vec![point(100, 100.0, None), point(100, 900.0, None)];
+        let got = splits(&pts, 20);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].km, 1);
+        assert_eq!(got[0].secs, None, "delta=0 不是有效用时，不能给 0 秒");
+    }
+
+    #[test]
+    fn 采样越界距离回退零而不是饱和成u32最大值() {
+        // 5e9 米 > u32::MAX（约 4.29e9）：有限且为正但塞不进 at_m，回退 0
+        let pts = vec![point(0, 5_000_000_000.0, Some(140))];
+        let out = samples(&pts, 1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].at_m, 0);
+    }
+
+    #[test]
+    fn 距离换算成公里两位小数() {
+        let a = activity_with(
+            vec![],
+            Summary {
+                distance_m: Some(1000.0),
+                ..Default::default()
+            },
+        );
+        let b = brief(&a, BriefOptions::ai_default());
+        assert_eq!(b.distance_km, Some(1.0));
+    }
 }

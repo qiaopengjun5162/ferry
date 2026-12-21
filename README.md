@@ -227,6 +227,76 @@ ferry run rm 667520585 --yes    # 备份详情后删掉
 3 公里以上、15 分钟以上的记录会单独标一句「像真实跑步」——那多半是你真想留的，
 别看走眼。编号从哪来？`ferry run check` 每场都会打印，`ferry run list` 每条都带。
 
+歌、跑步记录、成绩单之外，训练计划和跑后数据也能走本地这一侧——见下面「训练计划」「跑后数据」两节。
+
+## 训练计划：写一份课表，送进手表（写入待真机验证）
+
+把一份结构化计划（JSON）编译成 FIT workout，送进手表的 `Workouts` 目录，在表上「训练 → 训练计划」里执行。计划由你自己写或外部 AI 生成，Ferry 只负责校验、编译和写入——**不内置 LLM，也不存对话**。
+
+```bash
+ferry workout --example > plan.json        # 拿一份能直接改的模板
+ferry workout plan.json --dry-run          # 只校验、只在内存里编译，不写文件不送表
+ferry workout plan.json --out plan.fit     # 离线生成 FIT 文件（不碰手表）
+ferry workout plan.json                    # 写进手表 Workouts（要插表；见下面「注意」）
+```
+
+计划 JSON 最少有 `name`（计划名，会显示在手表上）、`sport`（目前只支持 `running`）和 `steps`（至少一步）：
+
+```json
+{
+  "name": "800m x6 间歇",
+  "sport": "running",
+  "steps": [
+    { "name": "热身", "type": "time", "seconds": 600 },
+    { "name": "间歇 800m", "type": "distance", "meters": 800 }
+  ]
+}
+```
+
+每一步的 `type` 是 `"time"`（配 `seconds`，秒）或 `"distance"`（配 `meters`，米）。同一份计划还能导出成可贴进 Intervals.icu 的课表：`ferry workout plan.json --format intervals`。
+
+你应该看到：
+
+- `--dry-run`：`--dry-run：计划「…」合法，编成 N 字节的 FIT workout，没写文件也没送表。`
+- `--out`：`计划「…」编好了：plan.fit（N 字节）`，目标文件存在，开头第 8~12 字节是 `.FIT` 魔数。
+- 写入：打印写入的目录与结果；**实际在 Forerunner 265 上写进「训练 → 训练计划」的效果待真机验证**，步骤见 [docs/hardware-test.md](docs/hardware-test.md)。
+
+注意：
+
+- 写入前先用 `--out` 离线生成一遍，确认计划能编出 FIT；再按「插表」一节把表切到 MTP 模式。
+- 这一步是「待真机验证」的功能：屏幕说成功不算，要拔线重启后在手表「训练 → 训练计划」里亲眼看到计划名。
+- 传不进去先检查表是否进入 MTP 模式（USB PID 为 `091e:50a1`，充电态 `091e:0003` 不行），再来是重插数据线、重启手表；最后才试 `FERRY_MTP_BACKEND=libmtp ferry workout plan.json`（需装带 libmtp 退路的版本）。
+
+## 跑后数据：把运动算成指标和摘要
+
+跑完从手表 / App 导出的 GPX / TCX / FIT，不用上传到任何服务，本地就能压成给 AI 复盘用的原料：
+
+```bash
+ferry run brief run.gpx                              # 单次运动单行 JSON 摘要
+ferry run brief runs/ --out brief.json               # 多条合在一个数组里，写文件
+ferry run metrics runs/ --as-of 2026-12-20 --out metrics.json   # 负荷/体能/VDOT 指标
+```
+
+- `ferry run brief`：每次运动一行 JSON（运动类型、开始时间、距离、时长、配速、心率、每公里分段、来源文件名）。默认**不导 GPS 轨迹**，要稀疏采样才加 `--samples N`；分段最多输出 20 段，可用 `--max-splits` 调。
+- `ferry run metrics`：本地 Rust 计算 CTL / ATL / ACWR / VDOT（42/7 天指数加权负荷；VDOT 取近 180 天最好一场），`--as-of YYYY-MM-DD` 指定算到哪天。
+- 两个命令都**只读本地文件、不联网、不上传**；输出是给外部 AI 会话或你自己看的原料，Ferry 本身不调用模型，也不构成训练或医疗建议。
+- `--out` 写文件时会打印 `写了 N 条摘要到 …` / `写了 N 次运动的指标到 …`；目录里没有记录时会直说 `没读到运动记录。给 GPX / TCX / FIT 文件或文件夹。`
+
+## 播放清单：把歌单文件放到最后
+
+```bash
+ferry run playlist ~/Music --name 晨跑                  # 默认写到 ~/.ferry/playlists/晨跑.m3u8
+ferry run playlist ~/Music --name 晨跑 --out ./lists
+```
+
+它按目录里的歌生成佳明认得的 `#EXTM3U` 清单：每行 `0:/MUSIC/…` 绝对路径、CRLF 换行。上传前 Ferry 会把播放清单排到设备目录最后，避免部分设备忽略清单、或把路径写坏留下「幽灵歌单」。
+
+你应该看到：`写了 N 首歌的清单：…（N 字节，绝对路径 + CRLF）`。注意命令在 `run` 下面（不是顶层 `ferry playlist`）；清单本身只是一个文件，不替代传歌。如果还要让 Ferry 送这些歌，它会在传之前给每首歌重新分配文件名，清单里的名字要对烧完的名字才有效——命令也会把这条限制打出来。
+
+## 桌面原型（可选，不随主程序安装）
+
+`gui-prototype/` 是一个独立的 Rust crate（eframe/egui）：把文件拖进窗口，再调本机同一个 `ferry` 命令，原样显示输出。它不是 `ferry` 的子命令，**不随主程序安装**，也不纳入 `just verify`。想试的话需要本机有 Rust 工具链，启动方式和 `FERRY_BIN` 用法见 [gui-prototype/README.md](gui-prototype/README.md)。
+
 ## 为什么要给文件改名
 
 佳明手表有个坑：**某个文件名一旦在手表上出现过**，哪怕你后来删了，
@@ -254,6 +324,9 @@ Ferry 给每个文件分配一个**从没用过的新名字**，比如 `晴天-p
 - 不伪造设备记录。不做「重放轨迹在表上生成一场马拉松」——那会污染训练负荷和 PR。
 - 官方接口只读就只读。写活动的通道是非官方的，失败时一定退回到「生成清单、人手填」。
 - 不做订阅、不做 SaaS。
+- 训练计划由你自己写或由外部 AI 生成；Ferry 只负责校验、编译 FIT 和送进手表，**不内置 LLM、不存对话**；写入 Workouts 的实际效果**待真机验证**。
+- `run metrics` / `run brief` 只在本地读文件并计算，不联网、不上传；指标是给外部 AI 或自己看的原料，不构成训练或医疗建议。
+- `gui-prototype/`、`zkp-prototype/` 是独立 crate，不进入主程序依赖；ZKP 原型只证明计算完整性、**不能防作弊**；Lean 4 证明位于外部仓库，本仓库只引用路径与定理数量。
 
 ## 为什么没有网页，也没有小程序
 
@@ -311,9 +384,24 @@ just clean-help   # 看全部命令
 libmtp 退路要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的
 pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编译根本不碰它们。
 
+原型与形式化资产不在主程序依赖里：
+
+- `gui-prototype/`：独立 crate，启动与 `FERRY_BIN` 用法见
+  [gui-prototype/README.md](gui-prototype/README.md)；`cargo check --manifest-path gui-prototype/Cargo.toml`
+  是可选自检，不纳入 `just verify`。
+- `zkp-prototype/`：独立 crate，边界与「不能防作弊」说明见
+  [zkp-prototype/README.md](zkp-prototype/README.md)。
+- Lean 4 证明：位于外部路径 `/Users/qiaopengjun/Code/Lean/ZkProof/ZkProof/FerryWorkout.lean`，
+  共 15 条 `^theorem`；本仓库不复制、不修改、不新增 tactic `sorry`（该文件第 12 行注释文字含
+  `sorry` 字样，核对时按定理与 tactic 判定，不按裸 `grep sorry`）。
+- 真机交接：`docs/hardware-test.md` 的「训练计划（Workouts）写入（待真机验证）」含 7 步命令、
+  预期现象、失败五步处置与回退命令。
+
 命令行只有一个入口：参数丢给 `src/route.rs` 认类型，再分给 `ship_music` / `ship_runs` / `ship_certs`。
 `run login / key / check / cert / import / watch / connect / rm / manual` 是内部命令，从帮助里藏起来了，
 但如果需要（比如导不出文件、手动粘文字）仍然可以用 `ferry run --help` 看到。
+`ferry run metrics` / `ferry run brief` / `ferry run playlist` 也属于 `run` 子命令，`ferry run --help`
+可见；顶层帮助仍不出现 `playlist`（既有隐藏策略不变）。
 
 给接手的人和 AI 的项目纪律写在 [AGENTS.md](AGENTS.md)——包括交互硬规矩、测试要求、
 哪些坑已经踩过（真证书识别、改源码要重新 build）。工程做法参考了

@@ -258,6 +258,9 @@ mod tests {
         assert!(matches!(validate(&p), Err(PlanError::NameTooLong { .. })));
         let p = plan(&"中".repeat(84), vec![step("热身", time(1))]); // 252 字节
         assert_eq!(validate(&p), Ok(()));
+        // 正好 254 字节：上限是严格大于才报错，边界合法
+        let p = plan(&"a".repeat(254), vec![step("热身", time(1))]);
+        assert_eq!(validate(&p), Ok(()));
     }
 
     #[test]
@@ -267,6 +270,25 @@ mod tests {
             validate(&plan("计划", steps)),
             Err(PlanError::TooManySteps { .. })
         ));
+        // 正好 255 步合法：严格大于 255 才报错
+        let ok: Vec<_> = (0..255).map(|i| step(&format!("s{i}"), time(1))).collect();
+        assert_eq!(validate(&plan("计划", ok)), Ok(()));
+    }
+
+    #[test]
+    fn 步骤名上限按字节并钉住边界() {
+        // 254 字节合法
+        let p = plan("计划", vec![step(&"a".repeat(254), time(1))]);
+        assert_eq!(validate(&p), Ok(()));
+        // 255 字节报错并指出第几步、实际字节数
+        let p = plan("计划", vec![step(&"a".repeat(255), time(1))]);
+        assert_eq!(
+            validate(&p),
+            Err(PlanError::StepNameTooLong {
+                index: 0,
+                bytes: 255
+            })
+        );
     }
 
     #[test]

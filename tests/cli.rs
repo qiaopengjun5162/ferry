@@ -607,3 +607,286 @@ fn playlist_uses_absolute_paths_and_crlf() {
     assert!(body.contains("0:/MUSIC/晴天.mp3\r\n"), "{body:?}");
     assert!(body.contains("0:/MUSIC/夜曲.mp3\r\n"), "{body:?}");
 }
+const PLAN_JSON: &str = r#"{
+  "name": "800m x6 间歇",
+  "sport": "running",
+  "steps": [
+    { "name": "热身", "type": "time", "seconds": 600 },
+    { "name": "间歇 800m", "type": "distance", "meters": 800 },
+    { "name": "慢跑恢复 400m", "type": "distance", "meters": 400 },
+    { "name": "放松", "type": "time", "seconds": 600 }
+  ]
+}"#;
+
+/// `--example` 是用户/AI 写计划时的起点，打出来的必须是能直接喂回去的合法 JSON。
+#[test]
+fn workout_example_prints_valid_plan_json() {
+    let s = Sandbox::new("workout-example");
+    let o = s.ferry_args(&["workout", "--example"]);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("示例得是合法 JSON");
+    assert_eq!(v["name"], "800m x6 间歇");
+    assert_eq!(v["sport"], "running");
+    assert_eq!(v["steps"].as_array().map(Vec::len), Some(4));
+    assert!(stdout.contains("\"seconds\": 600"), "{stdout}");
+    assert!(stdout.contains("\"meters\": 800"), "{stdout}");
+}
+
+/// `--dry-run` 只验证和编译：既不落文件，也不碰手表。
+#[test]
+fn workout_dry_run_keeps_no_file_and_no_watch() {
+    let s = Sandbox::new("workout-dry");
+    let plan = s.file("plan.json", PLAN_JSON.as_bytes());
+    let out = s.root.join("out.fit");
+    let o = s.ferry_args(&[
+        "workout",
+        plan.to_str().unwrap(),
+        "--dry-run",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(
+        t.contains(
+            "--dry-run：计划「800m x6 间歇」合法，编成 225 字节的 FIT workout，没写文件也没送表。"
+        ),
+        "{t}"
+    );
+    assert!(!out.exists(), "dry-run 不该写文件：{}", out.display());
+}
+
+/// `--out` 生成的 FIT 要能被佳明认出来：长度、header 长度、`.FIT` 魔数都得对。
+#[test]
+fn workout_out_writes_fit_with_magic_and_size() {
+    let s = Sandbox::new("workout-out");
+    let plan = s.file("plan.json", PLAN_JSON.as_bytes());
+    let out = s.root.join("out.fit");
+    let o = s.ferry_args(&[
+        "workout",
+        plan.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(
+        t.contains(&format!(
+            "计划「800m x6 间歇」编好了：{}（225 字节）",
+            out.display()
+        )),
+        "{t}"
+    );
+    assert!(!t.contains("送进手表"), "指定 --out 不该碰手表：{t}");
+
+    let bytes = std::fs::read(&out).unwrap();
+    assert_eq!(bytes.len(), 225, "文件长度要和屏幕上报的对上");
+    assert_eq!(bytes[0], 14, "FIT header 长度应为 14");
+    assert_eq!(&bytes[8..12], b".FIT", "第 8~12 字节是 .FIT 魔数");
+}
+
+/// 给 AI 的指标包必须是一行、确定的数；没心率/距离不够算 VDOT 时写 null 不编造。
+#[test]
+fn run_metrics_prints_expected_json_for_gpx() {
+    let s = Sandbox::new("metrics");
+    let gpx = s.file("run.gpx", GPX.as_bytes());
+    let o = s.ferry_args(&[
+        "run",
+        "metrics",
+        gpx.to_str().unwrap(),
+        "--as-of",
+        "2026-09-01",
+    ]);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    let line = stdout.trim();
+    assert!(!line.contains('\n'), "指标要压成一行：{line}");
+    let v: serde_json::Value = serde_json::from_str(line).expect("指标得是合法 JSON");
+    assert_eq!(v["as_of"], "2026-09-01");
+    assert_eq!(v["activities"], 1);
+    assert!(v["vdot"].is_null(), "距离不足 1km 不该算 VDOT：{line}");
+    assert!(v["vdot_date"].is_null(), "{line}");
+    assert!(
+        v["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("CTL/ATL") && n.contains("VDOT")),
+        "{line}"
+    );
+    assert_eq!(v["ctl"].as_f64(), Some(0.24));
+    assert_eq!(v["atl"].as_f64(), Some(1.33));
+    assert_eq!(v["acwr"].as_f64(), Some(5.66));
+    assert!(!t.contains("跳过"), "{t}");
+}
+
+/// 日期格式写错要给出能照着抄的格式与例子，不能默默按今天算。
+#[test]
+fn run_metrics_rejects_bad_date_with_format_hint() {
+    let s = Sandbox::new("metrics-bad-date");
+    let gpx = s.file("run.gpx", GPX.as_bytes());
+    let out = s.root.join("metrics.json");
+    let o = s.ferry_args(&[
+        "run",
+        "metrics",
+        gpx.to_str().unwrap(),
+        "--as-of",
+        "2026/09/01",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let t = text(&o);
+
+    assert!(!o.status.success(), "日期格式错就该失败退出：{t}");
+    assert!(t.contains("日期写成 YYYY-MM-DD"), "{t}");
+    assert!(t.contains("2026-12-13"), "要带一个能直接抄的例子：{t}");
+    assert!(!out.exists(), "失败时不该留下输出文件：{}", out.display());
+}
+
+/// `--out` 写出去的指标要和屏幕上打印的是同一份 JSON。
+#[test]
+fn run_metrics_out_writes_same_json() {
+    let s = Sandbox::new("metrics-out");
+    let gpx = s.file("run.gpx", GPX.as_bytes());
+    let screen = s.ferry_args(&[
+        "run",
+        "metrics",
+        gpx.to_str().unwrap(),
+        "--as-of",
+        "2026-09-01",
+    ]);
+    assert!(screen.status.success(), "{}", text(&screen));
+    let expected = String::from_utf8_lossy(&screen.stdout).trim().to_string();
+
+    let out = s.root.join("metrics.json");
+    let o = s.ferry_args(&[
+        "run",
+        "metrics",
+        gpx.to_str().unwrap(),
+        "--as-of",
+        "2026-09-01",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(
+        t.contains(&format!("写了 1 次运动的指标到 {}", out.display())),
+        "{t}"
+    );
+    let body = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(body.trim_end(), expected, "文件内容要和屏幕输出一致");
+    let v: serde_json::Value = serde_json::from_str(body.trim()).expect("文件里得是合法 JSON");
+    assert_eq!(v["as_of"], "2026-09-01");
+    assert_eq!(v["activities"], 1);
+}
+
+/// 默认摘要不带轨迹点（省 token、不泄露住处），没有心率就写 null。
+#[test]
+fn run_brief_prints_single_line_json_without_samples() {
+    let s = Sandbox::new("brief");
+    let gpx = s.file("run.gpx", GPX.as_bytes());
+    let o = s.ferry_args(&["run", "brief", gpx.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    let line = stdout.trim();
+    assert!(!line.contains('\n'), "摘要要压成一行：{line}");
+    let v: serde_json::Value = serde_json::from_str(line).expect("摘要得是合法 JSON");
+    assert_eq!(v["sport"], "跑步");
+    assert_eq!(v["duration_secs"], 601);
+    assert!(
+        v.get("samples").is_none(),
+        "默认不导轨迹，连 samples 键都不该有：{line}"
+    );
+    assert!(v["avg_hr"].is_null(), "没心率要写 null：{line}");
+    assert!(v["max_hr"].is_null(), "{line}");
+    assert!(
+        v["source"].as_str().is_some_and(|s| s.contains("run.gpx")),
+        "{line}"
+    );
+    assert_eq!(v["distance_km"].as_f64(), Some(0.29));
+    assert_eq!(v["pace_secs_per_km"], 2082);
+    assert_eq!(v["splits"].as_array().map(Vec::len), Some(0));
+}
+
+/// `--out` 写到文件时，屏幕上报条数和路径，文件以换行结尾方便命令行拼接。
+#[test]
+fn run_brief_out_writes_file_and_reports_count() {
+    let s = Sandbox::new("brief-out");
+    let gpx = s.file("run.gpx", GPX.as_bytes());
+    let out = s.root.join("brief.json");
+    let o = s.ferry_args(&[
+        "run",
+        "brief",
+        gpx.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert!(
+        t.contains(&format!("写了 1 条摘要到 {}", out.display())),
+        "{t}"
+    );
+    let body = std::fs::read_to_string(&out).unwrap();
+    assert!(body.ends_with('\n'), "文件要以换行结尾");
+    let v: serde_json::Value = serde_json::from_str(body.trim()).expect("文件里得是合法 JSON");
+    assert_eq!(v["duration_secs"], 601);
+}
+
+/// 空目录不是「系统坏了」：要说清没读到运动记录，并告诉用户给什么。
+#[test]
+fn run_brief_with_empty_dir_explains_no_record() {
+    let s = Sandbox::new("brief-empty");
+    let empty = s.dir("empty");
+    let o = s.ferry_args(&["run", "brief", empty.to_str().unwrap()]);
+    let t = text(&o);
+
+    assert!(!o.status.success(), "没记录就失败退出：{t}");
+    assert!(t.contains("没读到运动记录"), "{t}");
+    assert!(t.contains("GPX / TCX / FIT"), "要告诉用户给什么：{t}");
+    assert!(!t.contains("os error"), "别把系统错误码甩给用户：{t}");
+    assert!(!t.contains("panicked"), "{t}");
+}
+
+/// 新子命令挂在 `run` 下面，不挤进顶层帮助；用户照着帮助敲就能找到。
+#[test]
+fn run_help_lists_new_subcommands_under_run() {
+    let s = Sandbox::new("help-run");
+    let run_help = text(&s.ferry_args(&["run", "--help"]));
+    for wanted in ["metrics", "brief", "playlist"] {
+        assert!(
+            run_help.contains(wanted),
+            "run --help 里要列出 `{wanted}`：{run_help}"
+        );
+    }
+    let top = text(&s.ferry_args(&["--help"]));
+    assert!(
+        !top.contains("playlist"),
+        "顶层帮助不该出现 `playlist`（它只在 run 下面）：{top}"
+    );
+}
+
+/// 安装出来/跑起来的二进制版本必须和 Cargo.toml 里的一致，别让人猜用的是哪版。
+#[test]
+fn version_matches_cargo_manifest() {
+    let s = Sandbox::new("version");
+    let o = s.ferry_args(&["--version"]);
+    let t = text(&o);
+
+    assert!(o.status.success(), "{t}");
+    assert_eq!(
+        t.trim(),
+        format!("ferry {}", env!("CARGO_PKG_VERSION")),
+        "版本号要和 Cargo.toml 一致"
+    );
+}

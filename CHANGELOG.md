@@ -11,10 +11,48 @@
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次
 > 「仍要打开」，再双击一次就好。**只问这一次。**
 
-装完打开终端敲 `ferry --version`，看到 `ferry 0.2.0` 就成了。
+装完打开终端敲 `ferry --version`，看到 `ferry 0.3.0` 就成了。
 
 下面另一个文件 `ferry-*.tar.gz` 是给会用终端的人：解压后把 `ferry` 放进
 `~/.cargo/bin`。两个文件里的程序一模一样，**选一个就行，不用都下**。
+
+## [0.3.0] - 2026-12-20
+
+一句话：训练计划能编成课表、跑后数据能在本地算成指标和摘要；真机写入待验证。
+
+### 能做
+
+- **训练计划（Workouts）**：`ferry workout --example` 拿模板；`--dry-run` 只校验；
+  `--out plan.fit` 离线生成 FIT；`ferry workout plan.json` 写入手表 `Workouts`（**待真机验证**）。
+- **课表区间导出**：`ferry workout plan.json --format intervals` 输出可读的分段表。
+- **跑后指标**：`ferry run metrics <文件或目录> --as-of YYYY-MM-DD`，本地算 CTL / ATL / ACWR / VDOT，
+  支持 GPX / TCX / FIT，`--out` 可写 JSON。
+- **单次运动摘要**：`ferry run brief <文件或目录>`，单行 JSON，默认不导轨迹采样，`--out` 可写文件。
+- **播放清单**：`ferry run playlist` 生成佳明认得的 m3u8（`0:/MUSIC/` 绝对路径 + CRLF），
+  上传前会把清单排到设备目录最后。
+- **原型与形式化资产**：`gui-prototype/` 桌面拖放原型（独立 crate，说明见其 README）；
+  `zkp-prototype/` 计算完整性原型（独立 crate，不能防作弊）；训练计划形式化证明位于外部 Lean 4 仓库
+  （`FerryWorkout.lean`，15 条定理，本仓库只引用）。
+
+### 装
+
+沿用 0.2.0 的安装方式（pkg / tar.gz / 源码安装）；本次未打新安装包。
+装完 `ferry --version` 应显示 `ferry 0.3.0`。
+
+### 质量
+
+- `just verify` 全绿（默认 + libmtp 退路两条配置）。
+- 六个模块完成变异测试收口：`activity/brief`、`coach/metrics`、`workout/plan`、
+  `workout/encode`、`workout/intervals`、`playlist`；漏网要么补了测试，要么在
+  `.cargo/mutants.toml` 写明等价原因与前提失效条件。
+- `tests/cli.rs` 为训练计划、跑后指标、跑后摘要、播放清单补了端到端用例。
+
+### 已知边界 / 待验证
+
+- **Workouts 实际写入 Forerunner 265 待真机验证**，清单见 `docs/hardware-test.md`；
+  验证前请先用 `--out` 离线生成确认。
+- Ferry 不内置 LLM、不存对话；`run metrics` / `run brief` 只读本地文件、不联网。
+- `gui-prototype/`、`zkp-prototype/` 为独立 crate，不随主程序安装；ZKP 原型不能防作弊。
 
 ## [0.2.0] - 2026-12-01
 
