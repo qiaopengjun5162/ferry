@@ -27,6 +27,14 @@
 4. 就绪的 MTP Garmin（`091e:50a1` 且有可靠 MTP 证据）→ 打开它。
 5. 打开会话只对立刻返回的 `Disconnected` 重试一次；`Timeout` / 无设备 / 被占用 / 权限拒绝都不重试（超时默认 8 秒，不空等 30 秒）。结果不确定时绝不自动重试写操作（借自 qintopia Agent OS 的「丢失回执不证明失败」纪律）。
 
+## 连不上时先看冲突进程
+
+打开失败会在报错后面附上检测到的占用进程：`ps -axo pid=,args=` 匹配
+Garmin Express / Garmin Express Service / Garmin Express Helper / GarminDeviceService /
+Android File Transfer / Android File Transfer Agent / OpenMTP / AndroidFileTransfer。
+让用户先关掉它们再插一次，而不是只看到 `Timeout`。进程名匹配是经验规则，不构成形式化保证
+（见 C7 / `proofs/gaps.json`）。
+
 ## 验证台账
 
 三层验证网：
@@ -53,5 +61,6 @@
 | C5 | kernel | TESTED | 打开会话只对 Disconnected 重试一次；Timeout/NoDevice/ExclusiveAccess/权限拒绝不重试；单次传输超时 8 秒 | T02, T03 |
 | C6 | hardware | TESTED | Forerunner 265 真机：workout 写入 225 字节读回一致、拔线重启手表可见、测试计划已清理（人工验证，非 CI 自动化） | M01 |
 | C7 | boundary | HEURISTIC | 真实 Garmin 固件/macOS IOKit 枚举时序与 MTP 会话稳定性不在 Kani/Lean 证明范围，只由保守等待与真机验证兜底 | M01 |
-- 账本合计：承诺 7 条（PROVED 4 / TESTED 2 / HEURISTIC 1）；证据 16 条（kani 5 / lean 3 / parity 1 / test 6 / manual 1）。
+| C8 | rule | HEURISTIC | 连不上时识别常见占用 USB 的进程并给出关闭建议（进程名匹配是经验规则，不构成形式化保证） | T07 |
+- 账本合计：承诺 8 条（PROVED 4 / TESTED 2 / HEURISTIC 2）；证据 17 条（kani 5 / lean 3 / parity 1 / test 7 / manual 1）。
 <!-- connection-proofs:end -->

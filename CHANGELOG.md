@@ -11,10 +11,25 @@
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次
 > 「仍要打开」，再双击一次就好。**只问这一次。**
 
-装完打开终端敲 `ferry --version`，看到 `ferry 0.3.1` 就成了。
+装完打开终端敲 `ferry --version`，看到 `ferry 0.3.2` 就成了。
 
 下面另一个文件 `ferry-*.tar.gz` 是给会用终端的人：解压后把 `ferry` 放进
 `~/.cargo/bin`。两个文件里的程序一模一样，**选一个就行，不用都下**。
+
+## [0.3.2] - 2026-12-21
+
+一句话：连不上时先告诉你是哪个程序占着 USB。
+
+### 改了什么
+
+- 打开失败或找不到手表时，检查 `ps` 里常见占用 USB/MTP 的进程（Garmin Express、
+  Garmin Express Service、Garmin Express Helper、GarminDeviceService、Android File Transfer、
+  Android File Transfer Agent、OpenMTP、AndroidFileTransfer），在报错后列出并提示先关掉再插；
+  纯 Rust 与 libmtp 退路两边都生效。
+- 进程名匹配属于经验规则（台账 C8，HEURISTIC），有单元测试
+  `发现占用usb的冲突程序并给建议`；说明写入 `docs/connection.md`。
+- 装：Release 提供 `ferry-0.3.2-arm64.pkg` / `ferry-0.3.2-arm64.tar.gz`；
+  `just verify` 全绿（默认 + libmtp + proof-honesty）。
 
 ## [0.3.1] - 2026-12-21
 

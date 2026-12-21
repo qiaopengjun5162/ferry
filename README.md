@@ -81,7 +81,7 @@ just shortcut           # 在桌面放一个 Ferry 图标
 
 ## 插表（只在送歌 / 写运动记录时需要）
 
-1. 关掉 Garmin Express 和 Garmin Connect 桌面版，它们会霸占手表
+1. 关掉 Garmin Express、Garmin Connect 桌面版、OpenMTP、Android File Transfer 这类会独占 USB 的程序
 2. 数据线拔下来，等两秒，再插紧
 3. 插上的瞬间盯手表屏幕，弹窗问「是否允许访问」就点允许
 4. 没弹窗就下拉通知栏，点「文件传输」那一条

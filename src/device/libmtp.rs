@@ -25,7 +25,7 @@ use std::fs::File;
 use super::{
     BackHasher, MusicDevice, NoteBuffer, Readback, StorageFacts, UsbId, VS_LEDGER, VS_LOCAL,
     describe_usb, find_garmin, hash_local_file, is_named_folder, judge_readback,
-    pick_storage_index, should_delete, wanted_set,
+    pick_storage_index, running_conflict_hint, should_delete, wanted_set,
 };
 
 /// 把扩展名映射成 MTP 文件类型
@@ -62,7 +62,10 @@ fn open_device() -> Result<MtpDevice> {
         if let Some(d) = raw[i].open_uncached() {
             return Ok(d);
         }
-        anyhow::bail!("认出手表了但打不开。拔掉数据线重插，屏幕上点「允许」再试");
+        anyhow::bail!(
+            "认出手表了但打不开。拔掉数据线重插，屏幕上点「允许」再试{}",
+            running_conflict_hint()
+        );
     }
 
     // 认不出厂商、但 USB 上只有一台设备——那就是它，照旧打开。
@@ -74,7 +77,10 @@ fn open_device() -> Result<MtpDevice> {
     }
 
     let extra = describe_usb(&ids).unwrap_or_default();
-    anyhow::bail!("没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}")
+    anyhow::bail!(
+        "没连上手表。请确认：数据线已连、手表处于 MTP 模式、屏幕上点了允许{extra}{}",
+        running_conflict_hint()
+    );
 }
 
 fn find_folder_id(storage: &Storage, name: &str) -> Option<u32> {

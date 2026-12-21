@@ -15,3 +15,4 @@ T04	test	lean独立规格与rust实现逐组合对账	src/device/attach.rs	-	Rus
 T05	test	garmin_usb_mode不是mtp就绪	src/device/attach.rs	-	0003 / 端点猜测 Garmin 判为未就绪；50a1 有可靠 MTP 证据才就绪
 T06	test	等待期间从garmin_usb切到mtp后自动打开	src/device/attach.rs	-	等待期间 0003 → 空窗 → 50a1 能自动打开；预算耗尽报 notReady
 M01	manual	训练计划（Workouts）写入（真机验证通过，2026-12-21）	docs/hardware-test.md	-	Forerunner 265 真机写入 225 字节 FIT、读回一致、重启后手表可见、测试计划已清理（非 CI 自动化）
+T07	test	发现占用usb的冲突程序并给建议	src/device/mod.rs	-	冲突进程匹配/提示有单元测试；进程名规则层为启发式，未形式化保证

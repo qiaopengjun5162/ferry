@@ -15,7 +15,7 @@ use super::attach::{Candidate, OpenPlan, PlanError, plan_scan};
 use super::{
     BackHasher, MusicDevice, NoteBuffer, Readback, StorageFacts, UsbId, VS_LEDGER, VS_LOCAL,
     describe_usb, garmin_rank, hash_local_file, is_named_folder, judge_readback,
-    pick_storage_index, should_delete, wanted_set,
+    pick_storage_index, running_conflict_hint, should_delete, wanted_set,
 };
 use crate::activity::model::ActivityPushReport;
 use crate::folder::TargetFolder;
@@ -436,7 +436,13 @@ fn open_device() -> Result<MtpDevice> {
 
         let plan = match plan_scan(&scan, waiting_garmin, time_left) {
             Ok(plan) => plan,
-            Err(PlanError::NoDevice | PlanError::Ambiguous) => return Err(no_watch_error(&ids)),
+            Err(PlanError::NoDevice | PlanError::Ambiguous) => {
+                return Err(anyhow!(
+                    "{}{}",
+                    no_watch_error(&ids),
+                    running_conflict_hint()
+                ));
+            }
         };
         match plan {
             OpenPlan::WaitGarminMode => {
@@ -481,7 +487,7 @@ fn open_device() -> Result<MtpDevice> {
                     },
                     || std::thread::sleep(OPEN_RETRY_DELAY),
                 );
-                return opened.map_err(|e| anyhow!(describe(&e)));
+                return opened.map_err(|e| anyhow!("{}{}", describe(&e), running_conflict_hint()));
             }
         }
     }

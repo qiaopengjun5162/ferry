@@ -264,9 +264,84 @@ pub(crate) fn describe_usb(list: &[UsbId<'_>]) -> Option<String> {
     ))
 }
 
+/// 会占住 macOS USB/MTP 接口的常见程序（长名字放前面，避免把 Helper 只报成主程序）。
+const CONFLICT_APPS: &[&str] = &[
+    "Android File Transfer Agent",
+    "Android File Transfer",
+    "Garmin Express Service",
+    "Garmin Express Helper",
+    "GarminDeviceService",
+    "Garmin Express",
+    "OpenMTP",
+    "AndroidFileTransfer",
+];
+
+/// 从 `ps -axo pid=,args=` 的输出里找出占用 USB 的常见程序（每行最多认一个，去重）。
+fn find_conflicts(ps_output: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in ps_output.lines() {
+        if let Some(hit) = CONFLICT_APPS.iter().find(|name| line.contains(**name))
+            && !found.iter().any(|x| x == hit)
+        {
+            found.push((*hit).to_string());
+        }
+    }
+    found
+}
+
+/// 冲突程序的提示；没有冲突返回空串（不留噪音）。
+fn conflict_hint_from(ps_output: &str) -> String {
+    let found = find_conflicts(ps_output);
+    if found.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n可能是这些程序占着 USB 接口：{}。关掉它们后再插一次数据线。",
+            found.join("、")
+        )
+    }
+}
+
+/// 当前机器上有没有占用 USB/MTP 的常见程序；查不到就返回空串，不把诊断失败变成失败。
+pub(crate) fn running_conflict_hint() -> String {
+    #[cfg(unix)]
+    {
+        if let Ok(out) = std::process::Command::new("ps")
+            .args(["-axo", "pid=,args="])
+            .output()
+            && out.status.success()
+        {
+            return conflict_hint_from(&String::from_utf8_lossy(&out.stdout));
+        }
+    }
+    String::new()
+}
+
 #[cfg(test)]
 mod shared_tests {
     use super::*;
+
+    #[test]
+    fn 发现占用usb的冲突程序并给建议() {
+        let ps = "  101 /Applications/Garmin Express.app/Contents/MacOS/Garmin Express\n\
+                  202 /Applications/OpenMTP.app/Contents/MacOS/OpenMTP\n\
+                  303 /Applications/Garmin Express.app/Contents/MacOS/Garmin Express Helper\n\
+                  404 /Applications/OpenMTP.app/Contents/MacOS/OpenMTP\n\
+                  505 -zsh\n";
+        assert_eq!(
+            find_conflicts(ps),
+            vec!["Garmin Express", "OpenMTP", "Garmin Express Helper"]
+        );
+        let hint = conflict_hint_from(ps);
+        assert!(hint.contains("Garmin Express") && hint.contains("OpenMTP"));
+        assert!(hint.contains("关掉"));
+        // 长名字优先：Service 不被缩成主程序名
+        assert_eq!(
+            find_conflicts("  1 /Library/.../Garmin Express Service"),
+            vec!["Garmin Express Service"]
+        );
+        assert!(conflict_hint_from("  1 -zsh\n  2 Finder\n").is_empty());
+    }
 
     #[test]
     fn 找目录要同时满足是目录和名字对得上() {
