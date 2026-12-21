@@ -36,7 +36,9 @@
 
 ### 装
 
-沿用 0.2.0 的安装方式（pkg / tar.gz / 源码安装）；本次未打新安装包。
+沿用 0.2.0 的安装方式：Release 里提供 `ferry-0.3.0-arm64.pkg`（双击安装到
+`/usr/local/bin`）和 `ferry-0.3.0-arm64.tar.gz`（解压放进 `~/.cargo/bin`），
+也可以用源码安装。0.3.0 的安装包已补打。
 装完 `ferry --version` 应显示 `ferry 0.3.0`。
 
 ### 质量
