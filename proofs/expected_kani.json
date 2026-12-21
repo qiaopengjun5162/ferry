@@ -1,0 +1,11 @@
+{
+  "version": "1",
+  "note": "每个 Kani harness 必须有期望结论；PASS 必须有结果记录，缺记录视为 UNVERIFIED（不通过）。INTRACTABLE 必须在 proofs/gaps.json 登记。",
+  "harnesses": [
+    { "name": "proof_open_never_garmin_usb_mode_and_never_phone", "expected": "PASS" },
+    { "name": "proof_ambiguous_unrecognized_never_opens", "expected": "PASS" },
+    { "name": "proof_garmin_usb_mode_waits_then_reports_never_opens", "expected": "PASS" },
+    { "name": "proof_wait_survives_empty_list_until_budget_exhausted", "expected": "PASS" },
+    { "name": "proof_single_ready_device_opens", "expected": "PASS" }
+  ]
+}

@@ -11,10 +11,26 @@
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次
 > 「仍要打开」，再双击一次就好。**只问这一次。**
 
-装完打开终端敲 `ferry --version`，看到 `ferry 0.3.2` 就成了。
+装完打开终端敲 `ferry --version`，看到 `ferry 0.3.3` 就成了。
 
 下面另一个文件 `ferry-*.tar.gz` 是给会用终端的人：解压后把 `ferry` 放进
 `~/.cargo/bin`。两个文件里的程序一模一样，**选一个就行，不用都下**。
+
+## [0.3.3] - 2026-12-21
+
+一句话：给证明和发布再加两道 fail-closed 门禁（借鉴 factseal）。
+
+### 改了什么
+
+- **expected_kani.json**：源码里每个 `#[kani::proof]` harness 必须在期望表登记且必须有 `PASS`
+  记录；缺记录 = UNVERIFIED（不通过）；expected / 源码 / 结果 / 台账必须四方一致。
+- **proof-receipt.json**：绑定 `attach.rs`、Kani 源码、promises/ledger/expected/gaps、
+  Lean 规格 / 公理记录 / 对账表的 sha256；任一文件改了而未重签，门禁判 stale
+  （`just proof-status` 重签）。`proof-honesty` 负向样本从 10 增至 14 个。
+- **just release-preflight**：发布前 fail-closed 检查——已跟踪文件干净、`Cargo.lock`
+  版本一致、`CHANGELOG` 有条目、标签不可重放，并跑 proof-honesty + verify + formal-check；
+  全过才打印下一步发布命令。
+- 装：Release 提供 `ferry-0.3.3-arm64.pkg` / `ferry-0.3.3-arm64.tar.gz`。
 
 ## [0.3.2] - 2026-12-21
 

@@ -21,6 +21,21 @@ const END_MARK: &str = "<!-- connection-proofs:end -->";
 const PROMISE_HEADER: [&str; 5] = ["id", "level", "status", "promise", "evidence"];
 const LEDGER_HEADER: [&str; 6] = ["id", "kind", "ref", "file", "count", "statement"];
 const KANI_HEADER: [&str; 5] = ["harness", "status", "source_sha", "wall_s", "kani_version"];
+const EXPECTED_KANI: &str = "proofs/expected_kani.json";
+const RECEIPT_JSON: &str = "proofs/proof-receipt.json";
+/// 证明收据绑定的文件：源码、Kani/Lean 规格、对账表、台账、gaps 任一变化都必须重签。
+const RECEIPT_FILES: [&str; 10] = [
+    "src/device/attach.rs",
+    "proofs/connection_kani.rs",
+    "proofs/promises.tsv",
+    "proofs/ledger.tsv",
+    "proofs/expected_kani.json",
+    "proofs/gaps.json",
+    "formal/connection/ConnectionSpec.lean",
+    "formal/connection/Parity.lean",
+    "formal/connection/axioms.txt",
+    "formal/connection/parity_table.csv",
+];
 
 #[derive(Debug, Clone)]
 struct LedgerRow {
@@ -122,6 +137,30 @@ fn source_hash(root: &Path) -> Result<String, String> {
     h.update(&a);
     h.update(&b);
     Ok(h.finalize().iter().map(|x| format!("{x:02x}")).collect())
+}
+
+fn sha256_hex_file(root: &Path, rel: &str) -> Result<String, String> {
+    let bytes = fs::read(root.join(rel)).map_err(|e| format!("读不到 {rel}：{e}"))?;
+    let mut h = Sha256::new();
+    h.update(&bytes);
+    Ok(h.finalize().iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// 从 Kani 源码里扫出所有 `fn proof_*` harness 名字。
+fn scan_kani_harnesses(src: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for line in src.lines() {
+        if let Some(pos) = line.find("fn proof_") {
+            let name: String = line[pos + 3..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                out.insert(name);
+            }
+        }
+    }
+    out
 }
 
 fn render_block(promises: &[PromiseRow], ledger: &[LedgerRow]) -> String {
@@ -229,6 +268,12 @@ fn check_repo(root: &Path) -> Result<(), Vec<String>> {
     let Some(gaps_text) = must_read("proofs/gaps.json", &mut errors) else {
         return Err(errors);
     };
+    let Some(expected_text) = must_read(EXPECTED_KANI, &mut errors) else {
+        return Err(errors);
+    };
+    let Some(receipt_text) = must_read(RECEIPT_JSON, &mut errors) else {
+        return Err(errors);
+    };
 
     let promises = match parse_promises(&promises_text) {
         Ok(v) => v,
@@ -251,6 +296,56 @@ fn check_repo(root: &Path) -> Result<(), Vec<String>> {
             Vec::new()
         }
     };
+
+    // expected_kani.json：每个 harness 必须有期望结论，缺记录 = UNVERIFIED（不通过）。
+    let mut expected_harnesses: HashSet<String> = HashSet::new();
+    match serde_json::from_str::<serde_json::Value>(&expected_text) {
+        Ok(v) => match v.get("harnesses").and_then(|h| h.as_array()) {
+            Some(arr) if !arr.is_empty() => {
+                for (i, item) in arr.iter().enumerate() {
+                    let name = item.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let expected = item.get("expected").and_then(|x| x.as_str()).unwrap_or("");
+                    if name.trim().is_empty() {
+                        errors.push(format!(
+                            "proofs/expected_kani.json: harnesses[{i}].name 为空"
+                        ));
+                        continue;
+                    }
+                    if !expected_harnesses.insert(name.to_string()) {
+                        errors.push(format!("proofs/expected_kani.json: harness 重复：{name}"));
+                    }
+                    if !["PASS", "INTRACTABLE"].contains(&expected) {
+                        errors.push(format!(
+                            "proofs/expected_kani.json: {name} 的 expected 应为 PASS/INTRACTABLE，实际 {expected}"
+                        ));
+                    }
+                    if expected == "INTRACTABLE" && !gaps_text.contains(name) {
+                        errors.push(format!(
+                            "proofs/expected_kani.json: {name} 标 INTRACTABLE 但 gaps.json 没有对应说明"
+                        ));
+                    }
+                }
+            }
+            _ => errors.push("proofs/expected_kani.json: harnesses 必须是非空数组".into()),
+        },
+        Err(e) => errors.push(format!("proofs/expected_kani.json 解析失败：{e}")),
+    }
+    let kani_src = fs::read_to_string(root.join("proofs/connection_kani.rs")).unwrap_or_default();
+    let source_harnesses = scan_kani_harnesses(&kani_src);
+    for h in &expected_harnesses {
+        if !source_harnesses.contains(h) {
+            errors.push(format!(
+                "proofs/expected_kani.json 登记了不存在的 harness `{h}`"
+            ));
+        }
+    }
+    for h in &source_harnesses {
+        if !expected_harnesses.contains(h) {
+            errors.push(format!(
+                "proofs/connection_kani.rs 有未登记的 harness `{h}`（补进 expected_kani.json）"
+            ));
+        }
+    }
 
     // gaps.json + 允许的核心公理
     let mut allowed_axioms: HashSet<String> = HashSet::new();
@@ -374,17 +469,49 @@ fn check_repo(root: &Path) -> Result<(), Vec<String>> {
     };
     let mut kani_map: HashMap<String, (String, String)> = HashMap::new();
     for row in &kani_rows {
-        kani_map.insert(row[0].clone(), (row[1].clone(), row[2].clone()));
+        if kani_map
+            .insert(row[0].clone(), (row[1].clone(), row[2].clone()))
+            .is_some()
+        {
+            errors.push(format!(
+                "proofs/kani_results.tsv: harness {} 结果重复",
+                row[0]
+            ));
+        }
     }
     let kani_ledger_refs: HashSet<String> = ledger
         .iter()
         .filter(|r| r.kind == "kani")
         .map(|r| r.ref_name.clone())
         .collect();
+    for h in &expected_harnesses {
+        if !kani_map.contains_key(h) {
+            errors.push(format!(
+                "proofs/expected_kani.json 登记的 harness `{h}` 没有 kani_results.tsv 记录（UNVERIFIED，不通过）"
+            ));
+        }
+        if !kani_ledger_refs.contains(h) {
+            errors.push(format!(
+                "proofs/expected_kani.json 登记的 harness `{h}` 未在 ledger.tsv 登记"
+            ));
+        }
+    }
     for h in kani_map.keys() {
+        if !expected_harnesses.contains(h) {
+            errors.push(format!(
+                "proofs/kani_results.tsv: harness `{h}` 未在 expected_kani.json 登记"
+            ));
+        }
         if !kani_ledger_refs.contains(h) {
             errors.push(format!(
                 "proofs/kani_results.tsv: harness {h} 未在 ledger.tsv 登记（孤儿结果）"
+            ));
+        }
+    }
+    for r in &kani_ledger_refs {
+        if !expected_harnesses.contains(r) {
+            errors.push(format!(
+                "proofs/ledger.tsv: Kani 证据 `{r}` 未在 expected_kani.json 登记"
             ));
         }
     }
@@ -508,6 +635,41 @@ fn check_repo(root: &Path) -> Result<(), Vec<String>> {
         }
     }
 
+    // 证明收据：源码/证明/对账表/台账任一变化都必须重签，否则 stale
+    match serde_json::from_str::<serde_json::Value>(&receipt_text) {
+        Ok(v) => {
+            if v.get("policy_version").and_then(|x| x.as_str()) != Some("1") {
+                errors.push("proofs/proof-receipt.json: policy_version 应为 \"1\"".into());
+            }
+            match v.get("files").and_then(|x| x.as_object()) {
+                Some(files) => {
+                    for rel in RECEIPT_FILES {
+                        match files.get(rel).and_then(|x| x.as_str()) {
+                            None => errors.push(format!(
+                                "proofs/proof-receipt.json 缺 `{rel}`（跑 just proof-status 重签）"
+                            )),
+                            Some(want) => match sha256_hex_file(root, rel) {
+                                Ok(got) if got == want => {}
+                                Ok(_) => errors.push(format!(
+                                    "proof-receipt.json 过期：`{rel}` 变了，跑 `just proof-status` 重签"
+                                )),
+                                Err(e) => errors.push(e),
+                            },
+                        }
+                    }
+                    for key in files.keys() {
+                        if !RECEIPT_FILES.contains(&key.as_str()) {
+                            errors
+                                .push(format!("proofs/proof-receipt.json 含有未登记文件 `{key}`"));
+                        }
+                    }
+                }
+                None => errors.push("proofs/proof-receipt.json: 缺 files 对象".into()),
+            }
+        }
+        Err(e) => errors.push(format!("proofs/proof-receipt.json 解析失败：{e}")),
+    }
+
     // 文档台账块必须与 TSV 生成结果一致
     let expected_block = render_block(&promises, &ledger);
     match extract_doc_block(&docs_text) {
@@ -535,7 +697,19 @@ fn rewrite_connection_docs(root: &Path) -> Result<(), String> {
     )?;
     let docs = fs::read_to_string(root.join("docs/connection.md")).map_err(|e| e.to_string())?;
     let next = replace_doc_block(&docs, &render_block(&promises, &ledger))?;
-    fs::write(root.join("docs/connection.md"), next).map_err(|e| e.to_string())
+    fs::write(root.join("docs/connection.md"), next).map_err(|e| e.to_string())?;
+
+    let mut files = serde_json::Map::new();
+    for rel in RECEIPT_FILES {
+        files.insert(rel.to_string(), sha256_hex_file(root, rel)?.into());
+    }
+    let receipt = serde_json::json!({
+        "policy_version": "1",
+        "note": "由 just proof-status 生成；这些源码/规格/台账/对账表改了就必须重签，否则 proof-honesty 判 stale",
+        "files": files,
+    });
+    let text = serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())? + "\n";
+    fs::write(root.join(RECEIPT_JSON), text).map_err(|e| e.to_string())
 }
 
 fn write_file(root: &Path, rel: &str, content: &str) {
@@ -585,6 +759,16 @@ fn fixture() -> tempfile::TempDir {
         "'Ferry.Connection.spec_thm' depends on axioms: [propext]\n",
     );
     write_file(root, "formal/connection/parity_table.csv", "h,x\n1,2\n");
+    write_file(
+        root,
+        "formal/connection/Parity.lean",
+        "import ConnectionSpec\n",
+    );
+    write_file(
+        root,
+        "proofs/expected_kani.json",
+        r#"{"version":"1","harnesses":[{"name":"proof_h","expected":"PASS"}]}"#,
+    );
     write_file(
         root,
         "proofs/gaps.json",
@@ -730,6 +914,42 @@ fn 证明诚实门禁的负向样本都能红() {
         );
     });
     expect_red(errs, "statement", "gap missing field");
+
+    // 11. expected_kani 漏登记源码里的 harness
+    let errs = errors_after(|root| {
+        write_file(
+            root,
+            "proofs/expected_kani.json",
+            r#"{"version":"1","harnesses":[]}"#,
+        );
+    });
+    expect_red(errs, "有未登记的 harness", "expected kani missing harness");
+
+    // 12. expected_kani 登记了不存在的 harness / 缺结果
+    let errs = errors_after(|root| {
+        write_file(
+            root,
+            "proofs/expected_kani.json",
+            r#"{"version":"1","harnesses":[{"name":"proof_h","expected":"PASS"},{"name":"proof_ghost","expected":"PASS"}]}"#,
+        );
+    });
+    expect_red(errs, "不存在的 harness", "expected kani ghost");
+
+    // 13. 证明收据过期（Lean 规格被改但没重签）
+    let errs = errors_after(|root| {
+        write_file(
+            root,
+            "formal/connection/Parity.lean",
+            "import ConnectionSpec\n-- changed without re-sign\n",
+        );
+    });
+    expect_red(errs, "proof-receipt.json 过期", "stale proof receipt");
+
+    // 14. 缺证明收据 = 不通过
+    let errs = errors_after(|root| {
+        fs::remove_file(root.join("proofs/proof-receipt.json")).unwrap();
+    });
+    expect_red(errs, "proof-receipt.json", "missing proof receipt");
 }
 
 #[test]

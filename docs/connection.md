@@ -43,9 +43,11 @@ Android File Transfer / Android File Transfer Agent / OpenMTP / AndroidFileTrans
 - **Lean 4 独立规格**（`formal/connection/ConnectionSpec.lean` + `Parity.lean` → `just lean-build` / `just parity-table`）：不引用 Rust，另写一份语义并证明全称定理；`formal/connection/parity_table.csv` 由 `lake exe parity` 生成，Rust 测试逐行重算 228 组组合比对；
 - **Rust 穷举测试**（`src/device/attach.rs`）：穷举手表 + 手机 / 相机 / 未知设备的排列组合，并同时断言「不该发生的副作用」：不打开 `0003`、不误开手机、多台未知报错。
 
-`just proof-honesty` / `just verify` 的门禁会核对「承诺 ↔ 证据 ↔ 源码」三方：
+`just proof-honesty` / `just verify` 的门禁会核对「承诺 ↔ 证据 ↔ 源码」四方：
 
 - 承诺里的每个证据 ID 必须在台账登记，台账里的每条证据必须被至少一条承诺引用（无孤儿、无漏登）；
+- **expected_kani.json**：源码里每个 `#[kani::proof]` harness 都必须在期望表登记，且必须有 `PASS` 记录；缺记录 = UNVERIFIED（不通过）；`INTRACTABLE` 必须在 `gaps.json` 写明；
+- **proof-receipt.json**：绑定 `attach.rs`、Kani 源码、promises/ledger/expected/gaps、Lean 规格/公理记录/对账表的 sha256；其中任一文件变了而没收据重签，门禁判 stale（`just proof-status` 重签）；
 - 证据文件与符号必须真实存在；Kani 结果必须 `PASS` 且源码 sha256 与当前一致（源码变了旧收据自动作废）；
 - Lean 文件不得出现 `sorry`/`admit`/`axiom`，`#print axioms` 记录只能含标准核心公理；
 - Lean 对账表的数据行数必须与台账 `count` 一致；

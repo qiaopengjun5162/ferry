@@ -384,7 +384,7 @@ just clean-help   # 看全部命令
 连接判定另有三层形式化证据：`just formal-check` 跑 Lean 独立规格与全称定理
 （`formal/connection/`）、Kani 有界模型检查（`proofs/connection_kani.rs`）、228 组
 Lean↔Rust 对账，以及 `proof-honesty` 四方核对门禁（承诺 ↔ 证据 ↔ 源码 ↔ 文档台账，
-含 10 个必须能红的负向样本）。说明和诚实边界见 [docs/connection.md](docs/connection.md)。
+含 14 个必须能红的负向样本，以及 expected_kani / proof-receipt 绑定）。说明和诚实边界见 [docs/connection.md](docs/connection.md)。
 
 libmtp 退路要用的三个环境变量（libclang / brew 头文件 / 给 libmtp 写的
 pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编译根本不碰它们。

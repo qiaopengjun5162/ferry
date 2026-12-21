@@ -1,0 +1,16 @@
+{
+  "files": {
+    "formal/connection/ConnectionSpec.lean": "0e770aefe143ccdabfdd5d61796268519a89993e86edd0f252cf8b202dcf2451",
+    "formal/connection/Parity.lean": "dc93d285d2ba4c7420d83b28f73ad91935549e4a8ffae2a22c1ca117041f2fd4",
+    "formal/connection/axioms.txt": "43ba276700b7d64e334db49d9a905df8f9196ab136d3571247de43a455cd3de5",
+    "formal/connection/parity_table.csv": "6b7c987250b037e6e53f910c522a720df1d1bc0b0f603b6ce45e625b509b8b2b",
+    "proofs/connection_kani.rs": "d3e8026c774a1433f6fe1d139e824643e96a5eef9dcaab3f7b57f108901effd1",
+    "proofs/expected_kani.json": "f988f5e7b6088c2ade02fd886974dcce22ee7f0ebedb2e60f573cf8451d0e551",
+    "proofs/gaps.json": "ec54c1cf9eeffdb7504da644557875e5ebcb7da3faeceb46359ca8ec861cf3e4",
+    "proofs/ledger.tsv": "07bb679ddca01d255d3fddd0a987261bd6ddab3436f8d009596bbcb595b0dfdb",
+    "proofs/promises.tsv": "8b83256933911eb8edbb123dc799fd5f7c448a1838b51fca1f6b11164dda4534",
+    "src/device/attach.rs": "45f6ae95589062deae81db3dd23b2b933ffc78220097359c4eef0db6ad7c5799"
+  },
+  "note": "由 just proof-status 生成；这些源码/规格/台账/对账表改了就必须重签，否则 proof-honesty 判 stale",
+  "policy_version": "1"
+}

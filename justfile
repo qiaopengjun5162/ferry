@@ -31,6 +31,8 @@ TEST_MP3 := env_var_or_default("TEST_MP3", "")
 DEST := env_var_or_default("DEST", "")
 # bench-fit 的点数（默认 5 万，N=200000 加量）
 N := env_var_or_default("N", "")
+# 发布预检的目标版本（默认读 Cargo.toml）
+VERSION := env_var_or_default("VERSION", "")
 
 # build: 编译出 target/debug/ferry
 build:
@@ -134,7 +136,7 @@ parity-table:
     lake exe parity > "$tmp"
     mv "$tmp" parity_table.csv
 
-# proof-honesty: 承诺 ↔ 证据 ↔ 源码 ↔ 文档台账 四方核对（含 10 个负向样本必须能红）
+# proof-honesty: 承诺 ↔ 证据 ↔ 源码 ↔ 文档台账 四方核对（含 14 个负向样本必须能红）
 proof-honesty:
     cargo test {{ cargo_flags }} --test proof_honesty
 
@@ -144,6 +146,37 @@ proof-status:
 
 # formal-check: 形式化层本机全量复核（Lean 编译 + Kani + proof-honesty）
 formal-check: lean-build kani proof-honesty
+
+# release-preflight: 发布前 fail-closed 检查（借鉴 factseal ops-change-safety）
+# 检查：已跟踪文件干净、Cargo.lock 版本一致、CHANGELOG 有条目、标签不存在、门禁与形式化全过
+release-preflight:
+    #!/usr/bin/env sh
+    set -eu
+    version="{{VERSION}}"
+    if [ -z "$version" ]; then
+      version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+    fi
+    [ -n "$version" ] || { echo "读不出 Cargo.toml 的版本号"; exit 1; }
+    echo "==> 发布预检 v$version"
+    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+      echo "已跟踪文件有未提交改动，先提交再发布："
+      git status --short --untracked-files=no
+      exit 1
+    fi
+    lockver=$(awk '/^name = "ferry"$/{f=1;next} f&&/^version =/{gsub(/"/,"",$3);print $3;exit}' Cargo.lock)
+    [ "$lockver" = "$version" ] || { echo "Cargo.lock 里 ferry 是 $lockver，与 $version 不一致"; exit 1; }
+    grep -q "^## \[$version\]" CHANGELOG.md || { echo "CHANGELOG 没有 [$version] 条目"; exit 1; }
+    if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+      echo "标签 v$version 已存在（发布不可重放）"; exit 1
+    fi
+    echo "==> proof-honesty + verify + formal-check"
+    just proof-honesty
+    just verify
+    just formal-check
+    echo "预检通过。下一步："
+    echo "  just pkg"
+    echo "  (cd target/release && tar czf ferry-$version-arm64.tar.gz ferry)"
+    echo "  git tag -a v$version -m \"v$version\" && git push origin master && git push origin v$version"
 
 # bench-fit: FIT 解码基准（默认 5 万点；N=200000 加量）。改解码逻辑前后各跑一次对比
 bench-fit:
