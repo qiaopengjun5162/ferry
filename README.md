@@ -443,4 +443,4 @@ pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编
 
 产品规格与技术文档：定位 [docs/positioning.md](docs/positioning.md)、
 需求与验收 [docs/spec.md](docs/spec.md)、技术设计 [docs/design.md](docs/design.md)、
-任务台账 [docs/tasks.md](docs/tasks.md)。
+任务台账 [docs/tasks.md](docs/tasks.md)、发布物料 [docs/launch/README.md](docs/launch/README.md)。
