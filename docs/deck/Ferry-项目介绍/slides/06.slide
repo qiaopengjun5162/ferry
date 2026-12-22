@@ -15,7 +15,7 @@
         <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
 
         <Box style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 18, paddingBottom: 18 }}>
-            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>把歌、跑步记录传进手表</Text>
+            <Text style={{ flex: 3, fontSize: 17, color: '#081F5C', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>把歌、跑步记录、训练计划传进手表</Text>
             <Text style={{ flex: 2, fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>USB 数据线 + 文件系统</Text>
             <Text style={{ flex: 5, fontSize: 16, color: '#B3261E', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>做不到。浏览器和小程序都碰不到 USB。</Text>
         </Box>
@@ -42,7 +42,7 @@
     </Box>
 
     <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把东西送进佳明，把数据算回本地</Text>
         <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>06</Text>
     </Box>
 </Slide>

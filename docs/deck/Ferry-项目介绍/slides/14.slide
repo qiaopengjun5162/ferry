@@ -1,10 +1,54 @@
-<Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
-    <Box style={{ flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.42, textAlign: 'center' }}>它做的事很小：把东西送进去。</Text>
-        <Text style={{ fontSize: 48, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1.42, textAlign: 'center' }}>小到不值得为它开一个 App。</Text>
+<Slide style={{ background: '#F5F5F5', padding: 60, flexDirection: 'column' }}>
+    <Box style={{ flexDirection: 'column', gap: 14 }}>
+        <Text style={{ fontSize: 36, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.2 }}>v0.3：把东西送进去，也把数据算出来</Text>
+        <Box style={{ width: '100%', height: 1, background: '#D4D7E0' }} />
     </Box>
 
-    <Box style={{ width: 96, height: 1, background: '#2A3A6E', marginTop: 48, marginBottom: 26 }} />
+    <Box style={{ flexDirection: 'row', gap: 40, marginTop: 28, height: 410 }}>
+        <Box style={{ width: 300, background: '#041133', borderRadius: 8, padding: 32, flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>2026-12-21</Text>
+            <Box style={{ flexDirection: 'column', gap: 12 }}>
+                <Text style={{ fontSize: 52, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.1 }}>v0.3</Text>
+                <Text style={{ fontSize: 18, color: '#A3AFDA', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>训练计划闭环<br />本地跑后指标</Text>
+            </Box>
+            <Text style={{ fontSize: 15, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>Forerunner 265<br />真机验证通过</Text>
+        </Box>
 
-    <Text style={{ fontSize: 16, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", letterSpacing: '0.06em' }}>Ferry · 渡　｜　v0.2.0　｜　2026-12-02</Text>
+        <Box style={{ flex: 1, flexDirection: 'column' }}>
+            <Box style={{ flexDirection: 'row', gap: 20, paddingBottom: 20, borderBottom: '1px solid #D4D7E0' }}>
+                <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#334EAC', lineHeight: 1.1 }}>01</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>课表进去</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>结构化计划 JSON → FIT workout → 手表「训练 → 训练计划」；也能只导出 .fit 或 Intervals.icu 课表。</Text>
+                </Box>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', gap: 20, paddingTop: 20, paddingBottom: 20, borderBottom: '1px solid #D4D7E0' }}>
+                <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#334EAC', lineHeight: 1.1 }}>02</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>数据出来</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>GPX / TCX / FIT → ferry run brief / metrics，本地算 CTL / ATL / ACWR / VDOT，不联网、不上传。</Text>
+                </Box>
+            </Box>
+
+            <Box style={{ flexDirection: 'row', gap: 20, paddingTop: 20 }}>
+                <Text style={{ fontSize: 26, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#334EAC', lineHeight: 1.1 }}>03</Text>
+                <Box style={{ flex: 1, flexDirection: 'column', gap: 5 }}>
+                    <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C' }}>边界不变</Text>
+                    <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>不内置 LLM、不存对话、不调云端 AI；计划与解释都在外部工具里，Ferry 只负责本地的送与算。</Text>
+                </Box>
+            </Box>
+        </Box>
+    </Box>
+
+    <Box style={{ background: '#334EAC', borderRadius: 8, paddingTop: 16, paddingBottom: 16, paddingLeft: 28, paddingRight: 28, marginTop: 24 }}>
+        <Text style={{ fontSize: 20, color: '#FFFFFF', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.5 }}>
+            <span style={{ fontWeight: 'bold' }}>不变的底线：</span>不经过佳明的云，钥匙在你手里。
+        </Text>
+    </Box>
+
+    <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把东西送进佳明，把数据算回本地</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>14</Text>
+    </Box>
 </Slide>

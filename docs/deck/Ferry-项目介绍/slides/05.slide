@@ -24,7 +24,7 @@
         <Box style={{ flex: 1, flexDirection: 'column', gap: 10, paddingRight: 8 }}>
             <Text style={{ fontSize: 30, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#A3AFDA', lineHeight: 1 }}>03</Text>
             <Text style={{ fontSize: 20, fontWeight: 'bold', fontFamily: "'思源黑体','PingFang SC',sans-serif", color: '#081F5C', marginTop: 6 }}>它自己认路</Text>
-            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>歌走手表、记录转 FIT、照片认成绩。已传过的跳过。</Text>
+            <Text style={{ fontSize: 16, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>歌/记录进手表、课表进训练、照片认成绩；跑后本地算指标。</Text>
         </Box>
 
         <Text style={{ fontSize: 20, color: '#A3AFDA', paddingLeft: 12, paddingRight: 20 }}>→</Text>
@@ -38,11 +38,12 @@
 
     <Box style={{ marginTop: 30 }}>
         <CodeBlock
-            code={`make shortcut             # 桌面放个图标，双击就能用（只做一次）
-ferry 歌.mp3              # 送进手表 Music
-ferry ~/下载              # 先看里面是什么，再分三路送
-ferry 完赛证书.jpg        # 认出日期 / 距离 / 成绩，写进 Connect
-ferry                     # 什么都不给：一步一步问你`}
+            code={`just shortcut            # 桌面放个图标，双击就能用（只做一次）
+ferry 歌.mp3             # 送进手表 Music
+ferry 完赛证书.jpg       # 认出日期 / 距离 / 成绩，写进 Connect
+ferry workout plan.json  # 训练课表编成 FIT，写进手表
+ferry run brief run.gpx  # 跑后数据在本地算成摘要/指标
+ferry                    # 什么都不给：一步一步问你`}
             language='bash'
             width={1160}
             fontSize={15}
@@ -51,7 +52,7 @@ ferry                     # 什么都不给：一步一步问你`}
     </Box>
 
     <Box style={{ position: 'absolute', left: 60, right: 60, bottom: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把电脑上的东西送进佳明</Text>
+        <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>Ferry · 把东西送进佳明，把数据算回本地</Text>
         <Text style={{ fontSize: 14, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>05</Text>
     </Box>
 </Slide>
