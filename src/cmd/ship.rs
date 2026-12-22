@@ -33,12 +33,13 @@ pub(crate) fn guide<R: std::io::BufRead>(
     device: Arc<dyn MusicDevice>,
     folder: TargetFolder,
 ) -> Result<()> {
-    println!("Ferry · 把电脑上的东西送进佳明。\n");
+    println!("Ferry · 把东西送进佳明，把数据算回本地。\n");
     println!("把要送的东西拖进这个窗口，再按回车：");
     println!("   歌            → 手表（要插数据线）");
     println!("   跑步记录      → 手表（要插数据线）");
     println!("   成绩单照片    → 佳明账号（不用插表）");
-    println!("\n什么都不拖、直接回车，就退出。\n");
+    println!("\n训练课表：ferry workout plan.json　跑后数据：ferry run brief / metrics");
+    println!("什么都不拖、直接回车，就退出。\n");
 
     loop {
         print!("> ");

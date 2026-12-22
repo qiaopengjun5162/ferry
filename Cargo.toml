@@ -3,9 +3,10 @@ name = "ferry"
 version = "0.3.3"
 edition = "2024"
 rust-version = "1.90"
-description = "Ferry · 把电脑上的东西送进佳明"
+description = "Ferry · 把东西送进佳明，把数据算回本地"
 license = "MIT"
-keywords = ["garmin", "mtp", "cli"]
+repository = "https://github.com/qiaopengjun5162/ferry"
+keywords = ["garmin", "mtp", "cli", "fit", "training-plan"]
 categories = ["command-line-utilities"]
 readme = "README.md"
 

@@ -86,7 +86,7 @@ const GPX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 #[test]
-fn bare_run_prints_the_four_usages() {
+fn bare_run_prints_the_usages() {
     let s = Sandbox::new("bare");
     let o = s.ferry_args(&[]);
     let t = text(&o);
@@ -96,8 +96,12 @@ fn bare_run_prints_the_four_usages() {
         "首屏要给人能直接照抄的用法：{t}"
     );
     assert!(
-        t.contains("把电脑上的东西送进佳明"),
+        t.contains("把东西送进佳明，把数据算回本地"),
         "首屏先讲清它做什么：{t}"
+    );
+    assert!(
+        t.contains("ferry workout plan.json") && t.contains("ferry run brief run.gpx"),
+        "训练课表和跑后数据也要在首屏能照抄：{t}"
     );
 }
 
@@ -870,6 +874,7 @@ fn run_help_lists_new_subcommands_under_run() {
         );
     }
     let top = text(&s.ferry_args(&["--help"]));
+    assert!(top.contains("workout"), "顶层帮助要列出训练计划入口：{top}");
     assert!(
         !top.contains("playlist"),
         "顶层帮助不该出现 `playlist`（它只在 run 下面）：{top}"

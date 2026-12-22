@@ -1,9 +1,12 @@
-//! Ferry · 渡 —— 把电脑上的东西送进佳明。
+//! Ferry · 渡 —— 把东西送进佳明，把数据算回本地。
 //!
-//! 唯一入口是 `ferry <东西>`：先看里面是什么（route），再分三路送。
+//! 入口是 `ferry <东西>`：先看里面是什么（route），再分三路送。
 //!   - 歌 → 手表：scanner 扫描去重、plan 定名、device 经 MTP 写入、sent 记账本
 //!   - 跑步记录 → 手表：activity 解析 GPX/TCX/ZIP 转 FIT，写进手表并读回校验
 //!   - 成绩单照片 → 账号：cert 本机 OCR 认日期/距离/成绩，connect 写入 Connect
+//!
+//! 另外两头：`ferry workout` 把训练课表编成 FIT 写入手表（workout）；
+//! `ferry run brief` / `ferry run metrics` 把本地 GPX/TCX/FIT 算成摘要与指标（activity/coach）。
 //!
 //! 设备层是 `MusicDevice` trait + 纯 Rust MTP 实现（libmtp 是可选退路），
 //! 将来换底层库不用动上面三层。

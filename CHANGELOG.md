@@ -2,6 +2,11 @@
 
 从 v0.2.0 开始记版本。更早的提交看 `git log`。
 
+## [未发布]
+
+- 产品定位收口为双向：**「把东西送进佳明，把数据算回本地」**。同步 README、定位文档、CLI 帮助与向导首屏、安装包欢迎页、Cargo 元数据、GitHub 仓库描述与话题标签；训练课表（`ferry workout`）和跑后数据（`ferry run brief / metrics`）现在也出现在顶层用法里。
+- 历史产物 `docs/story/ferry-story.html` 保留 v0.2.0 原文，顶部加注当前定位；`docs/deck` 的 pptx 待 `slidep` / editor_sdk 可用时从 slides 重建。
+
 ## 怎么装（只看这一段就够）
 
 下载本页下面标着 **「双击安装（推荐）」** 的 `ferry-*.pkg`，双击 → 输一次开机密码 → 完成。
