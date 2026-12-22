@@ -25,7 +25,7 @@
 | T-10 | 蓝牙/Wi-Fi 直传 | 非目标 | 不做 | Garmin 协议不开放，已明确边界 |
 | T-11 | 下一次发版（0.3.5）带走未发布小改 | NFR-07 / AC-12 | 完成 | v0.3.5 Release（`just pkg` 自检 + 预检） |
 | T-12 | Spec / Design / Tasks 文档三件套 | SDD 流程 | 完成 | `docs/spec.md`、`docs/design.md`、本文件 |
-| T-13 | 对外发布物料：小红书卡片/文案/长文 | 定位传播 | 完成 | `docs/launch/`（9 张 GIF/PNG + 纸刊风封面 + 文案 + 长文）、`just launch-cards`；MoonPub 公众号草稿 media_id 100020844（手机预览已发）；小红书合规包 dry-run 通过 |
+| T-13 | 对外发布物料：小红书卡片/文案/长文 | 定位传播 | 完成 | `docs/launch/`（9 张 GIF/PNG + 纸刊风封面 + 文案 + 长文）、`just launch-cards`；MoonPub 公众号草稿 media_id 100020865（手机预览已发）；小红书图文与长文已发 |
 | T-14 | 小红书图文真实发布（xhs-publish --execute） | T-13 后续 | 完成 | 已发布 note-01「佳明本地摆渡工具 Ferry」（9 图，成功页返回，台账已记） |
 | T-15 | 小红书长文发布（xhs-longform --execute） | T-13 后续 | 完成 | 已发布「把 AI 计划送进佳明」（success 页返回，台账已记；长文不导入图） |
 
