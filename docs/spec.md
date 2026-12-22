@@ -220,7 +220,7 @@
 | AC-09 | 歌/跑步记录/成绩单入口与回执不回归 | FR-05 | `tests/cli.rs` + 真机记录 |
 | AC-10 | 连接状态机不打开 `0003`、不传进手机；Kani/Lean/对账全过 | FR-06 | `just formal-check` |
 | AC-11 | `just verify` 全绿；覆盖率/变异门槛满足 | NFR-01–03 | `just verify` / `llvm-cov` / `mutants` |
-| AC-12 | pkg 两文件可执行且版本正确；Release 提供 pkg+tar | NFR-06 | `pkgutil --expand-full` + `gh release view v0.3.4` |
+| AC-12 | pkg 两文件可执行且版本正确；Release 提供 pkg+tar | NFR-06 | `just pkg` 自检（展开 pkg + 版本比对）+ `pkgutil --expand-full` + `gh release view` |
 
 ## 9. 任务拆解
 

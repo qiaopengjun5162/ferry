@@ -21,7 +21,7 @@
 | T-05 | 跑后 `brief` / `metrics` | FR-04 / AC-07/08 | 完成 | `src/activity/brief.rs`、`src/coach/`、CLI 测试 |
 | T-06 | 音乐/旧记录/成绩单辅助航线 | FR-05 / AC-09 | 完成 | 现有模块 + Forerunner 265 / 真账号记录 |
 | T-07 | 连接状态机与形式化 | FR-06 / AC-10 | 完成 | `formal/connection/`、`proofs/`、`just formal-check` |
-| T-08 | 安装包 + `Ferry.command` + 发布 0.3.4 | NFR-06 / AC-12 | 完成 | `scripts/build-pkg.sh`、GitHub Release v0.3.4 |
+| T-08 | 安装包 + `Ferry.command` + 发布 0.3.4 | NFR-06 / AC-12 | 完成 | `scripts/build-pkg.sh` 自检、GitHub Release v0.3.4 |
 | T-09 | 用户验证 5–10 人（计划进表 / 跑后回 AI / 传歌） | 定位验证 | **未开始** | 待找真实用户；记录首次成功时间与二次使用 |
 | T-10 | 蓝牙/Wi-Fi 直传 | 非目标 | 不做 | Garmin 协议不开放，已明确边界 |
 | T-11 | 下一次发版（0.3.5）带走未发布小改 | NFR-07 / AC-12 | 待定 | 等用户验证/需要时走 `just release-preflight` |

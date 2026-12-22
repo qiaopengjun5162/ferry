@@ -75,6 +75,17 @@ productbuild \
     --package-path "$STAGE/pkgs" \
     "$OUT" >/dev/null
 
+echo "==> 自检安装包内容"
+mkdir -p "$STAGE/verify"
+pkgutil --expand-full "$OUT" "$STAGE/verify/pkg" >/dev/null
+BIN_IN_PKG=$(find "$STAGE/verify/pkg" -path '*/Payload/usr/local/bin/ferry' -type f | head -1)
+LAUNCHER_IN_PKG=$(find "$STAGE/verify/pkg" -path '*/Payload/Applications/Ferry.command' -type f | head -1)
+[ -n "$BIN_IN_PKG" ] && [ -x "$BIN_IN_PKG" ] || die "安装包里没有可执行的 /usr/local/bin/ferry"
+[ -n "$LAUNCHER_IN_PKG" ] && [ -x "$LAUNCHER_IN_PKG" ] || die "安装包里没有可执行的 /Applications/Ferry.command"
+GOT_VERSION=$("$BIN_IN_PKG" --version 2>/dev/null || true)
+[ "$GOT_VERSION" = "ferry $VERSION" ] || die "包内二进制版本是「${GOT_VERSION}」，期望「ferry $VERSION」"
+echo "     ferry $VERSION ✓  /usr/local/bin/ferry ✓  /Applications/Ferry.command ✓"
+
 echo
 echo "打好了：$OUT"
 echo "大小：$(du -h "$OUT" | awk '{print $1}')"

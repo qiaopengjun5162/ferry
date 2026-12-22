@@ -5,6 +5,7 @@
 ## [未发布]
 
 - `docs/spec.md` 按高质量 Spec 模板重写：背景/范围/角色/功能需求（MUST/SHOULD/MUST NOT）/非功能量化指标/约束/接口与错误契约/验收映射/任务拆解/风险表；新增 `docs/design.md`（技术设计）与 `docs/tasks.md`（任务台账），Spec 里只留任务摘要避免两份漂移。
+- `just pkg` 增加安装包自检：自动展开 pkg 并校验 `/usr/local/bin/ferry` 可执行、`/Applications/Ferry.command` 可执行、包内版本与 Cargo.toml 一致。
 - 给 `ferry` 一个不是训练计划的 `.json` 时，不再只说「不认识」，而是说明具体原因（格式不对/校验不过/超过 1MB）并给出 `ferry workout --example` 模板命令。
 
 ## [0.3.4] - 2026-12-22
