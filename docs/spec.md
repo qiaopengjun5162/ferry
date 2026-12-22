@@ -43,7 +43,7 @@
 
 验收：
 
-- `ferry plan.json`、装着合法计划 JSON 的文件夹都能识别；普通 JSON 不被误判；
+- `ferry plan.json`、装着合法计划 JSON 的文件夹都能识别；普通 JSON 不被误判，明确给出不是计划的原因和 `ferry workout --example` 模板命令；
 - 写表前校验（name/sport/steps、time/distance、步数/名称等边界）；
 - 支持 `ferry workout plan.json --dry-run`、`--out plan.fit`、`--format intervals`；
 - 写入后走读回哈希；结果如实报告成功/失败/没验上；不假报成功；

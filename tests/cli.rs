@@ -179,7 +179,7 @@ fn bad_sent_log_warns_but_clean_log_is_quiet() {
     assert!(!t.contains("已传记录里有"), "没有坏行就不能提坏行：{t}");
 }
 
-/// 回归：普通 JSON 不能冒充训练计划；它还是「不认识的格式」。
+/// 回归：普通 JSON 不能冒充训练计划，并要告诉用户为什么、给模板命令。
 #[test]
 fn random_json_is_not_mistaken_for_a_plan() {
     let s = Sandbox::new("random-json");
@@ -188,7 +188,11 @@ fn random_json_is_not_mistaken_for_a_plan() {
     let t = text(&o);
 
     assert!(!o.status.success());
-    assert!(t.contains("不认识"), "普通 JSON 要当不认识：{t}");
+    assert!(t.contains("不是训练计划"), "要说清不是训练计划：{t}");
+    assert!(
+        t.contains("ferry workout --example"),
+        "要给能直接改的模板：{t}"
+    );
     assert!(!t.contains("— 训练计划 —"), "不能误判成训练计划：{t}");
     assert!(!t.contains("编好了"), "不能拿普通 JSON 去编 FIT：{t}");
 }

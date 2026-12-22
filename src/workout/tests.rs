@@ -2,8 +2,8 @@
 //! 不靠 encode→decode roundtrip（自产自销测不出常量错）。
 
 use super::encode::encode_plan;
-use super::is_plan_file;
 use super::plan::{Duration, Plan, Sport, Step, validate};
+use super::{is_plan_file, plan_file_error};
 use crate::activity::fit::crc16;
 
 /// 黄金样本里官方 SDK 写的 serial_number（file_id field 4）。
@@ -161,14 +161,27 @@ fn 只认解析且校验都过的计划json() {
     let random = dir.path().join("notes.json");
     std::fs::write(&random, r#"{"hello":"world"}"#).unwrap();
     assert!(!is_plan_file(&random), "普通 JSON 不能冒充训练计划");
+    assert!(
+        !plan_file_error(&random).unwrap().is_empty(),
+        "要给出具体原因"
+    );
 
     let bad = dir.path().join("bad.json");
     std::fs::write(&bad, r#"{"name":"空计划","sport":"running","steps":[]}"#).unwrap();
     assert!(!is_plan_file(&bad), "校验不过的计划不算");
+    assert!(
+        plan_file_error(&bad).unwrap().contains("步骤"),
+        "校验不过要给原因：{:?}",
+        plan_file_error(&bad)
+    );
 
     let wrong_ext = dir.path().join("plan.txt");
     std::fs::write(&wrong_ext, std::fs::read_to_string(&good).unwrap()).unwrap();
     assert!(!is_plan_file(&wrong_ext), "扩展名不对不猜");
+    assert!(
+        plan_file_error(&wrong_ext).is_none(),
+        "不是 JSON 候选就不报计划错"
+    );
 
     let huge = dir.path().join("huge.json");
     let good_text = std::fs::read_to_string(&good).unwrap();
@@ -176,11 +189,17 @@ fn 只认解析且校验都过的计划json() {
     std::fs::write(&huge, &exact).unwrap();
     assert_eq!(huge.metadata().unwrap().len(), 1_000_000);
     assert!(is_plan_file(&huge), "正好 1MB 还读");
+    assert!(plan_file_error(&huge).is_none());
 
     let over = dir.path().join("over.json");
     let over_text = format!("{}{}", good_text, " ".repeat(1_000_001 - good_text.len()));
     std::fs::write(&over, over_text).unwrap();
     assert!(!is_plan_file(&over), "多 1 字节就跳过");
+    assert!(
+        plan_file_error(&over).unwrap().contains("超过 1MB"),
+        "太大也要说原因"
+    );
 
     assert!(!is_plan_file(&dir.path().join("missing.json")));
+    assert!(plan_file_error(&dir.path().join("missing.json")).is_none());
 }

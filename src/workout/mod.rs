@@ -20,31 +20,53 @@ use std::path::Path;
 /// 计划 JSON 不该读太大的文件：目录扫描遇到大 JSON 时直接跳过，别拖慢整次扫描。
 const MAX_PLAN_JSON_BYTES: u64 = 1_000_000;
 
-/// 看一个文件是不是训练计划 JSON。
-///
-/// 解析 + 校验都过了才算：随机 JSON 不能冒充计划，也不能让用户以为认对了。
-/// 用在主入口路由（文件和文件夹都认）和 `ferry workout` 的共用判断上。
-pub fn is_plan_file(path: &Path) -> bool {
+/// 读一个 `.json` 候选文件并判断是否训练计划。
+/// 扩展名不是 json 或文件不存在：`None`（不是候选，不算错误）。
+/// 是 json 但读不了/解析不过/校验不过：`Some(Err(人话原因))`。
+fn read_plan_candidate(path: &Path) -> Option<Result<Plan, String>> {
     let is_json = path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("json"));
     if !is_json {
-        return false;
+        return None;
     }
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() || meta.len() > MAX_PLAN_JSON_BYTES {
-        return false;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
     }
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
+    if meta.len() > MAX_PLAN_JSON_BYTES {
+        return Some(Err("文件超过 1MB，不当作训练计划读取".into()));
+    }
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return Some(Err(format!("读不了这个文件（{e}）"))),
     };
-    let Ok(plan) = serde_json::from_str::<Plan>(&text) else {
-        return false;
-    };
-    validate(&plan).is_ok()
+    match serde_json::from_str::<Plan>(&text) {
+        Ok(plan) => Some(match validate(&plan) {
+            Ok(()) => Ok(plan),
+            Err(e) => Err(e.message().to_string()),
+        }),
+        Err(e) => Some(Err(format!(
+            "JSON 格式不对或缺少字段（{e}）；最少需要 name、sport、steps"
+        ))),
+    }
+}
+
+/// 看一个文件是不是训练计划 JSON。
+///
+/// 解析 + 校验都过了才算：随机 JSON 不能冒充计划，也不能让用户以为认对了。
+/// 用在主入口路由（文件和文件夹都认）和 `ferry workout` 的共用判断上。
+pub fn is_plan_file(path: &Path) -> bool {
+    matches!(read_plan_candidate(path), Some(Ok(_)))
+}
+
+/// 明确给到 `.json` 但它不是合法训练计划时，给一句具体原因；不是候选返回 None。
+pub fn plan_file_error(path: &Path) -> Option<String> {
+    match read_plan_candidate(path) {
+        Some(Err(why)) => Some(why),
+        _ => None,
+    }
 }
 
 /// 把计划编成 FIT 字节（不碰文件）。给 dry-run 和 AI 脚本用。

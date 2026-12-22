@@ -230,6 +230,20 @@ fn only_plans(music: usize, runs: usize, images: usize) -> bool {
     music + runs + images == 0
 }
 
+/// 用户明确给了一个 `.json`，但它不是合法训练计划：说清哪错了，并给能改的模板命令。
+fn invalid_plan_hint(paths: &[PathBuf]) -> Option<String> {
+    paths.iter().find_map(|p| {
+        if !p.is_file() {
+            return None;
+        }
+        ferry::workout::plan_file_error(p).map(|why| {
+            format!(
+                "这个 JSON 不是训练计划（{why}）。\n先看一份能直接改的模板：ferry workout --example"
+            )
+        })
+    })
+}
+
 /// 「丢东西进来」的唯一入口：看清是什么，送它去该去的地方。
 ///
 /// 每一步各自兜错：一件事没成，不该把其余几件也一起停下。
@@ -263,6 +277,9 @@ pub(crate) fn send_things(
     }
     let hint = "我认四样：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）、训练计划 JSON。";
     if let Some(why) = nothing_to_send(c.has_work(), c.other, hint) {
+        if let Some(json_hint) = invalid_plan_hint(things) {
+            anyhow::bail!("{json_hint}");
+        }
         anyhow::bail!("{why}");
     }
 
