@@ -225,6 +225,11 @@ pub(crate) fn ship_music(
     })
 }
 
+/// 除了训练计划之外，还有没有别的活要干。
+fn only_plans(music: usize, runs: usize, images: usize) -> bool {
+    music + runs + images == 0
+}
+
 /// 「丢东西进来」的唯一入口：看清是什么，送它去该去的地方。
 ///
 /// 每一步各自兜错：一件事没成，不该把其余几件也一起停下。
@@ -279,7 +284,7 @@ pub(crate) fn send_things(
         if plan_failed {
             tally.failed("训练计划");
         }
-        if c.music + c.runs + c.images == 0 {
+        if only_plans(c.music, c.runs, c.images) {
             if plan_failed {
                 anyhow::bail!("训练计划没送进去，见上面的原因。");
             }
@@ -607,6 +612,17 @@ pub(crate) fn ship_certs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plans_checks_each_kind() {
+        assert!(only_plans(0, 0, 0));
+        assert!(!only_plans(1, 0, 0));
+        assert!(!only_plans(0, 1, 0));
+        assert!(!only_plans(0, 0, 1));
+        assert!(!only_plans(1, 1, 0));
+        assert!(!only_plans(0, 1, 1));
+        assert!(!only_plans(1, 1, 1));
+    }
 
     #[test]
     fn 收尾那句先报没成的再报还差的() {

@@ -17,7 +17,7 @@
                     ['路由', 97.2],
                     ['文件名账本', 98.0],
                     ['成绩单字段', 97.8],
-                    ['命令层 ship', 46.2],
+                    ['命令层 ship', 47.5],
                     ['Connect 登录', 14.1],
                 ]}
                 colors={['#334EAC']}
@@ -32,7 +32,7 @@
         <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'space-between' }}>
             <Box style={{ flexDirection: 'column', gap: 8 }}>
                 <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#081F5C', lineHeight: 1.05 }}>89.5<span style={{ fontSize: 30 }}>%</span></Text>
-                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 函数 90.7% · 674 条测试</Text>
+                <Text style={{ fontSize: 15, color: '#737FA1', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>全库行覆盖率 · 函数 90.7% · 675 条测试</Text>
             </Box>
 
             <Box style={{ flexDirection: 'column', gap: 12, borderTop: '1px solid #D4D7E0', paddingTop: 16 }}>
