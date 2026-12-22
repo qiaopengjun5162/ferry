@@ -36,7 +36,7 @@ FERRY_BIN=$(pwd)/target/debug/ferry cargo run --manifest-path gui-prototype/Carg
 ## 预期现象
 
 - 打开一个标题为「Ferry 桌面原型」的窗口。
-- 把文件拖进窗口后，文件路径列在窗口里。
+- 把歌、跑步记录、成绩单或训练计划 JSON 拖进窗口后，文件路径列在窗口里。
 - 点「送进佳明」后，窗口下方「命令输出」区域**原样显示** `ferry` 的 stdout / stderr
   （不隐藏原始输出，方便自己判断成功还是失败；退出码非 0 时前面加「没送成：」）。
 - 点「清空」会清掉已拖入的路径列表。

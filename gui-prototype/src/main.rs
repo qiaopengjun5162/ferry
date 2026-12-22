@@ -19,7 +19,7 @@ impl Default for FerryApp {
     fn default() -> Self {
         Self {
             files: Vec::new(),
-            status: "把歌、跑步记录或成绩单拖进来，然后点「送进佳明」。".to_string(),
+            status: "把歌、跑步记录、成绩单或训练计划 JSON 拖进来，然后点「送进佳明」。".to_string(),
         }
     }
 }
