@@ -185,6 +185,8 @@ fn bare_ferry_recognizes_a_plan_json() {
         return;
     }
     let s = Sandbox::new("bare-plan");
+    let temp_fit = std::env::temp_dir().join("plan.ferry-workout.fit");
+    let _ = std::fs::remove_file(&temp_fit);
     let plan = s.file("plan.json", PLAN_JSON.as_bytes());
     let o = s.ferry(&[&plan]);
     let t = text(&o);
@@ -207,6 +209,11 @@ fn bare_ferry_recognizes_a_plan_json() {
     assert!(
         t.contains("计划「800m x6 间歇」编好了"),
         "文件夹里的计划也要被编译：{t}"
+    );
+    assert!(
+        !temp_fit.exists(),
+        "没送成时也不该在临时目录留下 FIT：{}",
+        temp_fit.display()
     );
 }
 

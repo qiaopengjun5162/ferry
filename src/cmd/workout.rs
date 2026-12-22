@@ -117,6 +117,7 @@ pub(crate) fn dispatch(
         serial_from_device(device.as_ref())
     };
 
+    let temp_fit = out.is_none();
     let size = write_plan(&plan, serial, &fit_path)?;
     println!(
         "计划「{}」编好了：{}（{} 字节）",
@@ -131,6 +132,9 @@ pub(crate) fn dispatch(
     }
 
     if let Err(e) = probe(device.as_ref()) {
+        if temp_fit {
+            let _ = std::fs::remove_file(&fit_path);
+        }
         anyhow::bail!(
             "{e}\n查一下手表：插好 USB、选「传输文件」模式，屏幕若弹「允许」先点允许。\n只想先生成 FIT 不送表：ferry workout {} --out plan.fit",
             plan_path
@@ -141,11 +145,13 @@ pub(crate) fn dispatch(
     }
 
     let files = vec![fit_path.clone()];
-    let report = device
-        .push_workouts(&files, &mut |_n, _total, name| {
-            println!("送进手表：{name}");
-        })
-        .context("写训练计划到手表失败")?;
+    let pushed = device.push_workouts(&files, &mut |_n, _total, name| {
+        println!("送进手表：{name}");
+    });
+    if temp_fit {
+        let _ = std::fs::remove_file(&fit_path);
+    }
+    let report = pushed.context("写训练计划到手表失败")?;
 
     println!("写进 {}", report.folder);
     if report.ok > 0 {
