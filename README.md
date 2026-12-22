@@ -440,3 +440,7 @@ pkg-config 替身）已经收进 justfile，不用再手敲；默认纯 Rust 编
 哪些坑已经踩过（真证书识别、改源码要重新 build）。工程做法参考了
 [tyrchen/repoctl](https://github.com/tyrchen/repoctl)：统一 justfile 入口（Makefile 只留兼容壳）、`-D warnings` 硬门槛、
 每个真 bug 留一个具名回归测试。
+
+产品规格与技术文档：定位 [docs/positioning.md](docs/positioning.md)、
+需求与验收 [docs/spec.md](docs/spec.md)、技术设计 [docs/design.md](docs/design.md)、
+任务台账 [docs/tasks.md](docs/tasks.md)。

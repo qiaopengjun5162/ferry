@@ -2,6 +2,8 @@
 
 - 版本：v0.3.4 基线 + 未发布小改（2026-12-22）
 - 定位与边界：[docs/positioning.md](positioning.md)
+- 技术设计：[docs/design.md](design.md)
+- 任务台账：[docs/tasks.md](tasks.md)
 - 变更原则：**必须先改本文件，再改代码**；每条功能需求可追溯到验收项与测试命令。
 
 ## 0. 使用约定（避免 Spec 过度官僚化）
@@ -220,20 +222,10 @@
 | AC-11 | `just verify` 全绿；覆盖率/变异门槛满足 | NFR-01–03 | `just verify` / `llvm-cov` / `mutants` |
 | AC-12 | pkg 两文件可执行且版本正确；Release 提供 pkg+tar | NFR-06 | `pkgutil --expand-full` + `gh release view v0.3.4` |
 
-## 9. 任务拆解（对应验收）
+## 9. 任务拆解
 
-| 任务 | 对应 FR/AC | 状态 | 证据 |
-|---|---|---|---|
-| T-01 训练计划校验与 FIT 编译 | FR-02 / AC-02 | 完成 | `src/workout/plan.rs`、`encode.rs`、黄金样本 |
-| T-02 主入口识别单文件/文件夹计划 | FR-01 / AC-01 | 完成 | `src/route.rs` + CLI 测试 |
-| T-03 非法 JSON 原因与模板命令 | FR-01 / AC-01 | 完成（master，未发版） | `read_plan_candidate` / `plan_file_error` |
-| T-04 回执、读回校验、临时 FIT 清理 | FR-03 / AC-05 | 完成 | `src/cmd/workout.rs`、假设备测试 |
-| T-05 跑后 brief / metrics | FR-04 / AC-07/08 | 完成 | `src/activity/brief.rs`、`src/coach/` |
-| T-06 音乐/旧记录/成绩单 | FR-05 / AC-09 | 完成 | 现有模块 + 真机/真账号 |
-| T-07 连接状态机形式化 | FR-06 / AC-10 | 完成 | `formal/connection/`、`proofs/` |
-| T-08 pkg 双击入口与发布 0.3.4 | NFR-06 / AC-12 | 完成 | `scripts/build-pkg.sh`、Release v0.3.4 |
-| T-09 用户验证（5–10 人） | 定位验证 | **未开始** | 下一步：不讲解给安装包实测 |
-| T-10 蓝牙/Wi-Fi 直传 | 非目标 | 不做 | 协议不开放，已讨论 |
+任务状态、证据与后续计划统一维护在 [docs/tasks.md](tasks.md)，不在本文件重复维护，避免两份漂移。
+当前摘要：T-01–T-08 已完成；T-09 用户验证未开始；T-10 蓝牙/Wi-Fi 为非目标不做。
 
 ## 10. 风险与待确认问题
 
