@@ -50,6 +50,27 @@ fn serial_from_device(device: &dyn MusicDevice) -> u32 {
     }
 }
 
+/// 没给计划路径、又是真终端时不能卡在 stdin 等输入。
+fn requires_plan_arg(no_plan: bool, is_terminal: bool) -> bool {
+    no_plan && is_terminal
+}
+
+/// 有训练计划写进去了才报这一行；0 个时不说。
+fn workout_success_line(ok: usize, name: &str) -> Option<String> {
+    if ok > 0 {
+        Some(format!(
+            "{ok} 个训练计划已送进手表。拔线后手表会重新索引，到「训练 → 训练计划」里找「{name}」。"
+        ))
+    } else {
+        None
+    }
+}
+
+/// 一个都没写进去才算失败。
+fn workout_none_written(ok: usize) -> bool {
+    ok == 0
+}
+
 pub(crate) fn dispatch(
     plan_path: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -58,7 +79,7 @@ pub(crate) fn dispatch(
     device: Arc<dyn MusicDevice>,
 ) -> Result<()> {
     // 没给路径、又是真终端时别卡住等 stdin——先说清楚怎么给
-    if plan_path.is_none() && std::io::stdin().is_terminal() {
+    if requires_plan_arg(plan_path.is_none(), std::io::stdin().is_terminal()) {
         anyhow::bail!(
             "给我一份计划 JSON，例如：ferry workout plan.json\n\
              计划长什么样：ferry workout --example"
@@ -154,11 +175,8 @@ pub(crate) fn dispatch(
     let report = pushed.context("写训练计划到手表失败")?;
 
     println!("写进 {}", report.folder);
-    if report.ok > 0 {
-        println!(
-            "{} 个训练计划已送进手表。拔线后手表会重新索引，到「训练 → 训练计划」里找「{}」。",
-            report.ok, plan.name
-        );
+    if let Some(line) = workout_success_line(report.ok, &plan.name) {
+        println!("{line}");
     }
     for note in &report.notes {
         println!("提示：{note}");
@@ -166,7 +184,7 @@ pub(crate) fn dispatch(
     for (name, why) in &report.failed {
         eprintln!("没成：{name} — {why}");
     }
-    if report.ok == 0 {
+    if workout_none_written(report.ok) {
         anyhow::bail!("训练计划没送进去，见上面的原因");
     }
     Ok(())
@@ -190,11 +208,137 @@ pub(crate) fn example_json() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferry::DeviceInfo;
+    use ferry::activity::model::ActivityPushReport;
+    use ferry::{RemoteSong, TargetFolder, UploadReport, VerifyReport};
+
+    struct FakeDevice {
+        serial: String,
+        ok: usize,
+        info_fails: bool,
+    }
+
+    impl FakeDevice {
+        fn new(serial: &str, ok: usize) -> Self {
+            Self {
+                serial: serial.to_string(),
+                ok,
+                info_fails: false,
+            }
+        }
+    }
+
+    impl MusicDevice for FakeDevice {
+        fn info(&self) -> Result<DeviceInfo> {
+            if self.info_fails {
+                return Err(anyhow::anyhow!("没连上手表"));
+            }
+            Ok(DeviceInfo {
+                name: "Forerunner 265".into(),
+                serial: self.serial.clone(),
+                total: 0,
+                free: 0,
+                folders: vec![],
+            })
+        }
+
+        fn upload(
+            &self,
+            _items: &[RemoteSong],
+            _folder: TargetFolder,
+            _on_progress: &mut dyn FnMut(usize, usize, &str),
+        ) -> Result<UploadReport> {
+            Err(anyhow::anyhow!("测试里不该传歌"))
+        }
+
+        fn remove(&self, _folder: TargetFolder, _names: &[String]) -> Result<usize> {
+            Err(anyhow::anyhow!("测试里不该删文件"))
+        }
+
+        fn verify(
+            &self,
+            _targets: &[(String, [u8; 32])],
+            _on_progress: &mut dyn FnMut(usize, usize, &str),
+        ) -> Result<VerifyReport> {
+            Err(anyhow::anyhow!("测试里不该巡检"))
+        }
+
+        fn push_activities(
+            &self,
+            _files: &[PathBuf],
+            _on_progress: &mut dyn FnMut(usize, usize, &str),
+        ) -> Result<ActivityPushReport> {
+            Err(anyhow::anyhow!("测试里不该写活动"))
+        }
+
+        fn push_workouts(
+            &self,
+            files: &[PathBuf],
+            _on_progress: &mut dyn FnMut(usize, usize, &str),
+        ) -> Result<ActivityPushReport> {
+            assert!(files.iter().all(|p| p.exists()), "推送时 FIT 应该还在");
+            Ok(ActivityPushReport {
+                ok: self.ok,
+                folder: "GARMIN/Workouts".into(),
+                ..Default::default()
+            })
+        }
+    }
 
     #[test]
     fn 模板是合法计划() {
         let plan: Plan = serde_json::from_str(example_json()).expect("模板得能解析");
         ferry::workout::validate(&plan).expect("模板得能通过验证");
         assert_eq!(plan.steps.len(), 4);
+    }
+
+    #[test]
+    fn 分支真值表和边界都单独钉住() {
+        assert!(requires_plan_arg(true, true));
+        assert!(!requires_plan_arg(true, false));
+        assert!(!requires_plan_arg(false, true));
+        assert!(!requires_plan_arg(false, false));
+
+        assert_eq!(workout_success_line(0, "x"), None);
+        let line = workout_success_line(2, "800m x6 间歇").unwrap();
+        assert_eq!(
+            line,
+            "2 个训练计划已送进手表。拔线后手表会重新索引，到「训练 → 训练计划」里找「800m x6 间歇」。"
+        );
+
+        assert!(workout_none_written(0));
+        assert!(!workout_none_written(1));
+        assert!(!workout_none_written(2));
+    }
+
+    #[test]
+    fn 序列号从手表来且假设备能跑通写入清理() {
+        let good = FakeDevice::new("12345", 1);
+        assert_eq!(serial_from_device(&good), 12345);
+        let bad = FakeDevice::new("不是数字", 1);
+        assert_eq!(serial_from_device(&bad), 0);
+        let offline = FakeDevice {
+            info_fails: true,
+            ..FakeDevice::new("12345", 1)
+        };
+        assert_eq!(serial_from_device(&offline), 0);
+
+        let dir = tempfile::tempdir().unwrap();
+        let plan = dir.path().join("fake-plan.json");
+        std::fs::write(&plan, example_json()).unwrap();
+        let temp_fit = std::env::temp_dir().join("fake-plan.ferry-workout.fit");
+        let _ = std::fs::remove_file(&temp_fit);
+
+        let ok_dev: Arc<dyn MusicDevice> = Arc::new(FakeDevice::new("12345", 1));
+        dispatch(Some(plan.clone()), None, false, false, ok_dev).unwrap();
+        assert!(!temp_fit.exists(), "成功推送后临时 FIT 要清掉");
+
+        let zero_dev: Arc<dyn MusicDevice> = Arc::new(FakeDevice::new("12345", 0));
+        let err = dispatch(Some(plan), None, false, false, zero_dev).unwrap_err();
+        assert!(
+            err.to_string().contains("训练计划没送进去"),
+            "0 个写入要算失败：{err}"
+        );
+        assert!(!temp_fit.exists(), "失败推送后临时 FIT 也要清掉");
     }
 }
