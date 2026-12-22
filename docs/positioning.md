@@ -89,8 +89,9 @@ Ferry 修的就是这一段。
 
 这条航线是双向的——佳明记下的跑步也能被带回来、在本地算：
 
-- **进去**：`ferry workout` 把结构化计划 JSON 编成 FIT workout 写入手表 `Workouts`
-  （2026-12-21 已在 Forerunner 265 真机验证），或者用 `--out` 离线生成课表文件。
+- **进去**：`ferry workout`（或直接把计划文件丢给 `ferry plan.json`）把结构化计划 JSON
+  编成 FIT workout 写入手表 `Workouts`（2026-12-21 已在 Forerunner 265 真机验证），
+  或者用 `--out` 离线生成课表文件。
 - **出来**：`ferry run brief` / `ferry run metrics` 读本地的 GPX / TCX / FIT，
   在本地算单次摘要与负荷 / 体能 / VDOT 指标，可 `--out` 落盘。
 - **边界**：数据和计划全部在本机处理，不经过佳明云；Ferry 不调用 AI、不存对话；

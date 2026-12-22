@@ -38,9 +38,9 @@ enum WorkoutFormat {
 #[command(
     name = "ferry",
     about = "Ferry · 把东西送进佳明，把数据算回本地",
-    long_about = "Ferry：把东西送进佳明，把数据算回本地。\n\n给它一个文件或一个文件夹，它自己认该送什么：\n  歌 → 送进手表\n  跑步记录 → 送进手表\n  成绩单照片 → 认出来，写进佳明账号\n送训练课表用 ferry workout；算跑后数据用 ferry run brief / metrics，\n都在本地读文件，不联网、不上传。\n不加东西，它会一步一步问你（只在终端里；管道和脚本里打印用法）。",
+    long_about = "Ferry：把东西送进佳明，把数据算回本地。\n\n给它一个文件或一个文件夹，它自己认该送什么：\n  歌 → 送进手表\n  跑步记录 → 送进手表\n  成绩单照片 → 认出来，写进佳明账号\n  训练课表 JSON → 送进手表的训练计划\n算跑后数据用 ferry run brief / metrics，在本地读文件，不联网、不上传。\n课表要离线生成或只校验，用 ferry workout plan.json --out / --dry-run。\n不加东西，它会一步一步问你（只在终端里；管道和脚本里打印用法）。",
     version,
-    after_help = "怎么用（就这一种）:\n  ferry 歌.mp3             把歌送进手表\n  ferry ~/下载              看一眼里面是什么，该送的送进去\n  ferry 完赛证书.jpg        认出来，写进佳明账号\n  ferry workout plan.json  训练课表送进手表\n  ferry run brief run.gpx  跑后数据算成摘要/指标\n  ferry                    不知道从哪下手？敲它，一步一步问你\n\n送进去、算出来都在本机做，不经过佳明的云。\n格式不对、要开会员的，它会当场直说，不让你猜。\n\n更细的开关（一般用不到）: ferry run --help"
+    after_help = "怎么用（就这一种）:\n  ferry 歌.mp3             把歌送进手表\n  ferry ~/下载              看一眼里面是什么，该送的送进去\n  ferry 完赛证书.jpg        认出来，写进佳明账号\n  ferry plan.json          训练课表送进手表\n  ferry run brief run.gpx  跑后数据算成摘要/指标\n  ferry                    不知道从哪下手？敲它，一步一步问你\n\n送进去、算出来都在本机做，不经过佳明的云。\n格式不对、要开会员的，它会当场直说，不让你猜。\n\n更细的开关（一般用不到）: ferry run --help"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -289,8 +289,8 @@ fn real_main() -> Result<()> {
             println!("  ferry 歌.mp3            把歌送进手表");
             println!("  ferry ~/下载             看一眼里面是什么，该送的送进去");
             println!("  ferry 完赛证书.jpg       认出来，写进佳明账号");
-            println!("  ferry workout plan.json 训练课表送进手表");
-            println!("  ferry run brief run.gpx 跑后数据算成摘要/指标");
+            println!("  ferry plan.json          训练课表送进手表");
+            println!("  ferry run brief run.gpx  跑后数据算成摘要/指标");
             println!("  ferry                   不知道从哪下手？敲它，一步一步问你");
             println!(
                 "\n送进去、算出来都在本机做，不经过佳明的云。格式不对、要开会员的，它会当场直说。"

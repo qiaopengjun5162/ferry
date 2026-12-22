@@ -41,7 +41,7 @@
             code={`just shortcut            # 桌面放个图标，双击就能用（只做一次）
 ferry 歌.mp3             # 送进手表 Music
 ferry 完赛证书.jpg       # 认出日期 / 距离 / 成绩，写进 Connect
-ferry workout plan.json  # 训练课表编成 FIT，写进手表
+ferry plan.json          # 训练课表编成 FIT，写进手表
 ferry run brief run.gpx  # 跑后数据在本地算成摘要/指标
 ferry                    # 什么都不给：一步一步问你`}
             language='bash'

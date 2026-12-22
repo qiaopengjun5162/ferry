@@ -57,7 +57,7 @@ FERRY_MTP_BACKEND=libmtp ferry 歌.mp3
 ```bash
 ferry 歌.mp3             # 歌 → 手表
 ferry 完赛证书.jpg        # 成绩单 → 佳明账号
-ferry workout plan.json  # 训练课表 → 手表
+ferry plan.json          # 训练课表 → 手表
 ferry run brief run.gpx  # 跑后数据 → 本地摘要
 ferry ~/下载              # 一个文件夹，它自己认里面是什么
 ferry                    # 什么都不加：它一步一步问你
@@ -79,9 +79,9 @@ just shortcut           # 在桌面放一个 Ferry 图标
 | mp3 / m4a / flac / wav / aac … | 歌 | 手表的 Music 目录 |
 | gpx / tcx / fit / zip | 跑步记录 | 手表；没插表就先整理好文件 |
 | jpg / png / heic … | 完赛证书 | 认出日期、项目、成绩，写进佳明账号 |
+| plan.json | 训练课表（只认解析+校验都过的计划 JSON） | 手表的 Workouts 目录 |
 
-训练计划用 `ferry workout plan.json` 送进手表；跑后数据用 `ferry run brief` /
-`ferry run metrics` 在本地算成摘要和训练指标——见下面「训练计划」「跑后数据」两节。
+训练计划直接把 `plan.json` 丢进来就行；要离线生成或只校验用 `ferry workout plan.json --out` / `--dry-run`。跑后数据用 `ferry run brief` / `ferry run metrics` 在本地算成摘要和训练指标——见下面「训练计划」「跑后数据」两节。
 
 不经过佳明的云，不用开会员，也不用知道 MTP、FIT、TCX 是什么——那些是它该操心的事。
 
@@ -184,6 +184,7 @@ ferry run login
 | 歌 | 传完把文件**从手表读回来逐字节比对哈希**，一致才算成功 | 屏幕会单列「没验上」，不会混进「都送进去了」 |
 | 运动记录 → 手表 | 读回哈希一致 **+ 拔线重启后「历史记录 → 活动」里看得见** | `ferry run status` 看本地账本记了几条 |
 | 运动记录 → 账号 | **回活动列表里查到那一条 + 编号**（202 只代表「收下了」） | 没查到的不会记进账本，下次重传 |
+| 训练计划 → 手表 | 读回哈希一致 **+ 拔线重启后「训练 → 训练计划」里看得见** | 屏幕会打印写入目录和失败原因 |
 | 成绩 → 佳明账号 | 佳明返回的**活动编号**（如 `667517444`） | `ferry run check` 用只读接口回头核一遍 |
 
 `ferry run check` 会拿你的成绩单和线上活动列表对：同一天、距离差 500 米内就算同一场，
@@ -246,8 +247,10 @@ ferry run rm 667520585 --yes    # 备份详情后删掉
 ferry workout --example > plan.json        # 拿一份能直接改的模板
 ferry workout plan.json --dry-run          # 只校验、只在内存里编译，不写文件不送表
 ferry workout plan.json --out plan.fit     # 离线生成 FIT 文件（不碰手表）
-ferry workout plan.json                    # 写进手表 Workouts（要插表；见下面「注意」）
+ferry plan.json                            # 写进手表 Workouts（和 ferry workout plan.json 一样）
 ```
+
+直接给计划 JSON 文件（`ferry plan.json`）也会自动认出来写进手表；`ferry workout` 留给离线生成 / 只看校验的场景。要插表，见下面「注意」。
 
 计划 JSON 最少有 `name`（计划名，会显示在手表上）、`sport`（目前只支持 `running`）和 `steps`（至少一步）：
 

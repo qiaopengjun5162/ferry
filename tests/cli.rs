@@ -100,7 +100,7 @@ fn bare_run_prints_the_usages() {
         "首屏先讲清它做什么：{t}"
     );
     assert!(
-        t.contains("ferry workout plan.json") && t.contains("ferry run brief run.gpx"),
+        t.contains("ferry plan.json") && t.contains("ferry run brief run.gpx"),
         "训练课表和跑后数据也要在首屏能照抄：{t}"
     );
 }
@@ -159,6 +159,44 @@ fn unknown_format_is_named_as_unknown() {
     assert!(!o.status.success());
     assert!(t.contains("不认识"), "要说是格式不认识：{t}");
     assert!(t.contains("mp3"), "顺带告诉他我认哪些：{t}");
+}
+
+/// 回归：普通 JSON 不能冒充训练计划；它还是「不认识的格式」。
+#[test]
+fn random_json_is_not_mistaken_for_a_plan() {
+    let s = Sandbox::new("random-json");
+    let f = s.file("notes.json", br#"{"hello":"world"}"#);
+    let o = s.ferry(&[&f]);
+    let t = text(&o);
+
+    assert!(!o.status.success());
+    assert!(t.contains("不认识"), "普通 JSON 要当不认识：{t}");
+    assert!(!t.contains("— 训练计划 —"), "不能误判成训练计划：{t}");
+    assert!(!t.contains("编好了"), "不能拿普通 JSON 去编 FIT：{t}");
+}
+
+/// 直接给 `ferry plan.json` 也走主入口：识别成训练计划并编译，
+/// 不再要求先记住 `ferry workout`。
+/// 真插着表时跳过，避免测试往用户的手表里写东西。
+#[test]
+fn bare_ferry_recognizes_a_plan_json() {
+    if ferry::usb::scan() != ferry::usb::Verdict::NoDevice {
+        eprintln!("跳过：USB 上可能有真设备，不拿它当测试靶子");
+        return;
+    }
+    let s = Sandbox::new("bare-plan");
+    let plan = s.file("plan.json", PLAN_JSON.as_bytes());
+    let o = s.ferry(&[&plan]);
+    let t = text(&o);
+
+    assert!(
+        t.contains("计划「800m x6 间歇」编好了"),
+        "裸入口要认成训练计划并编译：{t}"
+    );
+    assert!(
+        !t.contains("不认识的格式"),
+        "认成计划后就不该再说不认识：{t}"
+    );
 }
 
 /// 跑步记录要认出来，并且在没有手表时说「差一步」，而不是报错吓人。

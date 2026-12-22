@@ -5,6 +5,7 @@
 ## [未发布]
 
 - 产品定位收口为双向：**「把东西送进佳明，把数据算回本地」**。同步 README、定位文档、CLI 帮助与向导首屏、安装包欢迎页、Cargo 元数据、GitHub 仓库描述与话题标签；训练课表（`ferry workout`）和跑后数据（`ferry run brief / metrics`）现在也出现在顶层用法里。
+- **主入口认训练计划 JSON**：直接给 `ferry plan.json` 也会自动识别并写进手表（只认解析 + 校验都过的计划 JSON，普通 JSON 不会被误判）；`ferry workout` 保留给 `--dry-run` / `--out` / Intervals 导出等细控场景。
 - 历史产物 `docs/story/ferry-story.html` 保留 v0.2.0 原文，顶部加注当前定位；`docs/deck/Ferry-项目介绍` 已同步到新定位与 v0.3.3（新增第 14 页讲训练闭环与本地指标，原结尾页顺延为 15），`just deck` 重建并 `just deck-check` 通过。
 
 ## 怎么装（只看这一段就够）
