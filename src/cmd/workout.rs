@@ -166,30 +166,6 @@ pub(crate) fn dispatch(
     Ok(())
 }
 
-/// 看一个明确给到的文件是不是训练计划 JSON。
-///
-/// 只用于用户直接丢过来的文件，不扫目录：解析 + 校验都过了才算，
-/// 随机 JSON 不能冒充计划，也不能让用户以为认对了。
-pub(crate) fn looks_like_plan(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    let is_json = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-    if !is_json {
-        return false;
-    }
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    let Ok(plan) = serde_json::from_str::<Plan>(&text) else {
-        return false;
-    };
-    ferry::workout::validate(&plan).is_ok()
-}
-
 /// 给 `--example` 用的模板。单独成函数，测试能直接断言它是合法计划。
 pub(crate) fn example_json() -> &'static str {
     r#"{
@@ -214,31 +190,5 @@ mod tests {
         let plan: Plan = serde_json::from_str(example_json()).expect("模板得能解析");
         ferry::workout::validate(&plan).expect("模板得能通过验证");
         assert_eq!(plan.steps.len(), 4);
-    }
-
-    #[test]
-    fn 只认解析且校验都过的计划json() {
-        let dir = tempfile::tempdir().unwrap();
-        let good = dir.path().join("plan.json");
-        std::fs::write(&good, example_json()).unwrap();
-        assert!(looks_like_plan(&good), "合法计划要被认出来");
-
-        let upper = dir.path().join("PLAN.JSON");
-        std::fs::write(&upper, example_json()).unwrap();
-        assert!(looks_like_plan(&upper), "扩展名大小写不影响");
-
-        let random = dir.path().join("notes.json");
-        std::fs::write(&random, r#"{"hello":"world"}"#).unwrap();
-        assert!(!looks_like_plan(&random), "普通 JSON 不能冒充训练计划");
-
-        let bad = dir.path().join("bad.json");
-        std::fs::write(&bad, r#"{"name":"空计划","sport":"running","steps":[]}"#).unwrap();
-        assert!(!looks_like_plan(&bad), "校验不过的计划不算");
-
-        let wrong_ext = dir.path().join("plan.txt");
-        std::fs::write(&wrong_ext, example_json()).unwrap();
-        assert!(!looks_like_plan(&wrong_ext), "扩展名不对不猜");
-
-        assert!(!looks_like_plan(&dir.path().join("missing.json")));
     }
 }

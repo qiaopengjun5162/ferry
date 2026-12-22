@@ -17,6 +17,36 @@ pub use plan::{Duration, Plan, PlanError, Sport, Step, validate};
 
 use std::path::Path;
 
+/// 计划 JSON 不该读太大的文件：目录扫描遇到大 JSON 时直接跳过，别拖慢整次扫描。
+const MAX_PLAN_JSON_BYTES: u64 = 1_000_000;
+
+/// 看一个文件是不是训练计划 JSON。
+///
+/// 解析 + 校验都过了才算：随机 JSON 不能冒充计划，也不能让用户以为认对了。
+/// 用在主入口路由（文件和文件夹都认）和 `ferry workout` 的共用判断上。
+pub fn is_plan_file(path: &Path) -> bool {
+    let is_json = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if !is_json {
+        return false;
+    }
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_PLAN_JSON_BYTES {
+        return false;
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(plan) = serde_json::from_str::<Plan>(&text) else {
+        return false;
+    };
+    validate(&plan).is_ok()
+}
+
 /// 把计划编成 FIT 字节（不碰文件）。给 dry-run 和 AI 脚本用。
 /// 返回 `None` 只可能是尺度换算溢出——`validate` 通过时不会发生，
 /// 但编码器仍用 `checked_mul` 兜底，这里如实把失败传出去。

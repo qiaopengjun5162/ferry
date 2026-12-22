@@ -68,6 +68,7 @@ pub struct Contents {
     pub music: usize,
     pub runs: usize,
     pub images: usize,
+    pub workouts: usize,
     /// 认识但用不上的（文档、视频之类），不报错，只是不处理
     pub other: usize,
 }
@@ -75,7 +76,7 @@ pub struct Contents {
 impl Contents {
     /// 里面有能做的事吗
     pub fn has_work(&self) -> bool {
-        self.music + self.runs + self.images > 0
+        self.music + self.runs + self.images + self.workouts > 0
     }
 
     /// 一句话说清看到了什么，用户不用看懂文件类型也能确认「它认对了没有」
@@ -89,6 +90,9 @@ impl Contents {
         }
         if self.images > 0 {
             parts.push(format!("{} 张成绩单", self.images));
+        }
+        if self.workouts > 0 {
+            parts.push(format!("{} 个训练计划", self.workouts));
         }
         if parts.is_empty() {
             if self.other > 0 {
@@ -106,6 +110,7 @@ pub enum Kind {
     Music,
     Runs,
     Image,
+    Workout,
     Other,
 }
 
@@ -137,7 +142,15 @@ pub fn kind_of(p: &Path) -> Kind {
     }
 }
 
-/// 认一批路径。目录会往下翻几层，只数不读内容。
+/// 单个文件的最终分类：扩展名先分，`.json` 再看内容是不是合法训练计划。
+fn classify(p: &Path) -> Kind {
+    match kind_of(p) {
+        Kind::Other if crate::workout::is_plan_file(p) => Kind::Workout,
+        k => k,
+    }
+}
+
+/// 认一批路径。目录会往下翻几层；只有 `.json` 会读内容判训练计划，其余只数不读。
 pub fn survey(paths: &[PathBuf]) -> Contents {
     let mut c = Contents::default();
     for p in paths {
@@ -205,10 +218,11 @@ fn walk(p: &Path, depth: usize, c: &mut Contents, seen: &mut usize) {
     if !meta.is_file() {
         return;
     }
-    match kind_of(p) {
+    match classify(p) {
         Kind::Music => c.music += 1,
         Kind::Runs => c.runs += 1,
         Kind::Image => c.images += 1,
+        Kind::Workout => c.workouts += 1,
         Kind::Other => c.other += 1,
     }
 }
@@ -236,7 +250,7 @@ fn collect_walk(p: &Path, want: Kind, depth: usize, out: &mut Vec<PathBuf>) {
         }
         return;
     }
-    if meta.is_file() && kind_of(p) == want {
+    if meta.is_file() && classify(p) == want {
         out.push(p.to_path_buf());
     }
 }
@@ -397,6 +411,13 @@ mod tests {
             .has_work()
         );
         assert!(
+            Contents {
+                workouts: 1,
+                ..Default::default()
+            }
+            .has_work()
+        );
+        assert!(
             !Contents {
                 other: 3,
                 ..Default::default()
@@ -404,6 +425,32 @@ mod tests {
             .has_work(),
             "认识但用不上的东西，不算有活"
         );
+    }
+
+    #[test]
+    fn plan_json_is_counted_as_workout_only_when_valid() {
+        let d = tmp("plans");
+        let good = d.join("plan.json");
+        std::fs::write(
+            &good,
+            r#"{
+  "name": "800m x6 间歇",
+  "sport": "running",
+  "steps": [
+    { "name": "热身", "type": "time", "seconds": 600 },
+    { "name": "间歇 800m", "type": "distance", "meters": 800 }
+  ]
+}"#,
+        )
+        .unwrap();
+        std::fs::write(d.join("notes.json"), r#"{"hello":"world"}"#).unwrap();
+
+        let c = survey(std::slice::from_ref(&d));
+        assert_eq!(c.workouts, 1, "合法计划 JSON 要数成训练计划");
+        assert_eq!(c.other, 1, "普通 JSON 仍算不认识");
+        assert_eq!(c.say(), "1 个训练计划");
+        assert_eq!(collect(std::slice::from_ref(&d), Kind::Workout), vec![good]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// 回归（变异测试抓出来的）：三种要跳过的目录，必须各自都能拦住。

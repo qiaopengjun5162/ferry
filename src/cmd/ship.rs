@@ -251,43 +251,12 @@ pub(crate) fn send_things(
         println!("其余的先照常处理。");
     }
 
-    // 直接把训练计划 JSON 丢进来，也走同一个入口——不用额外记 `workout` 子命令。
-    let plans: Vec<PathBuf> = things
-        .iter()
-        .filter(|p| super::workout::looks_like_plan(p))
-        .cloned()
-        .collect();
-    let rest: Vec<PathBuf> = things
-        .iter()
-        .filter(|p| !plans.contains(*p))
-        .cloned()
-        .collect();
-    let mut plan_failed = false;
-    if !plans.is_empty() {
-        println!("\n— 训练计划 —");
-        for p in &plans {
-            if let Err(e) =
-                super::workout::dispatch(Some(p.clone()), None, false, false, device.clone())
-            {
-                println!("没送成：{e:#}");
-                plan_failed = true;
-            }
-        }
-        if rest.is_empty() {
-            if plan_failed {
-                anyhow::bail!("训练计划没送进去，见上面的原因。");
-            }
-            return Ok(());
-        }
-    }
-    let things: &[PathBuf] = if plans.is_empty() { things } else { &rest };
-
     let c = ferry::route::survey(things);
     // 空目录不必先说「什么都没有」再补一句「是空的」，一句话说完就够。
     if survey_should_print(c.has_work(), c.other) {
         println!("看了一眼：{}。", c.say());
     }
-    let hint = "我认四样：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）、训练计划 JSON（直接给文件）。";
+    let hint = "我认四样：歌（mp3 / flac / m4a…）、跑步记录（gpx / tcx / fit / zip）、成绩单照片（jpg / png）、训练计划 JSON。";
     if let Some(why) = nothing_to_send(c.has_work(), c.other, hint) {
         anyhow::bail!("{why}");
     }
@@ -295,8 +264,27 @@ pub(crate) fn send_things(
     // 真正确认送进去的件数、和「接口说成功、但没能读回核对」的件数。
     // 收尾那一句必须照着这两个数说，不能凭感觉报喜。
     let mut tally = ShipTally::default();
-    if plan_failed {
-        tally.failed("训练计划");
+
+    let mut plan_failed = false;
+    if pending(c.workouts) {
+        println!("\n— 训练计划 —");
+        for p in &ferry::route::collect(things, ferry::route::Kind::Workout) {
+            if let Err(e) =
+                super::workout::dispatch(Some(p.clone()), None, false, false, device.clone())
+            {
+                println!("没送成：{e:#}");
+                plan_failed = true;
+            }
+        }
+        if plan_failed {
+            tally.failed("训练计划");
+        }
+        if c.music + c.runs + c.images == 0 {
+            if plan_failed {
+                anyhow::bail!("训练计划没送进去，见上面的原因。");
+            }
+            return Ok(());
+        }
     }
 
     if pending(c.music) {

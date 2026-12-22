@@ -197,6 +197,17 @@ fn bare_ferry_recognizes_a_plan_json() {
         !t.contains("不认识的格式"),
         "认成计划后就不该再说不认识：{t}"
     );
+
+    // 文件夹里的计划 JSON 也要认出来（和歌/记录/成绩单共用同一套路由）。
+    let _ = s.file("drop/plan.json", PLAN_JSON.as_bytes());
+    let drop = s.root.join("drop");
+    let o = s.ferry(&[&drop]);
+    let t = text(&o);
+    assert!(t.contains("1 个训练计划"), "文件夹里要认出来：{t}");
+    assert!(
+        t.contains("计划「800m x6 间歇」编好了"),
+        "文件夹里的计划也要被编译：{t}"
+    );
 }
 
 /// 跑步记录要认出来，并且在没有手表时说「差一步」，而不是报错吓人。

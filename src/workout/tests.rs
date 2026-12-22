@@ -2,6 +2,7 @@
 //! 不靠 encode→decode roundtrip（自产自销测不出常量错）。
 
 use super::encode::encode_plan;
+use super::is_plan_file;
 use super::plan::{Duration, Plan, Sport, Step, validate};
 use crate::activity::fit::crc16;
 
@@ -133,4 +134,50 @@ fn 注入的serial真的进文件() {
         "除了 serial 最低字节和两处 CRC，其余不该变：{diff:?}"
     );
     assert!(diff.contains(&38), "serial 应写在 file_id field 4 的最低位");
+}
+
+#[test]
+fn 只认解析且校验都过的计划json() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("plan.json");
+    std::fs::write(
+        &good,
+        r#"{
+  "name": "800m x6 间歇",
+  "sport": "running",
+  "steps": [
+    { "name": "热身", "type": "time", "seconds": 600 },
+    { "name": "间歇 800m", "type": "distance", "meters": 800 }
+  ]
+}"#,
+    )
+    .unwrap();
+    assert!(is_plan_file(&good), "合法计划要被认出来");
+
+    let upper = dir.path().join("PLAN.JSON");
+    std::fs::write(&upper, std::fs::read_to_string(&good).unwrap()).unwrap();
+    assert!(is_plan_file(&upper), "扩展名大小写不影响");
+
+    let random = dir.path().join("notes.json");
+    std::fs::write(&random, r#"{"hello":"world"}"#).unwrap();
+    assert!(!is_plan_file(&random), "普通 JSON 不能冒充训练计划");
+
+    let bad = dir.path().join("bad.json");
+    std::fs::write(&bad, r#"{"name":"空计划","sport":"running","steps":[]}"#).unwrap();
+    assert!(!is_plan_file(&bad), "校验不过的计划不算");
+
+    let wrong_ext = dir.path().join("plan.txt");
+    std::fs::write(&wrong_ext, std::fs::read_to_string(&good).unwrap()).unwrap();
+    assert!(!is_plan_file(&wrong_ext), "扩展名不对不猜");
+
+    let huge = dir.path().join("huge.json");
+    let padded = format!(
+        "{}{}",
+        std::fs::read_to_string(&good).unwrap(),
+        " ".repeat(1_000_001)
+    );
+    std::fs::write(&huge, padded).unwrap();
+    assert!(!is_plan_file(&huge), "超过上限的大 JSON 不读");
+
+    assert!(!is_plan_file(&dir.path().join("missing.json")));
 }
