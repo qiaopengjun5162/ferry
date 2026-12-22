@@ -234,3 +234,7 @@ deck-check:
       diff "$tmp/b" "$tmp/a" | head -30 || true
       exit 1
     fi
+
+# launch-cards: 重新渲染 docs/launch/cards.html 为 8 张 PNG（需要 Chrome + 全局 playwright-core）
+launch-cards:
+    NODE_PATH="$(npm root -g)" node scripts/render-launch-cards.mjs

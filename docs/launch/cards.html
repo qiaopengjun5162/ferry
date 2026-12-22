@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Ferry 发布卡片</title>
+<style>
+  :root{
+    --navy:#041133; --ink:#081F5C; --blue:#334EAC; --soft:#A3AFDA;
+    --paper:#F5F5F5; --line:#D4D7E0; --muted:#737FA1; --body:#20346B;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#dfe3ee}
+  body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+       -webkit-font-smoothing:antialiased}
+  .card{
+    width:1080px;height:1440px;padding:88px;margin:40px auto;position:relative;overflow:hidden;
+    background:var(--paper);color:var(--ink);display:flex;flex-direction:column;
+  }
+  .card.dark{background:var(--navy);color:#F5F5F5}
+  .kicker{font-size:26px;font-weight:700;letter-spacing:.16em;color:var(--blue)}
+  .dark .kicker{color:var(--soft)}
+  .h1{font-size:92px;line-height:1.16;font-weight:800;letter-spacing:-.02em;margin:0}
+  .h2{font-size:64px;line-height:1.24;font-weight:800;margin:0;letter-spacing:-.01em}
+  .h3{font-size:40px;line-height:1.35;font-weight:700;margin:0}
+  .lead{font-size:32px;line-height:1.65;color:var(--body);margin:0}
+  .dark .lead{color:#C7D2F2}
+  .muted{color:var(--muted);font-size:26px;line-height:1.6}
+  .dark .muted{color:#8A93B8}
+  .rule{height:1px;background:var(--line);width:100%}
+  .dark .rule{background:#243361}
+  .footer{position:absolute;left:88px;right:88px;bottom:52px;display:flex;justify-content:space-between;
+          font-size:22px;color:var(--muted)}
+  .dark .footer{color:#60709B}
+  .badge{display:inline-block;padding:12px 22px;border:2px solid var(--blue);border-radius:999px;
+         color:var(--blue);font-size:24px;font-weight:700}
+  .dark .badge{border-color:#42569c;color:var(--soft)}
+  .row{display:flex;align-items:flex-start;gap:28px}
+  .num{font-size:34px;font-weight:800;color:var(--blue);min-width:64px;line-height:1.2}
+  .dark .num{color:var(--soft)}
+  .box{border:2px solid var(--line);border-radius:20px;padding:30px 34px;background:#FBFBFD}
+  .dark .box{border-color:#243361;background:#081b45}
+  .accent{color:var(--blue)}
+  .dark .accent{color:var(--soft)}
+  code,pre{font-family:"SF Mono",Menlo,ui-monospace,monospace}
+  pre{margin:0;background:#041133;color:#DCE4FF;border-radius:20px;padding:42px 44px;font-size:30px;line-height:1.8}
+  .cmd{color:#A3AFDA}
+  .comment{color:#6F7EAE}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:36px}
+  .feature-title{font-size:30px;font-weight:800;margin-bottom:20px;color:var(--blue)}
+  .feature-list{display:flex;flex-direction:column;gap:20px;font-size:28px;line-height:1.5;color:var(--body)}
+  .feature-list b{color:var(--ink)}
+  .steps{display:flex;flex-direction:column;gap:26px;margin-top:44px}
+  .step{display:flex;gap:26px;align-items:flex-start;border:2px solid var(--line);border-radius:22px;padding:30px 34px;background:#FBFBFD}
+  .step-n{width:64px;height:64px;border-radius:50%;background:var(--blue);color:white;font-size:32px;font-weight:800;
+          display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .step h3{font-size:34px;margin:0 0 8px;font-weight:800}
+  .step p{font-size:25px;line-height:1.55;color:var(--muted);margin:0}
+  .flow{display:flex;flex-direction:column;gap:22px;margin-top:40px}
+  .flow-row{display:flex;align-items:center;gap:16px;font-size:27px;font-weight:700}
+  .flow-box{flex:1;border:2px solid var(--line);border-radius:16px;padding:20px 18px;text-align:center;background:#fff;color:var(--ink)}
+  .flow-arrow{color:var(--blue);font-size:32px;font-weight:800}
+  .dark .flow-box{background:#081b45;border-color:#243361;color:#E9EDFF}
+  .dark .flow-arrow{color:var(--soft)}
+  .cover-wrap{flex:1;display:flex;flex-direction:column;justify-content:space-between}
+  .cover-title{padding-top:110px}
+  .big-circle{position:absolute;right:-120px;bottom:180px;width:520px;height:520px;border-radius:50%;
+              border:2px solid #1D2C5C;display:flex;align-items:center;justify-content:center}
+  .big-circle .inner{width:340px;height:340px;border-radius:50%;border:2px solid #334EAC;display:flex;align-items:center;justify-content:center}
+  .big-circle span{font-family:"Songti SC",serif;font-size:150px;font-weight:700;color:#A3AFDA}
+  .pain-list{display:flex;flex-direction:column;gap:28px;margin-top:50px}
+  .pain-item{display:flex;gap:26px;padding:30px 34px;border-left:8px solid var(--blue);background:#fff;border-radius:0 18px 18px 0}
+  .pain-item .n{font-size:30px;color:var(--blue);font-weight:800;min-width:48px}
+  .pain-item h3{font-size:34px;margin:0 0 8px;font-weight:800}
+  .pain-item p{font-size:25px;line-height:1.55;color:var(--muted);margin:0}
+  .chips{display:flex;gap:18px;flex-wrap:wrap;margin-top:36px}
+  .bottom-quote{font-size:36px;line-height:1.6;font-weight:700;color:var(--navy);border-top:2px solid var(--line);padding-top:32px;margin-top:auto}
+  .dark .bottom-quote{color:#F5F5F5;border-color:#243361}
+  .checklist{display:flex;flex-direction:column;gap:22px;margin-top:58px;font-size:32px;line-height:1.5}
+  .checklist div::before{content:"✓  ";color:#6EE7B7;font-weight:800}
+  .github{margin-top:54px;font-size:36px;font-weight:800;color:#F5F5F5}
+  .github small{display:block;font-size:25px;font-weight:400;color:#8A93B8;margin-top:10px}
+</style>
+</head>
+<body>
+
+<!-- 卡片 1：封面 -->
+<section class="card dark" id="card-1">
+  <div class="cover-wrap">
+    <div>
+      <div class="kicker">FERRY · 渡　｜　GARMIN LOCAL TOOL</div>
+      <div class="cover-title">
+        <div class="h1">把东西送进佳明</div>
+        <div class="h1 accent" style="margin-top:10px">把数据算回本地</div>
+      </div>
+      <div style="margin-top:52px;display:flex;gap:18px;flex-wrap:wrap">
+        <span class="badge">macOS 本地小工具</span>
+        <span class="badge">开源 MIT</span>
+        <span class="badge">v0.3.5</span>
+      </div>
+    </div>
+    <div class="muted" style="font-size:30px;line-height:1.65">不经过佳明的云，钥匙在你手里。<br>不内置 AI，不做教练，只做可靠的本地摆渡。</div>
+  </div>
+  <div class="big-circle"><div class="inner"><span>渡</span></div></div>
+  <div class="footer"><span>Ferry · 渡</span><span>01 / 08</span></div>
+</section>
+
+<!-- 卡片 2：痛点 -->
+<section class="card" id="card-2">
+  <div class="kicker">你是不是也卡在这里</div>
+  <div class="h2" style="margin-top:24px">不是你不会用，<br>是佳明把一件事拆成了几个地方</div>
+  <div class="pain-list">
+    <div class="pain-item"><div class="n">01</div><div><h3>歌传不进 Music 表</h3><p>Garmin Express 卡死、切模式、自己找文件夹，最后歌还在电脑里。</p></div></div>
+    <div class="pain-item"><div class="n">02</div><div><h3>外部计划写不进手表</h3><p>AI / 教练 / Intervals.icu 已经排好课表，却只能手抄进 Connect。</p></div></div>
+    <div class="pain-item"><div class="n">03</div><div><h3>跑完数据不知道该给谁</h3><p>GPX / TCX / FIT 一堆，想喂给自己的 AI，却得先整理成能读的格式。</p></div></div>
+  </div>
+  <div class="bottom-quote">它不替你决定练什么，<br>只负责把已经决定好的东西送到位。</div>
+  <div class="footer"><span>Ferry · 本地摆渡</span><span>02 / 08</span></div>
+</section>
+
+<!-- 卡片 3：是什么 -->
+<section class="card" id="card-3">
+  <div class="kicker">FERRY 是什么</div>
+  <div class="h2" style="margin-top:24px">佳明手表的<br>本地摆渡</div>
+  <p class="lead" style="margin-top:42px">把你自己的训练计划、音乐和旧记录送进佳明；<br>把跑完的数据在本地算成 JSON，交给你自己的 AI。</p>
+  <div class="chips">
+    <span class="badge">本机运行</span>
+    <span class="badge">不走佳明云</span>
+    <span class="badge">无账号 / 无订阅</span>
+    <span class="badge">不内置 AI</span>
+  </div>
+  <div class="box" style="margin-top:56px">
+    <div class="feature-title">它不是什么</div>
+    <div class="feature-list">
+      <div>不是 AI 计划生成器，也不是 AI 教练</div>
+      <div>不做伤病预测、动作识别、云端训练平台</div>
+      <div>不做网页 / 小程序 / 手机 App</div>
+    </div>
+  </div>
+  <div class="bottom-quote">计划可以交给 AI，<br>脚步还是留给自己。</div>
+  <div class="footer"><span>Ferry · 本地执行层</span><span>03 / 08</span></div>
+</section>
+
+<!-- 卡片 4：能做什么 -->
+<section class="card" id="card-4">
+  <div class="kicker">它能做什么</div>
+  <div class="h2" style="margin-top:24px">能送进去，<br>也能算出来</div>
+  <div class="grid2" style="margin-top:52px">
+    <div class="box">
+      <div class="feature-title">送进去</div>
+      <div class="feature-list">
+        <div><b>歌</b> → 手表 Music 目录</div>
+        <div><b>跑步记录</b> → 手表历史 / Connect</div>
+        <div><b>成绩单照片</b> → 本机 OCR → 账号</div>
+        <div><b>训练计划 JSON</b> → 手表训练计划</div>
+      </div>
+    </div>
+    <div class="box">
+      <div class="feature-title">算出来</div>
+      <div class="feature-list">
+        <div><b>GPX / TCX / FIT</b> → 单次摘要 JSON</div>
+        <div><b>多场记录</b> → CTL / ATL / ACWR / VDOT</div>
+        <div>默认不导 GPS</div>
+        <div>只读本地文件，不联网、不上传</div>
+      </div>
+    </div>
+  </div>
+  <div class="box" style="margin-top:38px">
+    <div class="feature-title">一个入口</div>
+    <div class="feature-list">
+      <div><code>ferry 歌.mp3</code>　<code>ferry 完赛证书.jpg</code>　<code>ferry plan.json</code></div>
+      <div><code>ferry run brief run.gpx</code>　<code>ferry run metrics runs/</code></div>
+    </div>
+  </div>
+  <div class="footer"><span>送进去 · 算出来</span><span>04 / 08</span></div>
+</section>
+
+<!-- 卡片 5：AI 闭环 -->
+<section class="card dark" id="card-5">
+  <div class="kicker">给自己的 AI 接上手表</div>
+  <div class="h2" style="margin-top:24px">外部 AI 出计划，<br>跑完数据喂回去</div>
+  <div class="flow">
+    <div class="flow-row"><div class="flow-box">外部 AI / 教练<br><span style="font-weight:400;font-size:22px">生成 plan.json</span></div><div class="flow-arrow">→</div><div class="flow-box">ferry plan.json<br><span style="font-weight:400;font-size:22px">校验 → FIT → 手表</span></div></div>
+    <div class="flow-row"><div class="flow-box">跑完导出<br><span style="font-weight:400;font-size:22px">GPX / TCX / FIT</span></div><div class="flow-arrow">→</div><div class="flow-box">ferry run brief / metrics<br><span style="font-weight:400;font-size:22px">本地算成 JSON</span></div><div class="flow-arrow">→</div><div class="flow-box">贴回你的 AI<br><span style="font-weight:400;font-size:22px">复盘 / 下一份计划</span></div></div>
+  </div>
+  <div class="box" style="margin-top:52px">
+    <div class="feature-list" style="color:#C7D2F2">
+      <div>AI 只拿到你主动给它的摘要或指标</div>
+      <div>原始文件不用上传，凭据只在本机</div>
+      <div>适合训练负荷复盘，不是伤病预测器</div>
+    </div>
+  </div>
+  <div class="bottom-quote">AI 当哨兵，<br>人当指挥官。</div>
+  <div class="footer"><span>BYOK · 本地算 · 不存对话</span><span>05 / 08</span></div>
+</section>
+
+<!-- 卡片 6：安装 -->
+<section class="card" id="card-6">
+  <div class="kicker">怎么用</div>
+  <div class="h2" style="margin-top:24px">三步上手（macOS）</div>
+  <div class="steps">
+    <div class="step"><div class="step-n">1</div><div><h3>下载 .pkg 双击安装</h3><p>到 GitHub Releases 下载 <code>ferry-*-arm64.pkg</code>，双击 → 输一次开机密码。</p></div></div>
+    <div class="step"><div class="step-n">2</div><div><h3>双击 Ferry.command</h3><p>「应用程序」里会有 Ferry.command；也可以打开终端敲 <code>ferry</code>。</p></div></div>
+    <div class="step"><div class="step-n">3</div><div><h3>把东西拖进去，回车</h3><p>歌、跑步记录、成绩单、训练计划 JSON 都可以；没插表它会告诉你还差哪一步。</p></div></div>
+  </div>
+  <div class="box" style="margin-top:36px;border-color:#E2C06B;background:#FFF8E7">
+    <div class="feature-list" style="font-size:25px;color:#6B4E12">
+      <div><b>第一次打开会被 macOS 拦一下：</b>未签名包，去「系统设置 → 隐私与安全性」点一次「仍要打开」。</div>
+      <div><b>传歌/写课表需要 USB：</b>关掉 Garmin Express 等占用程序，插线后在手表点允许。</div>
+    </div>
+  </div>
+  <div class="footer"><span>macOS · Apple Silicon</span><span>06 / 08</span></div>
+</section>
+
+<!-- 卡片 7：命令 -->
+<section class="card" id="card-7">
+  <div class="kicker">常用命令</div>
+  <div class="h2" style="margin-top:24px">不想记也没关系，<br>裸跑 ferry 会问你</div>
+  <pre style="margin-top:48px"><span class="cmd">ferry 歌.mp3</span>             <span class="comment"># 歌 → 手表 Music</span>
+<span class="cmd">ferry ~/下载</span>              <span class="comment"># 文件夹自己认</span>
+<span class="cmd">ferry 完赛证书.jpg</span>        <span class="comment"># 成绩单 → 账号</span>
+<span class="cmd">ferry plan.json</span>          <span class="comment"># 训练课表 → 手表</span>
+<span class="cmd">ferry run brief run.gpx</span>  <span class="comment"># 跑后摘要 JSON</span>
+<span class="cmd">ferry run metrics runs/</span>  <span class="comment"># CTL/ATL/ACWR/VDOT</span>
+<span class="cmd">ferry</span>                    <span class="comment"># 一步一步问你</span></pre>
+  <div class="box" style="margin-top:40px">
+    <div class="feature-list" style="font-size:26px">
+      <div><b>写错了 plan.json？</b>它会说清哪里错，并给你 <code>ferry workout --example</code> 模板。</div>
+      <div><b>没插手表 / 没登录？</b>不算失败，只算「还差一步」，会告诉你怎么补。</div>
+    </div>
+  </div>
+  <div class="footer"><span>一个入口 · 说人话</span><span>07 / 08</span></div>
+</section>
+
+<!-- 卡片 8：边界与仓库 -->
+<section class="card dark" id="card-8">
+  <div class="kicker">最后说点实话</div>
+  <div class="h2" style="margin-top:24px">它能做的很窄，<br>但很具体</div>
+  <div class="checklist">
+    <div>仅在 macOS + Forerunner 265 上完整验证过</div>
+    <div>传歌 / 写训练计划需要 USB 数据线</div>
+    <div>不上云、不建账号、不内置 AI、不存对话</div>
+    <div>Connect 上传走非官方通道，失效时会退回清单</div>
+    <div>安装包未签名，首次打开需要手动允许一次</div>
+  </div>
+  <div class="github">github.com/qiaopengjun5162/ferry
+    <small>Ferry · 渡　｜　把东西送进佳明，把数据算回本地</small>
+  </div>
+  <div class="footer"><span>开源 MIT · v0.3.5</span><span>08 / 08</span></div>
+</section>
+
+</body>
+</html>
