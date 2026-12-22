@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Ferry 公众号封面 · 纸刊风</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{background:#dfe3ee}
+body{font-family:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",serif;color:#23251d;-webkit-font-smoothing:antialiased}
+.cover{position:relative;width:900px;height:500px;overflow:hidden;background:#fdfdf8;padding:72px 56px 68px;
+  display:flex;flex-direction:column;justify-content:space-between}
+.cover::before{content:"";position:absolute;left:22px;right:22px;top:60px;bottom:60px;border:1px solid #e3ded4;pointer-events:none}
+.cover::after{content:"";position:absolute;left:22px;top:60px;width:84px;height:4px;background:#334EAC}
+.top{position:relative;z-index:1;display:flex;justify-content:space-between;align-items:baseline;
+  border-bottom:1px solid #e3ded4;padding-bottom:12px;font-family:-apple-system,"PingFang SC",sans-serif;
+  font-size:13px;letter-spacing:4px;color:#334EAC;font-weight:600}
+.top .folio{font-family:"SF Mono",Menlo,monospace;font-size:12px;letter-spacing:2px;color:#a89e90;font-weight:400}
+.center{position:relative;z-index:1;width:480px;margin:0 auto;text-align:center}
+.title{font-size:42px;line-height:1.25;font-weight:700;letter-spacing:2px;color:#1a1a1a}
+.title em{font-style:normal;color:#334EAC}
+.rule{width:56px;height:3px;background:#334EAC;margin:14px auto 12px}
+.sub{font-size:16px;line-height:1.55;color:#6b6358;letter-spacing:1px}
+.bottom{position:relative;z-index:1;display:flex;justify-content:space-between;align-items:center;border-top:1px solid #e3ded4;
+  padding-top:12px;font-family:-apple-system,"PingFang SC",sans-serif;font-size:12px;letter-spacing:2px;color:#8c877c}
+.bottom b{color:#334EAC;font-weight:600}
+</style>
+</head>
+<body>
+<div class="cover">
+  <div class="top"><span>本地摆渡 · 佳明与 AI</span><span class="folio">FERRY NOTE · v0.3.5</span></div>
+  <div class="center">
+    <div class="title">把东西<em>送进佳明</em><br />把数据<em>算回本地</em></div>
+    <div class="rule"></div>
+    <div class="sub">外部 AI / 教练的计划写进手表<br />跑后数据在本地算成 JSON，交回你的 AI</div>
+  </div>
+  <div class="bottom"><b>Ferry · 渡</b><span>macOS 本地小工具 · MIT 开源 · 不经过佳明的云</span></div>
+</div>
+</body>
+</html>

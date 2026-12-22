@@ -6,6 +6,7 @@ date: 2026-12-22
 tags: [佳明, Garmin, 跑步, AI, macOS, 开源]
 theme: geek
 cover_style: geek-black
+cover: ferry-garmin-local-bridge.cover.png
 ---
 
 :::intro
@@ -28,6 +29,8 @@ Garmin Coach、Keep、Gemini 都在解决「今天该练什么」。Ferry 不抢
 - **计划写不进手表**：AI / 教练 / Intervals.icu 已经排好课表，却只能在 Connect 里逐项手抄；
 - **歌传不进 Music 表**：Garmin Express 卡死、要切模式，传进去还可能被手表静默丢弃；
 - **跑后数据不好交给 AI**：原始轨迹太大，格式不一，直接丢给模型既超上下文，也泄露位置。
+
+![三个卡住的地方](ferry-garmin-local-bridge.problem.png)
 
 ## 能做什么
 
@@ -114,6 +117,8 @@ Ferry 只占一个窄缺口：**外部计划可靠进手表、跑后数据安全
 - 跑后指标是给外部 AI 或自己看的原料，不构成训练或医疗建议
 :::
 
+![边界和实话](ferry-garmin-local-bridge.boundaries.png)
+
 ## 项目状态
 
 - 版本：`v0.3.5`（2026-12-22）
@@ -121,6 +126,8 @@ Ferry 只占一个窄缺口：**外部计划可靠进手表、跑后数据安全
 - `just verify`：默认 + libmtp 退路 + proof-honesty 全绿
 - 连接判定：Kani + Lean + 228 组对账
 - 源码与 Release：<https://github.com/qiaopengjun5162/ferry>
+
+![计划可以交给 AI，脚步得留给自己](ferry-garmin-local-bridge.coda.png)
 
 :::closing-card
 label: 把东西送进佳明，把数据算回本地

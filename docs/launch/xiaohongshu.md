@@ -1,17 +1,18 @@
 # 小红书发布文案
 
-## 配图（按顺序，共 8 张）
+## 配图（按顺序，共 9 张 GIF，静态 PNG 同目录）
 
-1. `cards/card-01.png` — 封面：把东西送进佳明，把数据算回本地
-2. `cards/card-02.png` — 三个痛点
-3. `cards/card-03.png` — Ferry 是什么 / 不是什么
-4. `cards/card-04.png` — 能送进去，也能算出来
-5. `cards/card-05.png` — AI 计划进手表、跑后数据喂回去
-6. `cards/card-06.png` — 三步上手
-7. `cards/card-07.png` — 常用命令
-8. `cards/card-08.png` — 边界 + GitHub 仓库
+1. `cards/card-01.gif` — 封面：把东西送进佳明，把数据算回本地
+2. `cards/card-02.gif` — 三个痛点
+3. `cards/card-03.gif` — Ferry 是什么 / 不是什么
+4. `cards/card-04.gif` — 能送进去，也能算出来
+5. `cards/card-05.gif` — AI 计划进手表、跑后数据喂回去
+6. `cards/card-06.gif` — 三步上手
+7. `cards/card-07.gif` — 常用命令
+8. `cards/card-08.gif` — 边界和实话
+9. `cards/card-09.gif` — 封底金句 + GitHub
 
-> 首图用 `card-01.png`；如果只能发 6 张，建议保留 01 / 02 / 04 / 05 / 06 / 08。
+> 小红书优先传 `.gif`（每张 24 帧循环、1080×1440，43–155KB）；如果平台只收静态图，用同目录同名 `.png`。
 
 ## 标题（选一个）
 

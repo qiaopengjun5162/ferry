@@ -4,8 +4,9 @@
 
 ## 文件
 
-- `cards.html`：8 张 1080×1440 小红书卡片源文件（HTML/CSS，品牌色与项目演示稿一致）
-- `cards/card-01.png` ~ `card-08.png`：由上面的 HTML 渲染出的发布图片
+- `cards.html`：9 张 1080×1440 小红书卡片源文件（纸刊风 HTML/CSS + 轻动效）
+- `cards/card-01.png` ~ `card-09.png`：静态图；`card-01.gif` ~ `card-09.gif`：动图（24 帧循环）
+- `cover.html` / `article-cover.png`：900×500 公众号封面源文件与成图
 - `xiaohongshu.md`：小红书标题 / 正文 / 话题 / 配图顺序
 - `article.md`：长文章（GitHub、公众号、博客可直接改）
 - `moonpub-article.md`：MoonPub 公众号版长文源稿（已推公众号草稿，media_id `100020823`）
