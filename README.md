@@ -294,6 +294,18 @@ ferry run metrics runs/ --as-of 2026-12-20 --out metrics.json   # 负荷/体能/
 - 两个命令都**只读本地文件、不联网、不上传**；输出是给外部 AI 会话或你自己看的原料，Ferry 本身不调用模型，也不构成训练或医疗建议。
 - `--out` 写文件时会打印 `写了 N 条摘要到 …` / `写了 N 次运动的指标到 …`；目录里没有记录时会直说 `没读到运动记录。给 GPX / TCX / FIT 文件或文件夹。`
 
+## 接自己的 AI：出计划 → 进手表 → 跑完再喂回去
+
+Ferry 不内置模型、不存对话、不联网调用 AI；它提供的是本机可调用的「手和脚」。用自己的 AI（ChatGPT / Claude / 本地模型 / 自己写的脚本）可以这样串：
+
+1. 让外部 AI 按「训练计划」一节的格式产出 `plan.json`（或先 `ferry workout --example > plan.json` 当模板）
+2. 本地校验：`ferry workout plan.json --dry-run`
+3. 插表写入：`ferry plan.json`（或先 `--out plan.fit` 离线生成）
+4. 跑完把手表 / App 导出的 GPX / TCX / FIT 丢给 Ferry 算：`ferry run brief run.gpx --out brief.json`、`ferry run metrics runs/ --out metrics.json`
+5. 把 `brief.json` / `metrics.json` 贴回你的 AI 会话，让它解释或生成下一份 `plan.json`
+
+边界：外部 AI 只拿到你主动给它的摘要或指标；`brief` 默认不导 GPS，原始文件不用上传，Ferry 不替你做训练或医疗判断。这条链路适合「AI 教练 / 训练负荷复盘」，不是伤病预测器——没有睡眠、HRV、主观疲劳、伤病史这些输入时，任何外部模型也不该假装能预测伤病。
+
 ## 播放清单：把歌单文件放到最后
 
 ```bash
