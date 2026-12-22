@@ -25,7 +25,17 @@ just launch-cards
 
 ## 发布前检查
 
-- [ ] 图片顺序：`cards/card-01.png` … `card-08.png`
+- [ ] 图片顺序：`cards/card-01.gif` … `card-09.gif`（静态备用同名 `.png`）
 - [ ] 把文案里的 GitHub 链接改成实际链接（`github.com/qiaopengjun5162/ferry`）
 - [ ] 明确写出边界：macOS、USB、未签名首次允许、Forerunner 265 真机验证
 - [ ] 不承诺「AI 教练 / 伤病预测 / 无线直传」
+
+## MoonPub 发布
+
+- 公众号：`moonpub-article.md` 已用 MoonPub 推到公众号草稿（media_id `100020844`，手机预览已发）
+- 小红书合规包（dry-run 已通过，未真发）：
+  - 包目录：`~/Code/Rust/moonpub/output/ferry-garmin-local-bridge/xhs-package`
+  - 生成：`moonpub xhs-package <archive> --out <pkg> --titles "佳明本地摆渡工具 Ferry" --tags "佳明|Garmin|跑步|AI训练|效率工具" --copy-file docs/launch/xhs-note.txt`
+  - dry-run：`moonpub xhs-publish <pkg> --note note-01`
+  - 真发（公开到账号，需确认）：`moonpub xhs-publish <pkg> --note note-01 --execute`
+  - 注：MoonPub `xhs-package` 只收 jpg/png/webp，GIF 会被转静态帧；动画版在 `cards/*.gif`，手动发可用。

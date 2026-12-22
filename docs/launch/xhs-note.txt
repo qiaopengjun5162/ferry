@@ -1,0 +1,35 @@
+我做了一个 macOS 本地小工具：Ferry · 渡。
+
+一句话：把东西送进佳明，把数据算回本地。
+
+不是 AI 教练，也不生成训练计划——你的计划来自自己的 AI、教练、Intervals.icu 或表格，我只负责把它可靠地送进佳明手表；跑完的数据再在本地算成 JSON，交回你自己的 AI。
+
+它能做什么：
+歌 → 佳明 Music 目录（去重 + 读回哈希校验）
+跑步记录 GPX / TCX / FIT → 手表历史或 Connect
+完赛证书照片 → 本机 OCR → 写入佳明账号
+训练计划 plan.json → 手表「训练 → 训练计划」
+跑后数据 → ferry run brief / ferry run metrics 本地算摘要与指标（CTL / ATL / ACWR / VDOT）
+
+为什么不用现成方案：
+Garmin Coach / 自带计划很好，但接不了任意外部计划，也不方便把数据交给自己的 AI；Gemini / ChatGPT 会写计划，但写不进手表。所以 Ferry 只做执行层：计划进手表、数据回本地。
+
+怎么用：
+1. 到 GitHub Releases 下载 ferry-0.3.5-arm64.pkg，双击 → 输一次开机密码
+2. 「应用程序」里双击 Ferry.command（或终端敲 ferry）
+3. 把文件拖进窗口，回车
+
+常用就几条：
+ferry 歌.mp3
+ferry ~/下载
+ferry 完赛证书.jpg
+ferry plan.json
+ferry run brief run.gpx
+ferry run metrics runs/
+ferry
+
+先说清楚边界：
+目前只在 macOS + Forerunner 265 上完整验证过；传歌 / 写训练计划需要 USB 数据线；不上云、不建账号、不内置 AI、不存对话；Connect 上传走非官方通道，失效时会退回清单/人工录入；安装包未签名，第一次打开要去「隐私与安全性」点一次「仍要打开」。
+
+项目是 MIT 开源，仓库在 github.com/qiaopengjun5162/ferry。
+如果你也有计划写不进手表 / 歌传不进去 / 数据不知道喂给谁的问题，欢迎试试，也欢迎告诉我卡在哪一步。
