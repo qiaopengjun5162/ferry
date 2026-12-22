@@ -255,7 +255,7 @@ ferry plan.json                            # 写进手表 Workouts（和 ferry w
 
 直接给计划 JSON 文件（`ferry plan.json`）也会自动认出来写进手表；`ferry workout` 留给离线生成 / 只看校验的场景。要插表，见下面「注意」。
 
-计划 JSON 最少有 `name`（计划名，会显示在手表上）、`sport`（目前只支持 `running`）和 `steps`（至少一步）：
+计划 JSON 必须有 `name`（计划名，会显示在手表上）和 `steps`（至少一步）；`sport` 可省略，当前只支持 `running`：
 
 ```json
 {

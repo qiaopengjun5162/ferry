@@ -48,7 +48,7 @@ fn read_plan_candidate(path: &Path) -> Option<Result<Plan, String>> {
             Err(e) => Err(e.message().to_string()),
         }),
         Err(e) => Some(Err(format!(
-            "JSON 格式不对或缺少字段（{e}）；最少需要 name、sport、steps"
+            "JSON 格式不对或缺少字段（{e}）；最少需要 name、steps（sport 可省略，默认 running）"
         ))),
     }
 }
