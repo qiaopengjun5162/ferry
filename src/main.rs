@@ -239,6 +239,16 @@ fn main() {
     }
 }
 
+/// 只有双终端才进向导：管道/脚本里不能卡在等用户输入。
+fn should_guide(stdin_terminal: bool, stdout_terminal: bool) -> bool {
+    stdin_terminal && stdout_terminal
+}
+
+/// 已传记录里读到坏行才提示；0 行不打扰。
+fn bad_lines_should_warn(bad: usize) -> bool {
+    bad > 0
+}
+
 fn real_main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -247,7 +257,7 @@ fn real_main() -> Result<()> {
     let state_dir = cfg.home.join(ferry::config::APP_DIR_NAME);
     let device: Arc<dyn MusicDevice> = Arc::from(open_device_backend());
     let sent = SentLog::load(SentLog::default_path(&cfg.home));
-    if sent.bad_lines() > 0 {
+    if bad_lines_should_warn(sent.bad_lines()) {
         eprintln!(
             "提示：已传记录里有 {} 行损坏已忽略，可删除 ~/.ferry/sent.txt 重建",
             sent.bad_lines()
@@ -275,7 +285,10 @@ fn real_main() -> Result<()> {
         None => {
             // 真终端里就直接问，别让人先读懂用法再动手。
             // 管道/脚本里还是打印用法：那里问不了，也不能问。
-            if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+            if should_guide(
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            ) {
                 return guide(
                     &mut std::io::stdin().lock(),
                     &cfg.home,
@@ -427,5 +440,17 @@ mod tests {
         );
         assert!(text.contains("某马拉松"), "新的那场得写进去：{text}");
         assert!(text.contains("A1234"), "对账用的参赛号也要在：{text}");
+    }
+
+    #[test]
+    fn 终端与坏行判断真值表() {
+        assert!(should_guide(true, true));
+        assert!(!should_guide(true, false));
+        assert!(!should_guide(false, true));
+        assert!(!should_guide(false, false));
+
+        assert!(!bad_lines_should_warn(0));
+        assert!(bad_lines_should_warn(1));
+        assert!(bad_lines_should_warn(2));
     }
 }

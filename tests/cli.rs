@@ -161,6 +161,24 @@ fn unknown_format_is_named_as_unknown() {
     assert!(t.contains("mp3"), "顺带告诉他我认哪些：{t}");
 }
 
+/// 已传记录有坏行要提醒；零坏行时不能反过来说有坏行。
+#[test]
+fn bad_sent_log_warns_but_clean_log_is_quiet() {
+    let s = Sandbox::new("sent-warning");
+    let sent = s.home().join(".ferry/sent.txt");
+    let _ = s.file("home/.ferry/keep", b"");
+    std::fs::write(&sent, "not-a-fingerprint\n").unwrap();
+
+    let o = s.ferry_args(&[]);
+    let t = text(&o);
+    assert!(t.contains("1 行损坏已忽略"), "有坏行要提示：{t}");
+
+    std::fs::write(&sent, format!("{}\n", "a".repeat(64))).unwrap();
+    let o = s.ferry_args(&[]);
+    let t = text(&o);
+    assert!(!t.contains("已传记录里有"), "没有坏行就不能提坏行：{t}");
+}
+
 /// 回归：普通 JSON 不能冒充训练计划；它还是「不认识的格式」。
 #[test]
 fn random_json_is_not_mistaken_for_a_plan() {
