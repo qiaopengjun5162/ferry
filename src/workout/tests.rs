@@ -171,13 +171,16 @@ fn 只认解析且校验都过的计划json() {
     assert!(!is_plan_file(&wrong_ext), "扩展名不对不猜");
 
     let huge = dir.path().join("huge.json");
-    let padded = format!(
-        "{}{}",
-        std::fs::read_to_string(&good).unwrap(),
-        " ".repeat(1_000_001)
-    );
-    std::fs::write(&huge, padded).unwrap();
-    assert!(!is_plan_file(&huge), "超过上限的大 JSON 不读");
+    let good_text = std::fs::read_to_string(&good).unwrap();
+    let exact = format!("{}{}", good_text, " ".repeat(1_000_000 - good_text.len()));
+    std::fs::write(&huge, &exact).unwrap();
+    assert_eq!(huge.metadata().unwrap().len(), 1_000_000);
+    assert!(is_plan_file(&huge), "正好 1MB 还读");
+
+    let over = dir.path().join("over.json");
+    let over_text = format!("{}{}", good_text, " ".repeat(1_000_001 - good_text.len()));
+    std::fs::write(&over, over_text).unwrap();
+    assert!(!is_plan_file(&over), "多 1 字节就跳过");
 
     assert!(!is_plan_file(&dir.path().join("missing.json")));
 }
