@@ -6,8 +6,7 @@
 
 ## 当前版本状态
 
-- 最新正式 Release：`v0.3.4`（2026-12-22，pkg + tar）
-- master 未发布小改：非法训练计划 JSON 原因提示、Spec/Design/Tasks 文档
+- 最新正式 Release：`v0.3.5`（2026-12-22，pkg + tar）
 - 下一步优先：用户验证（T-09），不是继续加功能
 
 ## 任务表
@@ -24,7 +23,7 @@
 | T-08 | 安装包 + `Ferry.command` + 发布 0.3.4 | NFR-06 / AC-12 | 完成 | `scripts/build-pkg.sh` 自检、GitHub Release v0.3.4 |
 | T-09 | 用户验证 5–10 人（计划进表 / 跑后回 AI / 传歌） | 定位验证 | **未开始** | 待找真实用户；记录首次成功时间与二次使用 |
 | T-10 | 蓝牙/Wi-Fi 直传 | 非目标 | 不做 | Garmin 协议不开放，已明确边界 |
-| T-11 | 下一次发版（0.3.5）带走未发布小改 | NFR-07 / AC-12 | 待定 | 等用户验证/需要时走 `just release-preflight` |
+| T-11 | 下一次发版（0.3.5）带走未发布小改 | NFR-07 / AC-12 | 完成 | v0.3.5 Release（`just pkg` 自检 + 预检） |
 | T-12 | Spec / Design / Tasks 文档三件套 | SDD 流程 | 完成 | `docs/spec.md`、`docs/design.md`、本文件 |
 
 ## 做任务的约定

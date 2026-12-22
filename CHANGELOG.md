@@ -2,11 +2,16 @@
 
 从 v0.2.0 开始记版本。更早的提交看 `git log`。
 
-## [未发布]
+## [0.3.5] - 2026-12-22
 
-- `docs/spec.md` 按高质量 Spec 模板重写：背景/范围/角色/功能需求（MUST/SHOULD/MUST NOT）/非功能量化指标/约束/接口与错误契约/验收映射/任务拆解/风险表；新增 `docs/design.md`（技术设计）与 `docs/tasks.md`（任务台账），Spec 里只留任务摘要避免两份漂移。
-- `just pkg` 增加安装包自检：自动展开 pkg 并校验 `/usr/local/bin/ferry` 可执行、`/Applications/Ferry.command` 可执行、包内版本与 Cargo.toml 一致。
-- 给 `ferry` 一个不是训练计划的 `.json` 时，不再只说「不认识」，而是说明具体原因（格式不对/校验不过/超过 1MB）并给出 `ferry workout --example` 模板命令。
+一句话：把 Spec/Design/Tasks 三件套和安装包自检落地；非法训练计划 JSON 会直接说清原因。
+
+### 改了什么
+
+- **Spec / Design / Tasks 三件套**：`docs/spec.md` 按高质量 Spec 模板重写（FR/AC 编号、接口成功/异常/边界示例、任务与风险表）；新增 `docs/design.md`（技术设计）与 `docs/tasks.md`（任务台账），Spec 只留任务摘要避免两份漂移。
+- **安装包自检**：`just pkg` 构建后自动展开 pkg，校验 `/usr/local/bin/ferry` 可执行、`/Applications/Ferry.command` 可执行、包内版本与 `Cargo.toml` 一致。
+- **非法计划 JSON 提示**：`ferry bad.json` 不再只说「不认识」，而是说明具体原因（格式不对/校验不过/超过 1MB）并给出 `ferry workout --example` 模板命令；计划 JSON 最少字段说明修正为 `name` + `steps`（`sport` 可省略，默认 `running`）。
+- 装：Release 提供 `ferry-0.3.5-arm64.pkg` / `ferry-0.3.5-arm64.tar.gz`。
 
 ## [0.3.4] - 2026-12-22
 
@@ -30,7 +35,7 @@
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次
 > 「仍要打开」，再双击一次就好。**只问这一次。**
 
-装完打开终端敲 `ferry --version`，看到 `ferry 0.3.4` 就成了。
+装完打开终端敲 `ferry --version`，看到 `ferry 0.3.5` 就成了。
 
 下面另一个文件 `ferry-*.tar.gz` 是给会用终端的人：解压后把 `ferry` 放进
 `~/.cargo/bin`。两个文件里的程序一模一样，**选一个就行，不用都下**。

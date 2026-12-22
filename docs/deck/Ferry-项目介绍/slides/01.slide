@@ -1,6 +1,6 @@
 <Slide style={{ background: '#041133', padding: 60, flexDirection: 'column', justifyContent: 'space-between' }}>
     <Box style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>GARMIN · 本地命令 · v0.3.4</Text>
+        <Text style={{ fontSize: 14, color: '#A3AFDA', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>GARMIN · 本地命令 · v0.3.5</Text>
         <Text style={{ fontSize: 14, color: '#60709B', letterSpacing: '0.18em', fontFamily: "'思源黑体','PingFang SC',sans-serif" }}>FER</Text>
     </Box>
 
