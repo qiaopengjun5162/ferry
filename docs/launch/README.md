@@ -34,9 +34,9 @@ just launch-cards
 ## MoonPub 发布
 
 - 公众号：`moonpub-article.md` 已用 MoonPub 推到公众号草稿（media_id `100020844`，手机预览已发）
-- 小红书合规包（dry-run 已通过，未真发）：
+- 小红书：已通过 MoonPub 发布「佳明本地摆渡工具 Ferry」（note-01，9 图，success 页返回，台账已记）
   - 包目录：`~/Code/Rust/moonpub/output/ferry-garmin-local-bridge/xhs-package`
   - 生成：`moonpub xhs-package <archive> --out <pkg> --titles "佳明本地摆渡工具 Ferry" --tags "佳明|Garmin|跑步|AI训练|效率工具" --copy-file docs/launch/xhs-note.txt`
   - dry-run：`moonpub xhs-publish <pkg> --note note-01`
-  - 真发（公开到账号，需确认）：`moonpub xhs-publish <pkg> --note note-01 --execute`
-  - 注：MoonPub `xhs-package` 只收 jpg/png/webp，GIF 会被转静态帧；动画版在 `cards/*.gif`，手动发可用。
+  - 真发：`MOONPUB_XHS_DAILY_CAP=5 moonpub xhs-publish <pkg> --note note-01 --execute`
+  - 注：小红书图文上传只接受 jpg/jpeg/png/webp，GIF 不能作为图文上传；MoonPub 自动转静态 JPG 帧。动画版 GIF 留在 `cards/*.gif`，如要动态需改发视频/实况图。
