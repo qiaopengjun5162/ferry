@@ -8,6 +8,7 @@
 - `cards/card-01.png` ~ `card-08.png`：由上面的 HTML 渲染出的发布图片
 - `xiaohongshu.md`：小红书标题 / 正文 / 话题 / 配图顺序
 - `article.md`：长文章（GitHub、公众号、博客可直接改）
+- `moonpub-article.md`：MoonPub 公众号版长文源稿（已推公众号草稿，media_id `100020823`）
 
 ## 重新渲染卡片
 
