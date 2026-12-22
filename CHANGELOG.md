@@ -2,11 +2,18 @@
 
 从 v0.2.0 开始记版本。更早的提交看 `git log`。
 
-## [未发布]
+## [0.3.4] - 2026-12-22
 
-- 产品定位收口为双向：**「把东西送进佳明，把数据算回本地」**。同步 README、定位文档、CLI 帮助与向导首屏、安装包欢迎页、Cargo 元数据、GitHub 仓库描述与话题标签；训练课表（`ferry workout`）和跑后数据（`ferry run brief / metrics`）现在也出现在顶层用法里。
+一句话：定位收口为「把东西送进佳明，把数据算回本地」；主入口直接认训练计划 JSON，安装包补上桌面双击入口。
+
+### 改了什么
+
+- 产品定位收口为双向：**「把东西送进佳明，把数据算回本地」**。同步 README、定位文档、CLI 帮助与向导首屏、安装包欢迎页、Cargo 元数据、GitHub 仓库描述与话题标签；训练课表（`ferry workout`）和跑后数据（`ferry run brief / metrics`）现在也出现在顶层用法里。定位与验收写进 `docs/spec.md`。
 - **主入口认训练计划 JSON**：直接给 `ferry plan.json`（或一个装着计划文件的文件夹）也会自动识别并写进手表（只认解析 + 校验都过的计划 JSON，普通 JSON 不会被误判；超过 1MB 的大 JSON 不读）；`ferry workout` 保留给 `--dry-run` / `--out` / Intervals 导出等细控场景。顺带修掉不带 `--out` 时临时 `.fit` 留在系统临时目录的问题。
-- 历史产物 `docs/story/ferry-story.html` 保留 v0.2.0 原文，顶部加注当前定位；`docs/deck/Ferry-项目介绍` 已同步到新定位与 v0.3.3（新增第 14 页讲训练闭环与本地指标，原结尾页顺延为 15），`just deck` 重建并 `just deck-check` 通过。
+- **双击入口进安装包**：`.pkg` 除了安装 `/usr/local/bin/ferry`，还会在「应用程序」放一个 `Ferry.command`；用户不装 Rust、不跑 `just shortcut`，也能双击 → 拖文件 → 回车。
+- 测试与质量：默认配置 677 条测试全过（行覆盖率 89.5%、函数 90.7%）；`route.rs` / `workout/mod.rs` / `cmd/workout.rs` / `cmd/ship.rs` / `main.rs` 变异漏网清零；`just verify` 双配置 + proof-honesty 全绿。
+- 历史产物 `docs/story/ferry-story.html` 保留 v0.2.0 原文，顶部加注当前定位；`docs/deck/Ferry-项目介绍` 已同步到新定位与 v0.3.4（新增第 14 页讲训练闭环与本地指标，原结尾页顺延为 15），`just deck` 重建并 `just deck-check` 通过。
+- 装：Release 提供 `ferry-0.3.4-arm64.pkg` / `ferry-0.3.4-arm64.tar.gz`。
 
 ## 怎么装（只看这一段就够）
 
@@ -17,7 +24,7 @@
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次
 > 「仍要打开」，再双击一次就好。**只问这一次。**
 
-装完打开终端敲 `ferry --version`，看到 `ferry 0.3.3` 就成了。
+装完打开终端敲 `ferry --version`，看到 `ferry 0.3.4` 就成了。
 
 下面另一个文件 `ferry-*.tar.gz` 是给会用终端的人：解压后把 `ferry` 放进
 `~/.cargo/bin`。两个文件里的程序一模一样，**选一个就行，不用都下**。

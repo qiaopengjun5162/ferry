@@ -7,10 +7,10 @@
     <Box style={{ flexDirection: 'row', gap: 36, marginTop: 34, height: 424 }}>
         <Box style={{ width: 250, flexDirection: 'column', justifyContent: 'center', gap: 18 }}>
             <Text style={{ fontSize: 15, color: '#A3AFDA', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>交付</Text>
-            <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.05 }}>v0.3.3</Text>
+            <Text style={{ fontSize: 76, fontWeight: 'bold', fontFamily: "'思源宋体','Songti SC',serif", color: '#F5F5F5', lineHeight: 1.05 }}>v0.3.4</Text>
             <Text style={{ fontSize: 15, color: '#8A93B8', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>一个 GitHub Release<br />一个双击安装包</Text>
             <Box style={{ width: 64, height: 1, background: '#2A3A6E', marginTop: 8 }} />
-            <Text style={{ fontSize: 15, color: '#A3AFDA', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>2026-12-21 发布</Text>
+            <Text style={{ fontSize: 15, color: '#A3AFDA', fontFamily: "'思源黑体','PingFang SC',sans-serif", lineHeight: 1.6 }}>2026-12-22 发布</Text>
         </Box>
 
         <Box style={{ flex: 1, flexDirection: 'column', justifyContent: 'center', gap: 22 }}>

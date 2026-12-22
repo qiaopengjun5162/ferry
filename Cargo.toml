@@ -1,6 +1,6 @@
 [package]
 name = "ferry"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 rust-version = "1.90"
 description = "Ferry · 把东西送进佳明，把数据算回本地"

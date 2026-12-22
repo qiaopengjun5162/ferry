@@ -14,10 +14,11 @@
 到 [Releases](https://github.com/qiaopengjun5162/ferry/releases) 下载
 `ferry-*-arm64.pkg`，**双击 → 输一次开机密码 → 完成**。
 
-它只做一件事：把 `ferry` 放进 `/usr/local/bin`。那个目录本来就在系统的命令搜索路径里，
-装完不用改任何配置，打开终端敲 `ferry` 就能用。删掉也只有一个文件：
-`sudo rm /usr/local/bin/ferry`（以前用 `just install` 装过的，`~/.cargo/bin/ferry`
-还在，要一起删）。
+它做两件事：把 `ferry` 放进 `/usr/local/bin`（那个目录本来就在系统命令搜索路径里），
+并在「应用程序」里放一个 `Ferry.command` 双击入口。装完不用改任何配置：终端敲 `ferry`
+或到「应用程序」双击 `Ferry.command` 都行。删掉也是这两个文件：
+`sudo rm /usr/local/bin/ferry /Applications/Ferry.command`（以前用 `just install` 装过的，
+`~/.cargo/bin/ferry` 还在，要一起删）。
 
 > **第一次打开会被 macOS 拦一下。** 没买 Apple 开发者证书（99 美元/年），包是未签名的，
 > 系统会说「无法验证开发者」。按提示去「系统设置 → 隐私与安全性」点一次「仍要打开」，
@@ -67,6 +68,8 @@ ferry                    # 什么都不加：它一步一步问你
 **给它东西，它送到该去的地方；跑完想算数据，敲 `ferry run brief` / `ferry run metrics`。**
 
 ## 不想记命令：双击就行
+
+用 `.pkg` 安装的，直接到「应用程序」双击 `Ferry.command`。用源码装的，运行：
 
 ```bash
 just shortcut           # 在桌面放一个 Ferry 图标

@@ -36,12 +36,15 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/root" "$STAGE/pkgs"
 
-# root 里放什么，就装什么；这里只有一个二进制，不夹带任何别的东西。
-cp "$BIN" "$STAGE/root/ferry"
-chmod 755 "$STAGE/root/ferry"
+# root 里放什么，就装什么：命令行 + 「应用程序」里的双击入口。
+mkdir -p "$STAGE/root/usr/local/bin" "$STAGE/root/Applications" "$STAGE/pkgs"
+cp "$BIN" "$STAGE/root/usr/local/bin/ferry"
+chmod 755 "$STAGE/root/usr/local/bin/ferry"
+cp scripts/ferry-command.sh "$STAGE/root/Applications/Ferry.command"
+chmod 755 "$STAGE/root/Applications/Ferry.command"
 
 # ad-hoc 签名：让签名内部自洽（不是公证，过不了 Gatekeeper，见文件头说明）。
-if ! codesign --force --sign - "$STAGE/root/ferry" 2>/dev/null; then
+if ! codesign --force --sign - "$STAGE/root/usr/local/bin/ferry" 2>/dev/null; then
     echo "    （ad-hoc 签名没成功，不影响安装）"
 fi
 
@@ -55,7 +58,7 @@ pkgbuild \
     --root "$STAGE/root" \
     --identifier com.qintopia.ferry \
     --version "$VERSION" \
-    --install-location /usr/local/bin \
+    --install-location / \
     --scripts packaging/scripts \
     "$STAGE/pkgs/ferry-component.pkg" >/dev/null
 

@@ -12,8 +12,10 @@
 set -u
 
 BIN=/usr/local/bin/ferry
+LAUNCHER=/Applications/Ferry.command
 
 xattr -d com.apple.quarantine "$BIN" 2>/dev/null || true
+xattr -d com.apple.quarantine "$LAUNCHER" 2>/dev/null || true
 
 if "$BIN" --version >/dev/null 2>&1; then
     echo "ferry 就位：$("$BIN" --version 2>/dev/null)"
